@@ -10,6 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.12.0
 
   # Player engine (libmpv)
   media_kit: ^1.2.6
