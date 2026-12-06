@@ -73,6 +73,19 @@ class DandanApiService {
     return results;
   }
 
+  /// Queries DanDanPlay bangumi detail to obtain `bangumi.bangumiUrl`
+  /// for mapping `dandanAnimeId -> bgm_subject_id`.
+  Future<String?> getBangumiUrlByAnimeId(int animeId) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/api/v2/bangumi/$animeId',
+    );
+    final bangumi = response.data?['bangumi'];
+    if (bangumi is Map<String, dynamic>) {
+      return bangumi['bangumiUrl'] as String?;
+    }
+    return null;
+  }
+
   /// Fetches aggregated danmaku pool and returns raw JSON string for caching
   /// and Isolate parsing.
   Future<String> fetchCommentsRawJson(int episodeId) async {

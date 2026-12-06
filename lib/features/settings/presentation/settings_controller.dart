@@ -22,3 +22,23 @@ class DandanAuthConfigNotifier extends AsyncNotifier<DandanAuthConfig> {
     });
   }
 }
+
+final bangumiSettingsProvider =
+    AsyncNotifierProvider<BangumiSettingsNotifier, BangumiSettingsConfig>(
+  BangumiSettingsNotifier.new,
+);
+
+class BangumiSettingsNotifier extends AsyncNotifier<BangumiSettingsConfig> {
+  @override
+  Future<BangumiSettingsConfig> build() {
+    return ref.read(settingsRepositoryProvider).loadBangumiConfig();
+  }
+
+  Future<void> save(BangumiSettingsConfig config) async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() async {
+      await ref.read(settingsRepositoryProvider).saveBangumiConfig(config);
+      return config;
+    });
+  }
+}

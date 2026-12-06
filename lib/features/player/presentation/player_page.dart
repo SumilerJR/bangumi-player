@@ -246,6 +246,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       onOpenDanmakuSearch: _openDanmakuSearch,
                       onOpenDanmakuSettings: _openDanmakuSettings,
                       onBack: () async {
+                        await controller.saveCurrentPlaybackPosition();
                         await controller.exitFullscreen();
                         if (context.mounted) {
                           context.go('/library');

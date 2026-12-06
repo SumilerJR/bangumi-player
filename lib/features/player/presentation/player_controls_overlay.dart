@@ -52,6 +52,8 @@ class PlayerControlsOverlay extends ConsumerWidget {
         '弹幕 ${danmakuState.comments.length} 条${danmakuState.fromCache ? " (缓存)" : ""}'
       else if (danmakuState.errorMessage != null)
         danmakuState.errorMessage!,
+      if (viewState.syncStatusMessage != null)
+        viewState.syncStatusMessage!,
     ];
 
     return IgnorePointer(

@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../constants/app_constants.dart';
+import 'bangumi_auth_interceptor.dart';
 import 'dandan_auth_interceptor.dart';
 
 class DioClientFactory {
@@ -40,6 +41,26 @@ class DioClientFactory {
     );
 
     dio.interceptors.add(DandanAuthInterceptor(configLoader: configLoader));
+    return dio;
+  }
+
+  static Dio createBangumiClient({
+    required BangumiTokenLoader tokenLoader,
+  }) {
+    final dio = Dio(
+      BaseOptions(
+        baseUrl: AppConstants.bangumiBaseUrl,
+        connectTimeout: const Duration(seconds: 12),
+        receiveTimeout: const Duration(seconds: 20),
+        headers: const {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': AppConstants.bangumiUserAgent,
+        },
+      ),
+    );
+
+    dio.interceptors.add(BangumiAuthInterceptor(tokenLoader: tokenLoader));
     return dio;
   }
 }
