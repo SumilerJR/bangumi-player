@@ -10,6 +10,7 @@ import '../../../core/player/mpv_player_engine.dart';
 import '../../../core/player/player_engine.dart';
 import '../../../core/utils/episode_parser.dart';
 import '../../../core/utils/file_hash_util.dart';
+import '../../danmaku/presentation/danmaku_controller.dart';
 
 class PlayerViewState {
   const PlayerViewState({
@@ -80,6 +81,8 @@ class PlayerController extends Notifier<PlayerViewState> {
     final fileName = p.basename(filePath);
     final parsedEpisode = EpisodeParser.parse(fileName);
 
+    ref.read(danmakuControllerProvider.notifier).resetForNewFile();
+
     state = state.copyWith(
       filePath: filePath,
       fileName: fileName,
@@ -103,9 +106,17 @@ class PlayerController extends Notifier<PlayerViewState> {
     // Compute 16MB MD5 in background Isolate without blocking playback or UI.
     try {
       final hash = await FileHashUtil.computeFirst16MbMd5(filePath);
-      if (state.filePath == filePath) {
-        state = state.copyWith(fileHash16mb: hash, isHashing: false);
-      }
+      if (state.filePath != filePath) return;
+
+      state = state.copyWith(fileHash16mb: hash, isHashing: false);
+
+      // Automatically trigger DanDanPlay match & danmaku loading.
+      await ref.read(danmakuControllerProvider.notifier).loadForFile(
+            filePath: filePath,
+            fileHash16mb: hash,
+            durationSeconds: _engine.currentDuration.inSeconds,
+            parsedEpisode: parsedEpisode,
+          );
     } catch (_) {
       if (state.filePath == filePath) {
         state = state.copyWith(isHashing: false);

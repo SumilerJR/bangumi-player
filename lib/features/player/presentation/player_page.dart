@@ -6,7 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:path/path.dart' as p;
 
+import '../../danmaku/presentation/danmaku_overlay.dart';
+import '../../danmaku/presentation/danmaku_search_dialog.dart';
+import '../../danmaku/presentation/danmaku_settings_sheet.dart';
 import 'player_controller.dart';
 import 'player_controls_overlay.dart';
 
@@ -78,6 +82,23 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     }
     _showControlsTemporarily();
     await ref.read(playerControllerProvider.notifier).openFile(path);
+  }
+
+  void _openDanmakuSearch() {
+    final fileName = ref.read(playerControllerProvider).fileName ?? '';
+    final initialKeyword = p.basenameWithoutExtension(fileName);
+    showDialog<void>(
+      context: context,
+      builder: (_) => DanmakuSearchDialog(initialKeyword: initialKeyword),
+    );
+  }
+
+  void _openDanmakuSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => const DanmakuSettingsSheet(),
+    );
   }
 
   @override
@@ -172,6 +193,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         ),
                       ),
 
+                    // Canvas danmaku overlay synchronized with player state
+                    if (viewState.filePath != null) const DanmakuOverlay(),
+
                     if (viewState.errorMessage != null)
                       Center(
                         child: Container(
@@ -219,6 +243,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     PlayerControlsOverlay(
                       visible: _controlsVisible,
                       onUserInteraction: _showControlsTemporarily,
+                      onOpenDanmakuSearch: _openDanmakuSearch,
+                      onOpenDanmakuSettings: _openDanmakuSettings,
                       onBack: () async {
                         await controller.exitFullscreen();
                         if (context.mounted) {

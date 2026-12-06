@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../danmaku/presentation/danmaku_controller.dart';
 import 'player_controller.dart';
 
 class PlayerControlsOverlay extends ConsumerWidget {
@@ -9,11 +10,15 @@ class PlayerControlsOverlay extends ConsumerWidget {
     required this.visible,
     required this.onBack,
     required this.onUserInteraction,
+    required this.onOpenDanmakuSearch,
+    required this.onOpenDanmakuSettings,
   });
 
   final bool visible;
   final VoidCallback onBack;
   final VoidCallback onUserInteraction;
+  final VoidCallback onOpenDanmakuSearch;
+  final VoidCallback onOpenDanmakuSettings;
 
   static const List<double> _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -34,7 +39,20 @@ class PlayerControlsOverlay extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final engine = ref.watch(playerEngineProvider);
     final viewState = ref.watch(playerControllerProvider);
+    final danmakuState = ref.watch(danmakuControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
+    final danmakuNotifier = ref.read(danmakuControllerProvider.notifier);
+
+    final subtitleParts = <String>[
+      if (viewState.parsedEpisode != null)
+        'EP ${viewState.parsedEpisode!.truncateToDouble() == viewState.parsedEpisode ? viewState.parsedEpisode!.toInt() : viewState.parsedEpisode}',
+      if (danmakuState.isLoading)
+        '正在匹配弹幕…'
+      else if (danmakuState.dandanEpisodeId != null)
+        '弹幕 ${danmakuState.comments.length} 条${danmakuState.fromCache ? " (缓存)" : ""}'
+      else if (danmakuState.errorMessage != null)
+        danmakuState.errorMessage!,
+    ];
 
     return IgnorePointer(
       ignoring: !visible,
@@ -72,7 +90,10 @@ class PlayerControlsOverlay extends ConsumerWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          viewState.fileName ?? '拖入本地视频文件即可开始播放',
+                          danmakuState.animeTitle != null &&
+                                  danmakuState.animeTitle!.isNotEmpty
+                              ? '${danmakuState.animeTitle} · ${danmakuState.episodeTitle ?? viewState.fileName ?? ""}'
+                              : (viewState.fileName ?? '拖入本地视频文件即可开始播放'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -81,15 +102,11 @@ class PlayerControlsOverlay extends ConsumerWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if (viewState.parsedEpisode != null ||
-                            viewState.fileHash16mb != null)
+                        if (subtitleParts.isNotEmpty)
                           Text(
-                            [
-                              if (viewState.parsedEpisode != null)
-                                'EP ${viewState.parsedEpisode!.truncateToDouble() == viewState.parsedEpisode ? viewState.parsedEpisode!.toInt() : viewState.parsedEpisode}',
-                              if (viewState.fileHash16mb != null)
-                                'MD5: ${viewState.fileHash16mb!.substring(0, 8)}…',
-                            ].join(' · '),
+                            subtitleParts.join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: Colors.white70,
                               fontSize: 11,
@@ -98,6 +115,16 @@ class PlayerControlsOverlay extends ConsumerWidget {
                       ],
                     ),
                   ),
+                  if (viewState.filePath != null)
+                    IconButton(
+                      icon: const Icon(Icons.search_rounded),
+                      color: Colors.white,
+                      tooltip: '手动搜索 / 重绑弹幕',
+                      onPressed: () {
+                        onUserInteraction();
+                        onOpenDanmakuSearch();
+                      },
+                    ),
                   IconButton(
                     icon: Icon(
                       viewState.isFullscreen
@@ -235,6 +262,31 @@ class PlayerControlsOverlay extends ConsumerWidget {
                         },
                       ),
                       const Spacer(),
+                      // Danmaku quick toggle & settings
+                      IconButton(
+                        icon: Icon(
+                          danmakuState.config.enabled
+                              ? Icons.subtitles_rounded
+                              : Icons.subtitles_off_outlined,
+                        ),
+                        color: danmakuState.config.enabled
+                            ? Theme.of(context).colorScheme.primary
+                            : Colors.white60,
+                        tooltip: danmakuState.config.enabled ? '关闭弹幕' : '开启弹幕',
+                        onPressed: () {
+                          onUserInteraction();
+                          danmakuNotifier.toggleEnabled();
+                        },
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.tune_rounded),
+                        color: Colors.white,
+                        tooltip: '弹幕显示设置',
+                        onPressed: () {
+                          onUserInteraction();
+                          onOpenDanmakuSettings();
+                        },
+                      ),
                       // Playback rate selector
                       StreamBuilder<double>(
                         stream: engine.rateStream,
