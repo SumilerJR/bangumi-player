@@ -17,9 +17,9 @@ class EpisodeParser {
   );
 
   static final List<RegExp> _patterns = [
-    // S01E05, S2E12.5, E05, EP05, EP 12.5
+    // S01E05, S2E12.5, E05, EP05, EP 12.5 (allow '_' or '.' delimiters)
     RegExp(
-      r'(?:S\d{1,2}\s*)?(?:EP?|Episode)\s*0*(\d{1,4}(?:\.\d+)?)(?:v\d+)?\b',
+      r'(?:^|[\s._\-\[\(])(?:S\d{1,2}\s*)?(?:EP?|Episode)\s*0*(\d{1,4}(?:\.\d+)?)(?:v\d+)?(?=$|[\s._\-\]\)]|[^\d.])',
       caseSensitive: false,
     ),
     // Chinese / Japanese episode markers: 第05话, 第12.5集, 第3話
