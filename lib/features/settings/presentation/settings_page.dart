@@ -1,11 +1,16 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/bangumi_theme.dart';
+import '../../../app/bangumi_toast.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/dandan_auth_interceptor.dart';
+import '../../../core/utils/external_url_launcher.dart';
 import '../../bangumi/data/bangumi_api_service.dart';
 import '../../bangumi/data/bangumi_repository.dart';
+import '../../bangumi/data/bangumi_subject_detail_service.dart';
+import '../../danmaku/data/dandan_api_service.dart';
 import '../data/settings_repository.dart';
 import 'settings_controller.dart';
 
@@ -31,6 +36,49 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   bool _isTestingBangumi = false;
   String? _bangumiTestResult;
+  bool _isTestingDandan = false;
+  String? _dandanTestResult;
+
+  @override
+  void reassemble() {
+    super.reassemble();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      BangumiToast.dismiss();
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
+      }
+    });
+  }
+
+  void _showToast(
+    String message, {
+    BangumiToastType type = BangumiToastType.info,
+  }) {
+    if (!mounted) return;
+    BangumiToast.show(context, message, type: type);
+  }
+
+  Future<void> _openExternalUrl(String url, {required String label}) async {
+    final launched = await ExternalUrlLauncher.openUrl(url);
+    if (!mounted) return;
+    if (!launched) {
+      await Clipboard.setData(ClipboardData(text: url));
+      _showToast(
+        '未能直接唤起浏览器，已将$label网址复制到剪贴板：$url',
+        type: BangumiToastType.warning,
+      );
+    }
+  }
+
+  Future<void> _copyBangumiTokenUrl() async {
+    await Clipboard.setData(
+      const ClipboardData(text: ExternalUrlLauncher.bangumiAccessTokenUrl),
+    );
+    _showToast(
+      '已复制令牌生成页网址：${ExternalUrlLauncher.bangumiAccessTokenUrl}',
+      type: BangumiToastType.success,
+    );
+  }
 
   @override
   void dispose() {
@@ -57,36 +105,82 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _bangumiInitialized = true;
   }
 
-  Future<void> _saveDandanConfig() async {
+  Future<bool> _saveDandanConfig({bool showSuccessSnackBar = true}) async {
     final config = DandanAuthConfig(
       appId: _appIdController.text.trim(),
       appSecret: _appSecretController.text.trim(),
       customProxyUrl: _proxyUrlController.text.trim(),
       skipSignatureWhenUsingProxy: _skipSignatureOnProxy,
     );
-    await ref.read(dandanAuthConfigProvider.notifier).save(config);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('弹弹play 配置已安全保存')),
-      );
+    try {
+      await ref.read(dandanAuthConfigProvider.notifier).save(config);
+      if (mounted && showSuccessSnackBar) {
+        _showToast('弹弹play 配置已安全保存', type: BangumiToastType.success);
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        _showToast('保存弹弹play 配置失败：$e', type: BangumiToastType.error);
+      }
+      return false;
     }
   }
 
-  Future<void> _saveBangumiConfig() async {
+  Future<void> _testDandanConnection() async {
+    final saved = await _saveDandanConfig(showSuccessSnackBar: false);
+    if (!saved) return;
+    final config = await ref.read(settingsRepositoryProvider).loadDandanAuthConfig();
+    if (!config.isConfigured) {
+      if (!mounted) return;
+      setState(() {
+        _dandanTestResult = '请先填写自定义弹幕服务地址（如 danmu_api）或官方 AppId/AppSecret';
+      });
+      return;
+    }
+    setState(() {
+      _isTestingDandan = true;
+      _dandanTestResult = null;
+    });
+    try {
+      final count = await ref.read(dandanApiServiceProvider).testConnection();
+      if (!mounted) return;
+      setState(() {
+        _isTestingDandan = false;
+        _dandanTestResult = '已连接：配置已保存，弹幕检索正常（示例命中 $count 条剧集记录）';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isTestingDandan = false;
+        _dandanTestResult = '连接失败：$e';
+      });
+    }
+  }
+
+  Future<bool> _saveBangumiConfig({bool showSuccessSnackBar = true}) async {
     final config = BangumiSettingsConfig(
       personalAccessToken: _bangumiPatController.text.trim(),
       syncThreshold: _syncThreshold,
     );
-    await ref.read(bangumiSettingsProvider.notifier).save(config);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Bangumi 配置已安全保存')),
-      );
+    try {
+      await ref.read(bangumiSettingsProvider.notifier).save(config);
+      // 保存或更新 PAT 后使番剧详情缓存失效，返回详情页即可立即点格子。
+      ref.invalidate(subjectDetailProvider);
+      if (mounted && showSuccessSnackBar) {
+        _showToast('Bangumi 配置已安全保存', type: BangumiToastType.success);
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        _showToast('保存 Bangumi 配置失败：$e', type: BangumiToastType.error);
+      }
+      return false;
     }
   }
 
   Future<void> _testBangumiConnection() async {
-    await _saveBangumiConfig();
+    final saved = await _saveBangumiConfig(showSuccessSnackBar: false);
+    if (!saved) return;
     setState(() {
       _isTestingBangumi = true;
       _bangumiTestResult = null;
@@ -111,8 +205,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final syncedCount =
         await ref.read(bangumiRepositoryProvider).replaySyncQueue();
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('离线队列重放完成，本次补点 $syncedCount 集')),
+      _showToast(
+        '离线队列重放完成，本次补点 $syncedCount 集',
+        type: BangumiToastType.success,
       );
     }
   }
@@ -126,10 +221,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     return Scaffold(
       appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => context.go('/library'),
-        ),
         title: const Text('设置'),
       ),
       body: ListView(
@@ -156,13 +247,102 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     '策略：Bangumi 优先。仅当番剧在 Bangumi 处于「在看」状态且观看进度达到阈值时，才自动点亮该单集为「看过」；绝不自动修改整部番剧的收藏状态。',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  const SizedBox(height: 14),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: BangumiTheme.sakuraSoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: BangumiTheme.sakuraBorder),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(
+                                Icons.tips_and_updates_outlined,
+                                size: 17,
+                                color: BangumiTheme.primaryPink,
+                              ),
+                              SizedBox(width: 6),
+                              Text(
+                                '如何获取 Bangumi Personal Access Token？',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: BangumiTheme.onSakuraDark,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            '1. 点击下方「前往获取 Access Token」打开 Bangumi 官方令牌页（首次访问需先登录新版 Bangumi 账号）。\n'
+                            '2. 在网页中点击「Create」创建个人令牌（可自定名称与有效期），复制生成的 Token 粘贴到下方输入框并保存。',
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.55,
+                              color: BangumiTheme.onSakuraDark,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              FilledButton.tonalIcon(
+                                style: FilledButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                onPressed: () => _openExternalUrl(
+                                  ExternalUrlLauncher.bangumiAccessTokenUrl,
+                                  label: 'Bangumi 令牌生成页',
+                                ),
+                                icon: const Icon(
+                                  Icons.open_in_new_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text('前往获取 Access Token'),
+                              ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                onPressed: _copyBangumiTokenUrl,
+                                icon: const Icon(Icons.copy_rounded, size: 15),
+                                label: const Text('复制获取网址'),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                onPressed: () => _openExternalUrl(
+                                  ExternalUrlLauncher.bangumiHomeUrl,
+                                  label: 'Bangumi 官网',
+                                ),
+                                icon: const Icon(
+                                  Icons.language_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text('打开 Bangumi 官网'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   TextField(
                     controller: _bangumiPatController,
                     obscureText: _obscurePat,
                     decoration: InputDecoration(
                       labelText: 'Personal Access Token (PAT)',
-                      hintText: '在 next.bgm.tv/demo/access-token 生成',
+                      hintText: '在 next.bgm.tv/demo/access-token 生成后粘贴至此',
+                      helperText: '用于手动点格子、修改观看进度与收藏状态，以及播放达标自动同步',
                       border: const OutlineInputBorder(),
                       suffixIcon: IconButton(
                         icon: Icon(
@@ -205,8 +385,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       style: TextStyle(
                         fontSize: 12,
                         color: _bangumiTestResult!.startsWith('已连接')
-                            ? Colors.greenAccent
-                            : Colors.redAccent,
+                            ? BangumiTheme.successText
+                            : Colors.red.shade700,
                       ),
                     ),
                   ],
@@ -265,8 +445,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   TextField(
                     controller: _proxyUrlController,
                     decoration: const InputDecoration(
-                      labelText: '自定义反向代理地址（可选）',
-                      hintText: '留空默认直连 ${AppConstants.dandanDefaultBaseUrl}',
+                      labelText: '自定义弹幕服务 / 反向代理地址（支持 danmu_api）',
+                      hintText: '例如 https://xxx.vercel.app/<TOKEN>（留空则直连官方）',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -304,15 +484,37 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton.icon(
-                      onPressed:
-                          dandanAsync.isLoading ? null : _saveDandanConfig,
-                      icon: const Icon(Icons.save_outlined),
-                      label: const Text('保存弹弹play 配置'),
+                  if (_dandanTestResult != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _dandanTestResult!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _dandanTestResult!.startsWith('已连接')
+                            ? BangumiTheme.successText
+                            : Colors.red.shade700,
+                      ),
                     ),
+                  ],
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed:
+                            _isTestingDandan ? null : _testDandanConnection,
+                        icon: const Icon(Icons.verified_user_outlined, size: 18),
+                        label: Text(_isTestingDandan ? '测试中…' : '测试连通性'),
+                      ),
+                      FilledButton.icon(
+                        onPressed:
+                            dandanAsync.isLoading ? null : _saveDandanConfig,
+                        icon: const Icon(Icons.save_outlined),
+                        label: const Text('保存弹弹play 配置'),
+                      ),
+                    ],
                   ),
                 ],
               ),
