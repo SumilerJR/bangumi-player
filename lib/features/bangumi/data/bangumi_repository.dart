@@ -53,6 +53,9 @@ class BangumiRepository {
           ..where((t) => t.filePath.equals(filePath)))
         .getSingleOrNull();
 
+    // 媒体库的条目映射由刮削预览确认，播放时的弹幕识别不能绕过确认或改写季度。
+    if (existingFile?.folderId != null) return;
+
     // Respect manual binding if already mapped
     if (existingFile != null &&
         existingFile.matchSource == 'manual' &&
@@ -85,7 +88,7 @@ class BangumiRepository {
 
     if (existingFile != null) {
       await (_db.update(_db.localMediaFiles)
-            ..where((t) => t.id.equals(existingFile.id)))
+            ..where((t) => t.id.equals(existingFile.id) & t.folderId.isNull()))
           .write(
         LocalMediaFilesCompanion(
           bgmSubjectId: Value(subjectId),

@@ -1,0 +1,107 @@
+import 'package:path/path.dart' as p;
+
+import '../../bangumi/domain/bangumi_models.dart';
+import '../data/library_scanner.dart';
+
+/// 同名不同季或同一目录下不同作品分别预览。纯数字文件只继承所在目录的规则。
+typedef SeriesKey = ({String directory, String series});
+
+class VideoGroup {
+  VideoGroup(this.key, this.keyword);
+  final SeriesKey key;
+  final String keyword;
+  final List<ScannedVideoFile> files = [];
+
+  static final _extra = RegExp(
+    r'(?:^|[\s._\-\[【(])(?:NC)?(?:OP|ED|PV|SP|OVA|OAD|CM|MENU|TRAILER|EXTRAS?)\d*(?:$|[\s._\-\]】)])|特典|预告',
+    caseSensitive: false,
+  );
+  static final _range = RegExp(
+    r'(?:^|[\s\[【]|[Ee])\d{1,3}\s*[-~+&]\s*(?:[Ee])?\d{1,3}(?:$|[\s\]】])',
+  );
+  static final _season = RegExp(
+    r'(?:^|[\s._\[【(-])S(?:eason\s*)?(\d{1,2})(?=E\d|\b|_)|第\s*([一二三四五六七八九十\d]+)\s*季',
+    caseSensitive: false,
+  );
+  static final _episode = RegExp(
+    r'(^|[\s._\-])(?:S\d{1,2})?(?:EP?|Episode)\s*\d+|第\s*\d+(?:\.\d+)?\s*[集话話回]|[\[【]\s*\d+(?:\.\d+)?(?:v\d+)?\s*[\]】]|(?:^|[\s._-])\d{1,4}(?:\.\d+)?(?:v\d+)?(?=$|\s*[\[【])',
+    caseSensitive: false,
+  );
+
+  static String _clean(String text) => text
+      .replaceAll(RegExp(r'\[[^\]]*\]|【[^】]*】|\([^)]*\)'), ' ')
+      .replaceAll(
+        RegExp(
+          r'\b(?:\d{3,4}p|x26[45]|HEVC|BluRay|BDRip|WEB-DL)\b.*',
+          caseSensitive: false,
+        ),
+        '',
+      )
+      .replaceAll(RegExp(r'[._/\\]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(RegExp(r'^[\s-]+|[\s-]+$'), '');
+
+  static List<VideoGroup> split(Iterable<ScannedVideoFile> videos) {
+    final groups = <SeriesKey, VideoGroup>{};
+    for (final file in videos) {
+      final dir = p.dirname(file.filePath);
+      final base = p.basenameWithoutExtension(file.fileName);
+      final season = _season.firstMatch(base);
+      final marker = _episode.firstMatch(base);
+      final prefix = marker == null ? base : base.substring(0, marker.start);
+      var stem = _clean(prefix);
+      // 有些发布组连片名也包在方括号中，不能让不同作品都落入纯数字组。
+      if (stem.isEmpty) {
+        final tags = RegExp(r'[\[【]([^\]】]+)[\]】]').allMatches(prefix);
+        for (final tag in tags) {
+          final text = _clean(tag.group(1)!);
+          if (text.isNotEmpty && !_season.hasMatch(text)) stem = text;
+        }
+      }
+      var keyword = stem.isEmpty ? _clean(p.basename(dir)) : stem;
+      if (RegExp(
+        r'^(?:season\s*|s)\d+$',
+        caseSensitive: false,
+      ).hasMatch(keyword)) {
+        keyword = _clean(p.basename(p.dirname(dir)));
+      }
+      final key = (
+        directory: dir,
+        series: [stem.toLowerCase(), season?[1] ?? season?[2] ?? ''].join('#'),
+      );
+      groups.putIfAbsent(key, () => VideoGroup(key, keyword)).files.add(file);
+    }
+    return groups.values.toList();
+  }
+
+  /// 正片接口不包含特典。多集打包、重复话数和没有可靠集号的文件都不猜测。
+  List<EpisodeMatch> preview(List<BangumiEpisode> episodes, int offset) {
+    final bySort = <double, List<BangumiEpisode>>{};
+    for (final episode in episodes) {
+      if (episode.type != 0 || episode.id <= 0) continue;
+      (bySort[episode.sort] ??= []).add(episode);
+    }
+    final matches = <EpisodeMatch>[];
+    for (final file in files) {
+      final base = p.basenameWithoutExtension(file.fileName);
+      final number = file.parsedEpisode;
+      if (_extra.hasMatch(base) || _range.hasMatch(base)) {
+        matches.add(EpisodeMatch(file, null, '特典或多集文件'));
+      } else if (number == null || !number.isFinite || number < 0) {
+        matches.add(EpisodeMatch(file, null, '未识别话数'));
+      } else {
+        final candidates = bySort[number + offset];
+        final hit = candidates?.length == 1 ? candidates!.single : null;
+        matches.add(EpisodeMatch(file, hit, hit == null ? '没有唯一对应的正片' : ''));
+      }
+    }
+    return matches;
+  }
+}
+
+class EpisodeMatch {
+  const EpisodeMatch(this.file, this.episode, this.reason);
+  final ScannedVideoFile file;
+  final BangumiEpisode? episode;
+  final String reason;
+}

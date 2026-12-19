@@ -4,6 +4,135 @@ enum DanmakuMode {
   top,
 }
 
+/// 弹幕来源平台的显示标签、代表色（用于列表徽标与可选「按来源着色」弹幕渲染）与默认排序优先级。
+class DanmakuPlatformMeta {
+  const DanmakuPlatformMeta({
+    required this.key,
+    required this.label,
+    required this.signatureColorValue,
+    required this.priority,
+  });
+
+  final String key;
+  final String label;
+  final int signatureColorValue;
+  final int priority;
+
+  static const local = DanmakuPlatformMeta(
+    key: 'local',
+    label: '本地',
+    signatureColorValue: 0xFFF4A261,
+    priority: 0,
+  );
+  static const bilibili = DanmakuPlatformMeta(
+    key: 'bilibili',
+    label: 'B站',
+    signatureColorValue: 0xFFFF6699,
+    priority: 1,
+  );
+  static const bahamut = DanmakuPlatformMeta(
+    key: 'bahamut',
+    label: '巴哈姆特',
+    signatureColorValue: 0xFF00D2FF,
+    priority: 2,
+  );
+  static const dandan = DanmakuPlatformMeta(
+    key: 'dandan',
+    label: '弹弹play',
+    signatureColorValue: 0xFF80ED99,
+    priority: 3,
+  );
+  static const qq = DanmakuPlatformMeta(
+    key: 'qq',
+    label: '腾讯',
+    signatureColorValue: 0xFFFF9F1C,
+    priority: 4,
+  );
+  static const youku = DanmakuPlatformMeta(
+    key: 'youku',
+    label: '优酷',
+    signatureColorValue: 0xFF4EA8DE,
+    priority: 5,
+  );
+  static const iqiyi = DanmakuPlatformMeta(
+    key: 'iqiyi',
+    label: '爱奇艺',
+    signatureColorValue: 0xFF2EC4B6,
+    priority: 6,
+  );
+  static const imgo = DanmakuPlatformMeta(
+    key: 'imgo',
+    label: '芒果',
+    signatureColorValue: 0xFFFFD166,
+    priority: 7,
+  );
+  static const migu = DanmakuPlatformMeta(
+    key: 'migu',
+    label: '咪咕',
+    signatureColorValue: 0xFFFF758F,
+    priority: 8,
+  );
+  static const animeko = DanmakuPlatformMeta(
+    key: 'animeko',
+    label: 'Animeko',
+    signatureColorValue: 0xFFC77DFF,
+    priority: 9,
+  );
+  static const other = DanmakuPlatformMeta(
+    key: 'other',
+    label: '综合源',
+    signatureColorValue: 0xFFE0E1DD,
+    priority: 10,
+  );
+
+  /// 根据 `danmu_api` 或弹弹play 返回的番剧标题与分集标题识别具体来源平台。
+  static DanmakuPlatformMeta detect({
+    required String animeTitle,
+    required String episodeTitle,
+    bool isLocal = false,
+  }) {
+    if (isLocal) return local;
+    final combined = '$episodeTitle $animeTitle'.toLowerCase();
+    if (combined.contains('bilibili') || combined.contains('哔哩')) {
+      return bilibili;
+    }
+    if (combined.contains('bahamut') ||
+        combined.contains('巴哈') ||
+        combined.contains('动画疯')) {
+      return bahamut;
+    }
+    if (combined.contains('【qq】') ||
+        combined.contains('[qq]') ||
+        combined.contains('from tencent') ||
+        combined.contains('腾讯')) {
+      return qq;
+    }
+    if (combined.contains('youku') || combined.contains('优酷')) {
+      return youku;
+    }
+    if (combined.contains('qiyi') ||
+        combined.contains('iqiyi') ||
+        combined.contains('爱奇艺')) {
+      return iqiyi;
+    }
+    if (combined.contains('imgo') ||
+        combined.contains('mgtv') ||
+        combined.contains('芒果')) {
+      return imgo;
+    }
+    if (combined.contains('migu') || combined.contains('咪咕')) {
+      return migu;
+    }
+    if (combined.contains('animeko')) {
+      return animeko;
+    }
+    if (combined.contains('dandan') || combined.contains('弹弹')) {
+      return dandan;
+    }
+    return other;
+  }
+}
+
 class DanmakuComment {
   const DanmakuComment({
     required this.timeSeconds,
@@ -11,6 +140,8 @@ class DanmakuComment {
     required this.colorValue,
     required this.userId,
     required this.text,
+    this.sourceId,
+    this.sourceColorValue,
   });
 
   final double timeSeconds;
@@ -20,6 +151,74 @@ class DanmakuComment {
   final int colorValue;
   final String userId;
   final String text;
+
+  /// 所属弹幕源轨道 ID 及该源的代表色（开启「按来源着色」时使用）。
+  final String? sourceId;
+  final int? sourceColorValue;
+
+  DanmakuComment withSource({
+    required String sourceId,
+    required int sourceColorValue,
+  }) {
+    return DanmakuComment(
+      timeSeconds: timeSeconds,
+      mode: mode,
+      colorValue: colorValue,
+      userId: userId,
+      text: text,
+      sourceId: sourceId,
+      sourceColorValue: sourceColorValue,
+    );
+  }
+}
+
+/// 单个弹幕来源轨道（如 B站、腾讯、优酷、Animeko、本地 XML），支持独立启用/停用或移除。
+class DanmakuSourceTrack {
+  const DanmakuSourceTrack({
+    required this.id,
+    required this.episodeId,
+    this.animeId,
+    required this.platformKey,
+    required this.platformLabel,
+    required this.signatureColorValue,
+    required this.animeTitle,
+    required this.episodeTitle,
+    required this.comments,
+    this.enabled = true,
+    this.fromCache = false,
+  });
+
+  final String id;
+  final int episodeId;
+  final int? animeId;
+  final String platformKey;
+  final String platformLabel;
+  final int signatureColorValue;
+  final String animeTitle;
+  final String episodeTitle;
+  final List<DanmakuComment> comments;
+  final bool enabled;
+  final bool fromCache;
+
+  DanmakuSourceTrack copyWith({
+    List<DanmakuComment>? comments,
+    bool? enabled,
+    bool? fromCache,
+  }) {
+    return DanmakuSourceTrack(
+      id: id,
+      episodeId: episodeId,
+      animeId: animeId,
+      platformKey: platformKey,
+      platformLabel: platformLabel,
+      signatureColorValue: signatureColorValue,
+      animeTitle: animeTitle,
+      episodeTitle: episodeTitle,
+      comments: comments ?? this.comments,
+      enabled: enabled ?? this.enabled,
+      fromCache: fromCache ?? this.fromCache,
+    );
+  }
 }
 
 class DandanMatchItem {
@@ -94,6 +293,8 @@ class DanmakuDisplayConfig {
     this.hideTop = false,
     this.hideBottom = false,
     this.hideScroll = false,
+    this.timeOffsetSeconds = 0.0,
+    this.colorBySource = false,
   });
 
   final bool enabled;
@@ -105,6 +306,12 @@ class DanmakuDisplayConfig {
   final bool hideBottom;
   final bool hideScroll;
 
+  /// 弹幕时间轴偏移（秒）：正数表示弹幕延后出现，负数表示弹幕提前出现。
+  final double timeOffsetSeconds;
+
+  /// 开启后按各弹幕源的代表色渲染弹幕文字，直观区分不同平台的弹幕。
+  final bool colorBySource;
+
   DanmakuDisplayConfig copyWith({
     bool? enabled,
     double? opacity,
@@ -114,6 +321,8 @@ class DanmakuDisplayConfig {
     bool? hideTop,
     bool? hideBottom,
     bool? hideScroll,
+    double? timeOffsetSeconds,
+    bool? colorBySource,
   }) {
     return DanmakuDisplayConfig(
       enabled: enabled ?? this.enabled,
@@ -124,6 +333,37 @@ class DanmakuDisplayConfig {
       hideTop: hideTop ?? this.hideTop,
       hideBottom: hideBottom ?? this.hideBottom,
       hideScroll: hideScroll ?? this.hideScroll,
+      timeOffsetSeconds: timeOffsetSeconds ?? this.timeOffsetSeconds,
+      colorBySource: colorBySource ?? this.colorBySource,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DanmakuDisplayConfig &&
+          enabled == other.enabled &&
+          opacity == other.opacity &&
+          durationSeconds == other.durationSeconds &&
+          fontSize == other.fontSize &&
+          area == other.area &&
+          hideTop == other.hideTop &&
+          hideBottom == other.hideBottom &&
+          hideScroll == other.hideScroll &&
+          timeOffsetSeconds == other.timeOffsetSeconds &&
+          colorBySource == other.colorBySource;
+
+  @override
+  int get hashCode => Object.hash(
+        enabled,
+        opacity,
+        durationSeconds,
+        fontSize,
+        area,
+        hideTop,
+        hideBottom,
+        hideScroll,
+        timeOffsetSeconds,
+        colorBySource,
+      );
 }

@@ -12,7 +12,21 @@ class DanmakuSettingsSheet extends ConsumerWidget {
     final notifier = ref.read(danmakuControllerProvider.notifier);
     final cfg = state.config;
 
-    return Padding(
+    final offset = cfg.timeOffsetSeconds;
+    final offsetLabel = offset.abs() < 0.05
+        ? '0.0 s（同步）'
+        : offset > 0
+        ? '+${offset.toStringAsFixed(1)} s（延后）'
+        : '${offset.toStringAsFixed(1)} s（提前）';
+
+    void adjustOffset(double delta) {
+      final next = ((offset + delta) * 2).round() / 2.0;
+      notifier.updateConfig(
+        cfg.copyWith(timeOffsetSeconds: next.clamp(-180.0, 180.0)),
+      );
+    }
+
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -21,11 +35,11 @@ class DanmakuSettingsSheet extends ConsumerWidget {
           Row(
             children: [
               Text(
-                '弹幕显示设置',
+                '弹幕显示设置（已加载 ${state.comments.length} 条）',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const Spacer(),
-              if (state.dandanEpisodeId != null)
+              if (state.dandanEpisodeId != null && state.dandanEpisodeId! > 0)
                 TextButton.icon(
                   onPressed: state.isLoading ? null : notifier.refreshComments,
                   icon: const Icon(Icons.refresh_rounded, size: 18),
@@ -37,8 +51,56 @@ class DanmakuSettingsSheet extends ConsumerWidget {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('显示弹幕'),
+            subtitle: state.episodeTitle != null
+                ? Text(
+                    '当前弹幕：${state.animeTitle ?? ''} ${state.episodeTitle!}'.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  )
+                : const Text('可将本地 .xml / .json 弹幕文件直接拖入播放窗口加载'),
             value: cfg.enabled,
             onChanged: (v) => notifier.updateConfig(cfg.copyWith(enabled: v)),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                const SizedBox(width: 150, child: Text('时间轴偏移')),
+                Expanded(
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () => adjustOffset(-5.0),
+                        child: const Text('-5s'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => adjustOffset(-0.5),
+                        child: const Text('-0.5s'),
+                      ),
+                      TextButton(
+                        onPressed: offset == 0.0
+                            ? null
+                            : () => notifier.updateConfig(
+                                  cfg.copyWith(timeOffsetSeconds: 0.0),
+                                ),
+                        child: Text(offsetLabel),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => adjustOffset(0.5),
+                        child: const Text('+0.5s'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => adjustOffset(5.0),
+                        child: const Text('+5s'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
           _SliderRow(
             label: '不透明度',

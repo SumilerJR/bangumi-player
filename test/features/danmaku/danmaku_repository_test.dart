@@ -1,0 +1,459 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:bangumi_player/core/database/app_database.dart';
+import 'package:bangumi_player/core/network/dandan_auth_interceptor.dart';
+import 'package:bangumi_player/features/danmaku/data/dandan_api_service.dart';
+import 'package:bangumi_player/features/danmaku/data/danmaku_repository.dart';
+import 'package:bangumi_player/features/danmaku/domain/danmaku_models.dart';
+import 'package:bangumi_player/features/danmaku/presentation/danmaku_controller.dart';
+import 'package:dio/dio.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+class _FakeDandanApiService extends DandanApiService {
+  _FakeDandanApiService() : super(Dio());
+
+  int matchCalls = 0;
+  final List<(String, String?)> searchCalls = [];
+  final Map<int, String> commentPools = {};
+  final Map<int, Future<String> Function()> delayedCommentLoaders = {};
+  List<DandanSearchEpisodeItem> nextSearchItems = const [];
+
+  @override
+  Future<DandanMatchResult> matchVideo({
+    required String fileName,
+    required String fileHash,
+    required int fileSize,
+    required int videoDurationSeconds,
+  }) async {
+    matchCalls++;
+    return const DandanMatchResult(isMatched: false, matches: []);
+  }
+
+  @override
+  Future<List<DandanSearchEpisodeItem>> searchEpisodes({
+    required String anime,
+    String? episode,
+  }) async {
+    searchCalls.add((anime, episode));
+    return nextSearchItems;
+  }
+
+  @override
+  Future<String> fetchCommentsRawJson(int episodeId) async {
+    final loader = delayedCommentLoaders[episodeId];
+    if (loader != null) {
+      return loader();
+    }
+    return commentPools[episodeId] ?? jsonEncode({'comments': <dynamic>[]});
+  }
+}
+
+void main() {
+  late AppDatabase db;
+  late Directory tempDir;
+  late _FakeDandanApiService fakeApi;
+
+  setUp(() async {
+    db = AppDatabase(NativeDatabase.memory());
+    tempDir = await Directory.systemTemp.createTemp('danmaku_repo_test_');
+    fakeApi = _FakeDandanApiService();
+  });
+
+  tearDown(() async {
+    await db.close();
+    if (tempDir.existsSync()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  test('未配置远程弹幕源时静默跳过请求，但仍为本地视频建档保续播进度', () async {
+    final videoFile = File(p.join(tempDir.path, 'Jujutsu Kaisen [01].mkv'));
+    await videoFile.writeAsBytes([1, 2, 3, 4]);
+
+    final repo = DanmakuRepository(
+      db: db,
+      apiService: fakeApi,
+      authConfigLoader: () async => const DandanAuthConfig(),
+    );
+
+    final result = await repo.loadForLocalFile(
+      filePath: videoFile.path,
+      fileHash16mb: 'abcd1234',
+      durationSeconds: 1420,
+      parsedEpisode: 1.0,
+    );
+
+    expect(result, isNotNull);
+    expect(result!.skippedUnconfigured, isTrue);
+    expect(fakeApi.matchCalls, equals(0));
+    expect(fakeApi.searchCalls, isEmpty);
+
+    final saved = await (db.select(db.localMediaFiles)
+          ..where((t) => t.filePath.equals(videoFile.path)))
+        .getSingleOrNull();
+    expect(saved, isNotNull);
+    expect(saved!.durationMs, equals(1420000));
+  });
+
+  test('同目录存在同名 .xml 弹幕时离线自动挂载为本地轨道', () async {
+    final videoFile = File(p.join(tempDir.path, '01.mkv'));
+    final xmlFile = File(p.join(tempDir.path, '01.xml'));
+    await videoFile.writeAsBytes([1, 2, 3]);
+    await xmlFile.writeAsString(
+      '<i><d p="6.5,1,25,16777215,1700000000,0,u1,1">本地XML弹幕</d></i>',
+    );
+
+    final repo = DanmakuRepository(
+      db: db,
+      apiService: fakeApi,
+      authConfigLoader: () async => const DandanAuthConfig(),
+    );
+
+    final result = await repo.loadForLocalFile(
+      filePath: videoFile.path,
+      fileHash16mb: 'hash01',
+      durationSeconds: 1400,
+      parsedEpisode: 1.0,
+    );
+
+    expect(result, isNotNull);
+    expect(result!.matchSource, equals('local_file'));
+    expect(result.tracks.single.platformKey, equals('local'));
+    expect(result.comments.single.text, equals('本地XML弹幕'));
+    expect(fakeApi.matchCalls, equals(0));
+  });
+
+  test('多阶段多源匹配：等价对齐「第一季/第1季/原名」、剔除第二季/粤语/剧场版，默认合并全部同季平台源并支持单源开关与删除',
+      () async {
+    final videoFile = File(
+      p.join(
+        tempDir.path,
+        '[BeanSub&FZSD&VCB-Studio] Jujutsu Kaisen [01][Ma10p_1080p].mkv',
+      ),
+    );
+    await videoFile.writeAsBytes([9, 8, 7]);
+
+    await db.into(db.animeSubjects).insert(
+          AnimeSubjectsCompanion.insert(
+            bgmSubjectId: const Value(294993),
+            title: '呪術廻戦',
+            titleCn: const Value('咒术回战'),
+          ),
+        );
+    await db.into(db.localMediaFiles).insert(
+          LocalMediaFilesCompanion.insert(
+            filePath: videoFile.path,
+            fileName: p.basename(videoFile.path),
+            fileSize: 3,
+            fileHash16mb: 'hash01',
+            bgmSubjectId: const Value(294993),
+            bgmEpisodeId: const Value(990001),
+            episodeSort: const Value(1.0),
+          ),
+        );
+
+    fakeApi.nextSearchItems = const [
+      // 干扰项：第二季、粤语配音、剧场版 0、续篇第 25 话 —— 均应被多阶段筛选剔除
+      DandanSearchEpisodeItem(
+        episodeId: 20001,
+        animeId: 801,
+        animeTitle: '咒术回战 第二季(2023)【日番】from tencent',
+        episodeTitle: '【qq】 咒术回战 第2季 第1话 怀玉',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 20002,
+        animeId: 802,
+        animeTitle: '咒术回战 第一季（粤语版）(2020)【日番】from bilibili',
+        episodeTitle: '【bilibili1】 第1话 两面宿傩',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 20003,
+        animeId: 803,
+        animeTitle: '剧场版 咒术回战 0(2021)【剧场版】from animeko',
+        episodeTitle: '【animeko】 第1话',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 20004,
+        animeId: 804,
+        animeTitle: '咒术回战 怀玉･玉折 (续篇)(2023)【TV动画】from animeko',
+        episodeTitle: '【animeko】 第25话 怀玉',
+      ),
+      // 正片第一季有效平台源：B站、腾讯、Animeko —— 应全部保留并默认合并
+      DandanSearchEpisodeItem(
+        episodeId: 10011,
+        animeId: 501,
+        animeTitle: '咒术回战 第一季(2020)【日番】from bilibili',
+        episodeTitle: '【bilibili1】 第1话 两面宿傩',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 10012,
+        animeId: 502,
+        animeTitle: '咒术回战 第1季(2020)【动漫】from 360',
+        episodeTitle: '【qq】 第1集',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 10013,
+        animeId: 503,
+        animeTitle: '咒术回战(2020)【TV动画】from animeko',
+        episodeTitle: '【animeko】 第1话 两面宿傩',
+      ),
+    ];
+
+    fakeApi.commentPools[10011] = jsonEncode({
+      'comments': [
+        {'p': '5.0,1,16777215,u_bili', 'm': 'B站弹幕1'},
+        {'p': '12.0,1,16777215,u_bili', 'm': 'B站弹幕2'},
+      ],
+    });
+    fakeApi.commentPools[10012] = jsonEncode({
+      'comments': [
+        {'p': '8.0,1,16777215,u_qq', 'm': '腾讯弹幕1'},
+      ],
+    });
+    fakeApi.commentPools[10013] = jsonEncode({
+      'comments': [
+        {'p': '2.0,1,16777215,u_ani', 'm': 'Animeko弹幕1'},
+      ],
+    });
+
+    final repo = DanmakuRepository(
+      db: db,
+      apiService: fakeApi,
+      authConfigLoader: () async => const DandanAuthConfig(
+        customProxyUrl: 'https://demo.vercel.app/secretToken',
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [danmakuRepositoryProvider.overrideWithValue(repo)],
+    );
+    addTearDown(container.dispose);
+
+    final notifier = container.read(danmakuControllerProvider.notifier);
+    await notifier.loadForFile(
+      filePath: videoFile.path,
+      fileHash16mb: 'hash01',
+      durationSeconds: 1440,
+      parsedEpisode: 1.0,
+    );
+
+    final state1 = container.read(danmakuControllerProvider);
+    // 自定义代理下已关联 Bangumi 条目时，自动跳过冗余的 /api/v2/match 指纹请求
+    expect(fakeApi.matchCalls, equals(0));
+    expect(fakeApi.searchCalls.first, equals(('咒术回战', '1')));
+    expect(
+      state1.tracks.map((t) => t.platformKey).toList(),
+      equals(['bilibili', 'qq', 'animeko']),
+    );
+    // 默认全部源启用并按时间排序合并（2.0s -> 5.0s -> 8.0s -> 12.0s）
+    expect(
+      state1.comments.map((c) => c.text).toList(),
+      equals(['Animeko弹幕1', 'B站弹幕1', '腾讯弹幕1', 'B站弹幕2']),
+    );
+    // 每条弹幕携带所属平台代表色
+    expect(
+      state1.comments[1].sourceColorValue,
+      equals(DanmakuPlatformMeta.bilibili.signatureColorValue),
+    );
+
+    // 停用腾讯源 -> 实时重算为 3 条
+    notifier.toggleTrackEnabled('ep:10012', false);
+    expect(
+      container.read(danmakuControllerProvider).comments.map((c) => c.text),
+      equals(['Animeko弹幕1', 'B站弹幕1', 'B站弹幕2']),
+    );
+
+    // 移除 Animeko 源 -> 列表只剩 2 个源，活跃池只剩 B站 2 条
+    notifier.removeTrack('ep:10013');
+    final stateAfterRemove = container.read(danmakuControllerProvider);
+    expect(stateAfterRemove.tracks.length, equals(2));
+    expect(
+      stateAfterRemove.comments.map((c) => c.text),
+      equals(['B站弹幕1', 'B站弹幕2']),
+    );
+  });
+
+  test('流式增量装载：先返回的平台弹幕立即渲染可用，慢源到达后自动合并且失败源不阻塞整体', () async {
+    final videoFile = File(p.join(tempDir.path, 'Jujutsu Kaisen 01.mkv'));
+    await videoFile.writeAsBytes([1, 2, 3]);
+
+    await db.into(db.animeSubjects).insert(
+          AnimeSubjectsCompanion.insert(
+            bgmSubjectId: const Value(294993),
+            title: '呪術廻戦',
+            titleCn: const Value('咒术回战'),
+          ),
+        );
+    await db.into(db.localMediaFiles).insert(
+          LocalMediaFilesCompanion.insert(
+            filePath: videoFile.path,
+            fileName: p.basename(videoFile.path),
+            fileSize: 3,
+            fileHash16mb: 'hash01',
+            bgmSubjectId: const Value(294993),
+            bgmEpisodeId: const Value(990001),
+            episodeSort: const Value(1.0),
+          ),
+        );
+
+    fakeApi.nextSearchItems = const [
+      DandanSearchEpisodeItem(
+        episodeId: 30001,
+        animeId: 501,
+        animeTitle: '咒术回战(2020)【TV动画】from bilibili',
+        episodeTitle: '【bilibili1】 第1话 两面宿傩',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 30002,
+        animeId: 502,
+        animeTitle: '咒术回战 第1季(2020)【2D动漫】from tencent',
+        episodeTitle: '【qq】 第1话 两面宿傩',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 30003,
+        animeId: 503,
+        animeTitle: '咒术回战(2020)【2D动漫】from iqiyi',
+        episodeTitle: '【qiyi】 第1集 两面宿傩',
+      ),
+    ];
+
+    fakeApi.commentPools[30001] = jsonEncode({
+      'comments': [
+        {'p': '3.0,1,16777215,u_bili', 'm': '快源B站弹幕'},
+      ],
+    });
+    final slowQqCompleter = Completer<String>();
+    fakeApi.delayedCommentLoaders[30002] = () => slowQqCompleter.future;
+    fakeApi.delayedCommentLoaders[30003] =
+        () => Future<String>.error(Exception('模拟单源网络波动'));
+
+    final repo = DanmakuRepository(
+      db: db,
+      apiService: fakeApi,
+      authConfigLoader: () async => const DandanAuthConfig(
+        customProxyUrl: 'https://demo.vercel.app/secretToken',
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: [danmakuRepositoryProvider.overrideWithValue(repo)],
+    );
+    addTearDown(container.dispose);
+
+    final notifier = container.read(danmakuControllerProvider.notifier);
+    final loadFuture = notifier.loadForFile(
+      filePath: videoFile.path,
+      fileHash16mb: 'hash01',
+      durationSeconds: 1440,
+      parsedEpisode: 1.0,
+    );
+
+    // 让事件循环推进到第 1 个快源（B站）完成、第 2 个慢源（腾讯）尚在等待中
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final midState = container.read(danmakuControllerProvider);
+    expect(midState.isLoading, isTrue);
+    expect(midState.pendingTrackTotal, equals(3));
+    expect(midState.tracks.map((t) => t.platformKey), equals(['bilibili']));
+    expect(midState.comments.map((c) => c.text), equals(['快源B站弹幕']));
+
+    // 释放慢源（腾讯），第 3 源（爱奇艺）抛异常应被安全隔离
+    slowQqCompleter.complete(
+      jsonEncode({
+        'comments': [
+          {'p': '1.0,1,16777215,u_qq', 'm': '后到腾讯弹幕'},
+        ],
+      }),
+    );
+    await loadFuture;
+
+    final finalState = container.read(danmakuControllerProvider);
+    expect(finalState.isLoading, isFalse);
+    expect(
+      finalState.tracks.map((t) => t.platformKey),
+      equals(['bilibili', 'qq']),
+    );
+    expect(
+      finalState.comments.map((c) => c.text),
+      equals(['后到腾讯弹幕', '快源B站弹幕']),
+    );
+  });
+
+  test('未入库独立本地视频直接播放时：自动通过只读番名提示解析中文名挂载多源弹幕，且不越权写入媒体库 bgmSubjectId',
+      () async {
+    final showDir = Directory(p.join(tempDir.path, 'UnboundShow'))
+      ..createSync();
+    final danmakuSubDir = Directory(p.join(showDir.path, 'Danmaku'))
+      ..createSync();
+    final videoFile = File(
+      p.join(
+        showDir.path,
+        '[BeanSub&VCB-Studio] Jujutsu Kaisen [01][1080p].mkv',
+      ),
+    );
+    await videoFile.writeAsBytes([4, 5, 6]);
+    await File(p.join(danmakuSubDir.path, '01.xml')).writeAsString(
+      '<i><d p="1.5,1,25,16777215,1700000000,0,u_loc,1">子目录本地XML</d></i>',
+    );
+
+    fakeApi.nextSearchItems = const [
+      DandanSearchEpisodeItem(
+        episodeId: 40001,
+        animeId: 501,
+        animeTitle: '咒术回战(2020)【TV动画】from bilibili',
+        episodeTitle: '【bilibili1】 第1话 两面宿傩',
+      ),
+    ];
+    fakeApi.commentPools[40001] = jsonEncode({
+      'comments': [
+        {'p': '4.0,1,16777215,u_bili', 'm': '自动匹配的在线B站弹幕'},
+      ],
+    });
+
+    final hintedQueries = <String>[];
+    final repo = DanmakuRepository(
+      db: db,
+      apiService: fakeApi,
+      authConfigLoader: () async => const DandanAuthConfig(
+        customProxyUrl: 'https://demo.vercel.app/secretToken',
+      ),
+      titleHintResolver: (rawKeyword) async {
+        hintedQueries.add(rawKeyword);
+        if (rawKeyword.toLowerCase().contains('jujutsu kaisen')) {
+          return const ['咒术回战', '呪術廻戦'];
+        }
+        return const [];
+      },
+    );
+
+    final result = await repo.loadForLocalFile(
+      filePath: videoFile.path,
+      fileHash16mb: 'unbound_hash',
+      durationSeconds: 1420,
+      parsedEpisode: 1.0,
+    );
+
+    expect(result, isNotNull);
+    expect(hintedQueries, contains('Jujutsu Kaisen'));
+    expect(fakeApi.searchCalls.first, equals(('咒术回战', '1')));
+    expect(
+      result!.tracks.map((t) => t.platformKey).toList(),
+      equals(['local', 'bilibili']),
+    );
+    expect(
+      result.comments.map((c) => c.text).toList(),
+      equals(['子目录本地XML', '自动匹配的在线B站弹幕']),
+    );
+
+    // 验证未越权跳过媒体库确认步骤写入 bgmSubjectId 或 dandanAnimeId
+    final mediaRow = await (db.select(db.localMediaFiles)
+          ..where((t) => t.filePath.equals(videoFile.path)))
+        .getSingle();
+    expect(mediaRow.bgmSubjectId, isNull);
+    expect(mediaRow.dandanAnimeId, isNull);
+  });
+}

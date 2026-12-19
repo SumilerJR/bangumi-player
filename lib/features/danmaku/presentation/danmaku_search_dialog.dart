@@ -9,9 +9,11 @@ class DanmakuSearchDialog extends ConsumerStatefulWidget {
   const DanmakuSearchDialog({
     super.key,
     this.initialKeyword = '',
+    this.initialEpisode = '',
   });
 
   final String initialKeyword;
+  final String initialEpisode;
 
   @override
   ConsumerState<DanmakuSearchDialog> createState() =>
@@ -20,7 +22,7 @@ class DanmakuSearchDialog extends ConsumerStatefulWidget {
 
 class _DanmakuSearchDialogState extends ConsumerState<DanmakuSearchDialog> {
   late final TextEditingController _animeController;
-  final TextEditingController _episodeController = TextEditingController();
+  late final TextEditingController _episodeController;
 
   List<DandanSearchEpisodeItem> _results = const [];
   bool _isSearching = false;
@@ -30,6 +32,12 @@ class _DanmakuSearchDialogState extends ConsumerState<DanmakuSearchDialog> {
   void initState() {
     super.initState();
     _animeController = TextEditingController(text: widget.initialKeyword);
+    _episodeController = TextEditingController(text: widget.initialEpisode);
+    if (widget.initialKeyword.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _search();
+      });
+    }
   }
 
   @override
@@ -71,10 +79,10 @@ class _DanmakuSearchDialogState extends ConsumerState<DanmakuSearchDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('手动搜索并绑定弹幕'),
+      title: const Text('搜索并添加 / 绑定弹幕源'),
       content: SizedBox(
-        width: 560,
-        height: 420,
+        width: 620,
+        height: 440,
         child: Column(
           children: [
             Row(
@@ -85,7 +93,7 @@ class _DanmakuSearchDialogState extends ConsumerState<DanmakuSearchDialog> {
                     controller: _animeController,
                     decoration: const InputDecoration(
                       labelText: '番剧名称',
-                      hintText: '例如：葬送的芙莉莲',
+                      hintText: '例如：咒术回战',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -118,7 +126,7 @@ class _DanmakuSearchDialogState extends ConsumerState<DanmakuSearchDialog> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
                   _error!,
-                  style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                  style: TextStyle(color: Colors.red.shade700, fontSize: 12),
                 ),
               ),
             Expanded(
@@ -126,25 +134,65 @@ class _DanmakuSearchDialogState extends ConsumerState<DanmakuSearchDialog> {
                   ? const Center(child: CircularProgressIndicator())
                   : _results.isEmpty
                       ? const Center(
-                          child: Text('输入番剧名搜索后，点击目标单集即可手动绑定（不会在重扫时被覆盖）'),
+                          child: Text('搜索后可将任意平台弹幕源「+ 合并」到当前池，或「仅用此源」'),
                         )
                       : ListView.separated(
                           itemCount: _results.length,
                           separatorBuilder: (_, _) => const Divider(height: 1),
                           itemBuilder: (context, index) {
                             final item = _results[index];
+                            final platform = DanmakuPlatformMeta.detect(
+                              animeTitle: item.animeTitle,
+                              episodeTitle: item.episodeTitle,
+                            );
+                            final dotColor = Color(platform.signatureColorValue);
                             return ListTile(
-                              title: Text(item.animeTitle),
-                              subtitle: Text(
-                                '${item.episodeTitle} (episodeId: ${item.episodeId})',
+                              dense: true,
+                              leading: Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: dotColor,
+                                  shape: BoxShape.circle,
+                                ),
                               ),
-                              trailing: const Icon(Icons.link_rounded),
-                              onTap: () async {
-                                Navigator.of(context).pop();
-                                await ref
-                                    .read(danmakuControllerProvider.notifier)
-                                    .manualBindEpisode(item);
-                              },
+                              title: Text(
+                                '[${platform.label}] ${item.animeTitle}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                item.episodeTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: Wrap(
+                                spacing: 6,
+                                children: [
+                                  FilledButton.tonal(
+                                    onPressed: () async {
+                                      Navigator.of(context).pop();
+                                      await ref
+                                          .read(
+                                            danmakuControllerProvider.notifier,
+                                          )
+                                          .addSearchSourceTrack(item);
+                                    },
+                                    child: const Text('+ 合并'),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () async {
+                                      Navigator.of(context).pop();
+                                      await ref
+                                          .read(
+                                            danmakuControllerProvider.notifier,
+                                          )
+                                          .manualBindEpisode(item);
+                                    },
+                                    child: const Text('仅用此源'),
+                                  ),
+                                ],
+                              ),
                             );
                           },
                         ),

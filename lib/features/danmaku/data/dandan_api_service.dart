@@ -86,14 +86,16 @@ class DandanApiService {
     return null;
   }
 
-  /// Fetches aggregated danmaku pool and returns raw JSON string for caching
-  /// and Isolate parsing.
+  /// Fetches aggregated danmaku pool and returns raw JSON/XML string for
+  /// caching and Isolate parsing.
+  /// 显式携带 `format=json` 以同时兼容弹弹play 官方 API v2 与自建 `danmu_api`。
   Future<String> fetchCommentsRawJson(int episodeId) async {
     final response = await _dio.get<dynamic>(
       '/api/v2/comment/$episodeId',
       queryParameters: const <String, dynamic>{
         'withRelated': true,
         'chConvert': 1,
+        'format': 'json',
       },
     );
 
@@ -102,6 +104,12 @@ class DandanApiService {
       return data;
     }
     return jsonEncode(data ?? const <String, dynamic>{'comments': <dynamic>[]});
+  }
+
+  /// 使用标准剧集检索接口验证弹幕源鉴权、Token 子路径与上游连通性。
+  Future<int> testConnection({String sampleAnime = '咒术回战'}) async {
+    final episodes = await searchEpisodes(anime: sampleAnime, episode: '1');
+    return episodes.length;
   }
 }
 
