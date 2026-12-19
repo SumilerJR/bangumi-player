@@ -1,5 +1,11 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/dandan_auth_interceptor.dart';
@@ -29,19 +35,108 @@ class BangumiSettingsConfig {
 }
 
 class SettingsRepository {
-  SettingsRepository({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+  SettingsRepository({
+    FlutterSecureStorage? storage,
+    Future<Directory> Function()? supportDirProvider,
+  })  : _storage = storage ??
+            const FlutterSecureStorage(
+              // macOS 默认的 Data Protection Keychain 要求付费开发者证书与
+              // keychain-access-groups 签名权限，本地开源构建会触发 OSStatus -34018 写入失败；
+              // 关闭 usesDataProtectionKeychain 改用传统登录钥匙串。
+              mOptions: MacOsOptions(
+                accountName: 'bangumi_player',
+                usesDataProtectionKeychain: false,
+              ),
+            ),
+        _supportDirProvider =
+            supportDirProvider ?? getApplicationSupportDirectory;
 
   final FlutterSecureStorage _storage;
+  final Future<Directory> Function() _supportDirProvider;
+
+  Future<File> _fallbackFile() async {
+    final dir = await _supportDirProvider();
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return File(p.join(dir.path, 'local_credentials.json'));
+  }
+
+  Future<Map<String, String>> _readFallbackMap() async {
+    try {
+      final file = await _fallbackFile();
+      if (!file.existsSync()) return <String, String>{};
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return <String, String>{};
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return {
+          for (final entry in decoded.entries)
+            if (entry.key is String && entry.value is String)
+              entry.key as String: entry.value as String,
+        };
+      }
+    } catch (_) {
+      // Fallback file损坏时忽略并返回空映射。
+    }
+    return <String, String>{};
+  }
+
+  Future<void> _writeFallbackValue(String key, String value) async {
+    final file = await _fallbackFile();
+    final map = await _readFallbackMap();
+    map[key] = value;
+    await file.writeAsString(jsonEncode(map), flush: true);
+    if (!Platform.isWindows) {
+      // 仅限当前系统用户读写（0600）。
+      try {
+        await Process.run('chmod', ['600', file.path]);
+      } catch (_) {}
+    }
+  }
+
+  Future<String?> _readValue(String key) async {
+    try {
+      final val = await _storage.read(key: key);
+      if (val != null && val.isNotEmpty) {
+        return val;
+      }
+      final fallback = await _readFallbackMap();
+      return fallback[key] ?? val;
+    } on PlatformException {
+      final fallback = await _readFallbackMap();
+      return fallback[key];
+    } on MissingPluginException {
+      final fallback = await _readFallbackMap();
+      return fallback[key];
+    }
+  }
+
+  Future<void> _writeValue(String key, String value) async {
+    var wroteToKeychain = false;
+    try {
+      await _storage.write(key: key, value: value);
+      final verify = await _storage.read(key: key);
+      wroteToKeychain = (verify == value);
+    } on PlatformException {
+      wroteToKeychain = false;
+    } on MissingPluginException {
+      wroteToKeychain = false;
+    }
+
+    // 若钥匙串因未签名权限（如 -34018）或锁定未能落盘，回退写入 0600 权限的应用支持目录文件；
+    // 若本地回退文件已存在或处于 macOS 开发环境，同步更新避免旧值残留或重编译 CDHash 变化。
+    final fallbackExists = (await _fallbackFile()).existsSync();
+    if (!wroteToKeychain || Platform.isMacOS || fallbackExists) {
+      await _writeFallbackValue(key, value);
+    }
+  }
 
   Future<DandanAuthConfig> loadDandanAuthConfig() async {
-    final appId = await _storage.read(key: SettingsKeys.dandanAppId) ?? '';
-    final appSecret =
-        await _storage.read(key: SettingsKeys.dandanAppSecret) ?? '';
-    final proxyUrl =
-        await _storage.read(key: SettingsKeys.dandanProxyUrl) ?? '';
-    final skipRaw =
-        await _storage.read(key: SettingsKeys.dandanSkipSignatureOnProxy);
+    final appId = await _readValue(SettingsKeys.dandanAppId) ?? '';
+    final appSecret = await _readValue(SettingsKeys.dandanAppSecret) ?? '';
+    final proxyUrl = await _readValue(SettingsKeys.dandanProxyUrl) ?? '';
+    final skipRaw = await _readValue(SettingsKeys.dandanSkipSignatureOnProxy);
     final skipSignature = skipRaw == null ? true : skipRaw == 'true';
 
     return DandanAuthConfig(
@@ -53,33 +148,27 @@ class SettingsRepository {
   }
 
   Future<void> saveDandanAuthConfig(DandanAuthConfig config) async {
-    await _storage.write(
-      key: SettingsKeys.dandanAppId,
-      value: config.appId.trim(),
+    await _writeValue(SettingsKeys.dandanAppId, config.appId.trim());
+    await _writeValue(SettingsKeys.dandanAppSecret, config.appSecret.trim());
+    await _writeValue(
+      SettingsKeys.dandanProxyUrl,
+      config.customProxyUrl.trim(),
     );
-    await _storage.write(
-      key: SettingsKeys.dandanAppSecret,
-      value: config.appSecret.trim(),
-    );
-    await _storage.write(
-      key: SettingsKeys.dandanProxyUrl,
-      value: config.customProxyUrl.trim(),
-    );
-    await _storage.write(
-      key: SettingsKeys.dandanSkipSignatureOnProxy,
-      value: config.skipSignatureWhenUsingProxy.toString(),
+    await _writeValue(
+      SettingsKeys.dandanSkipSignatureOnProxy,
+      config.skipSignatureWhenUsingProxy.toString(),
     );
   }
 
   Future<String> loadBangumiToken() async {
-    return (await _storage.read(key: SettingsKeys.bangumiPat)) ?? '';
+    return (await _readValue(SettingsKeys.bangumiPat)) ?? '';
   }
 
   Future<BangumiSettingsConfig> loadBangumiConfig() async {
     final token = await loadBangumiToken();
-    final thresholdRaw = await _storage.read(key: SettingsKeys.syncThreshold);
-    final threshold = double.tryParse(thresholdRaw ?? '') ??
-        AppConstants.defaultSyncThreshold;
+    final thresholdRaw = await _readValue(SettingsKeys.syncThreshold);
+    final threshold =
+        double.tryParse(thresholdRaw ?? '') ?? AppConstants.defaultSyncThreshold;
     return BangumiSettingsConfig(
       personalAccessToken: token,
       syncThreshold: threshold.clamp(0.5, 0.98),
@@ -87,13 +176,13 @@ class SettingsRepository {
   }
 
   Future<void> saveBangumiConfig(BangumiSettingsConfig config) async {
-    await _storage.write(
-      key: SettingsKeys.bangumiPat,
-      value: config.personalAccessToken.trim(),
+    await _writeValue(
+      SettingsKeys.bangumiPat,
+      config.personalAccessToken.trim(),
     );
-    await _storage.write(
-      key: SettingsKeys.syncThreshold,
-      value: config.syncThreshold.clamp(0.5, 0.98).toStringAsFixed(2),
+    await _writeValue(
+      SettingsKeys.syncThreshold,
+      config.syncThreshold.clamp(0.5, 0.98).toStringAsFixed(2),
     );
   }
 }

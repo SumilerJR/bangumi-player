@@ -8,10 +8,14 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app/app.dart';
 import 'core/constants/app_constants.dart';
+import 'core/network/system_proxy_resolver.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  if (!kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
+    await SystemProxyResolver.installGlobalOverrides();
+  }
 
   if (!kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
     final window = WindowManager.instance.getCurrent();

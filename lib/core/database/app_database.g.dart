@@ -12,30 +12,47 @@ class $LibraryFoldersTable extends LibraryFolders
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<int> id = GeneratedColumn<int>(
-      'id', aliasedName, false,
-      hasAutoIncrement: true,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultConstraints:
-          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
   static const VerificationMeta _pathMeta = const VerificationMeta('path');
   @override
   late final GeneratedColumn<String> path = GeneratedColumn<String>(
-      'path', aliasedName, false,
-      type: DriftSqlType.string,
-      requiredDuringInsert: true,
-      defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'));
+    'path',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+  );
   static const VerificationMeta _nameMeta = const VerificationMeta('name');
   @override
   late final GeneratedColumn<String> name = GeneratedColumn<String>(
-      'name', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _lastScannedAtMeta =
-      const VerificationMeta('lastScannedAt');
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastScannedAtMeta = const VerificationMeta(
+    'lastScannedAt',
+  );
   @override
   late final GeneratedColumn<DateTime> lastScannedAt =
-      GeneratedColumn<DateTime>('last_scanned_at', aliasedName, true,
-          type: DriftSqlType.dateTime, requiredDuringInsert: false);
+      GeneratedColumn<DateTime>(
+        'last_scanned_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: false,
+      );
   @override
   List<GeneratedColumn> get $columns => [id, path, name, lastScannedAt];
   @override
@@ -44,8 +61,10 @@ class $LibraryFoldersTable extends LibraryFolders
   String get actualTableName => $name;
   static const String $name = 'library_folders';
   @override
-  VerificationContext validateIntegrity(Insertable<LibraryFolder> instance,
-      {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<LibraryFolder> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('id')) {
@@ -53,21 +72,28 @@ class $LibraryFoldersTable extends LibraryFolders
     }
     if (data.containsKey('path')) {
       context.handle(
-          _pathMeta, path.isAcceptableOrUnknown(data['path']!, _pathMeta));
+        _pathMeta,
+        path.isAcceptableOrUnknown(data['path']!, _pathMeta),
+      );
     } else if (isInserting) {
       context.missing(_pathMeta);
     }
     if (data.containsKey('name')) {
       context.handle(
-          _nameMeta, name.isAcceptableOrUnknown(data['name']!, _nameMeta));
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
     } else if (isInserting) {
       context.missing(_nameMeta);
     }
     if (data.containsKey('last_scanned_at')) {
       context.handle(
+        _lastScannedAtMeta,
+        lastScannedAt.isAcceptableOrUnknown(
+          data['last_scanned_at']!,
           _lastScannedAtMeta,
-          lastScannedAt.isAcceptableOrUnknown(
-              data['last_scanned_at']!, _lastScannedAtMeta));
+        ),
+      );
     }
     return context;
   }
@@ -78,14 +104,22 @@ class $LibraryFoldersTable extends LibraryFolders
   LibraryFolder map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return LibraryFolder(
-      id: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
-      path: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}path'])!,
-      name: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}name'])!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      path: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}path'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
       lastScannedAt: attachedDatabase.typeMapping.read(
-          DriftSqlType.dateTime, data['${effectivePrefix}last_scanned_at']),
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_scanned_at'],
+      ),
     );
   }
 
@@ -100,11 +134,12 @@ class LibraryFolder extends DataClass implements Insertable<LibraryFolder> {
   final String path;
   final String name;
   final DateTime? lastScannedAt;
-  const LibraryFolder(
-      {required this.id,
-      required this.path,
-      required this.name,
-      this.lastScannedAt});
+  const LibraryFolder({
+    required this.id,
+    required this.path,
+    required this.name,
+    this.lastScannedAt,
+  });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -128,8 +163,10 @@ class LibraryFolder extends DataClass implements Insertable<LibraryFolder> {
     );
   }
 
-  factory LibraryFolder.fromJson(Map<String, dynamic> json,
-      {ValueSerializer? serializer}) {
+  factory LibraryFolder.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return LibraryFolder(
       id: serializer.fromJson<int>(json['id']),
@@ -149,18 +186,19 @@ class LibraryFolder extends DataClass implements Insertable<LibraryFolder> {
     };
   }
 
-  LibraryFolder copyWith(
-          {int? id,
-          String? path,
-          String? name,
-          Value<DateTime?> lastScannedAt = const Value.absent()}) =>
-      LibraryFolder(
-        id: id ?? this.id,
-        path: path ?? this.path,
-        name: name ?? this.name,
-        lastScannedAt:
-            lastScannedAt.present ? lastScannedAt.value : this.lastScannedAt,
-      );
+  LibraryFolder copyWith({
+    int? id,
+    String? path,
+    String? name,
+    Value<DateTime?> lastScannedAt = const Value.absent(),
+  }) => LibraryFolder(
+    id: id ?? this.id,
+    path: path ?? this.path,
+    name: name ?? this.name,
+    lastScannedAt: lastScannedAt.present
+        ? lastScannedAt.value
+        : this.lastScannedAt,
+  );
   LibraryFolder copyWithCompanion(LibraryFoldersCompanion data) {
     return LibraryFolder(
       id: data.id.present ? data.id.value : this.id,
@@ -211,8 +249,8 @@ class LibraryFoldersCompanion extends UpdateCompanion<LibraryFolder> {
     required String path,
     required String name,
     this.lastScannedAt = const Value.absent(),
-  })  : path = Value(path),
-        name = Value(name);
+  }) : path = Value(path),
+       name = Value(name);
   static Insertable<LibraryFolder> custom({
     Expression<int>? id,
     Expression<String>? path,
@@ -227,11 +265,12 @@ class LibraryFoldersCompanion extends UpdateCompanion<LibraryFolder> {
     });
   }
 
-  LibraryFoldersCompanion copyWith(
-      {Value<int>? id,
-      Value<String>? path,
-      Value<String>? name,
-      Value<DateTime?>? lastScannedAt}) {
+  LibraryFoldersCompanion copyWith({
+    Value<int>? id,
+    Value<String>? path,
+    Value<String>? name,
+    Value<DateTime?>? lastScannedAt,
+  }) {
     return LibraryFoldersCompanion(
       id: id ?? this.id,
       path: path ?? this.path,
@@ -270,6 +309,382 @@ class LibraryFoldersCompanion extends UpdateCompanion<LibraryFolder> {
   }
 }
 
+class $FolderBindingsTable extends FolderBindings
+    with TableInfo<$FolderBindingsTable, FolderBinding> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $FolderBindingsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _folderIdMeta = const VerificationMeta(
+    'folderId',
+  );
+  @override
+  late final GeneratedColumn<int> folderId = GeneratedColumn<int>(
+    'folder_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES library_folders (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _directoryMeta = const VerificationMeta(
+    'directory',
+  );
+  @override
+  late final GeneratedColumn<String> directory = GeneratedColumn<String>(
+    'directory',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _seriesKeyMeta = const VerificationMeta(
+    'seriesKey',
+  );
+  @override
+  late final GeneratedColumn<String> seriesKey = GeneratedColumn<String>(
+    'series_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _subjectIdMeta = const VerificationMeta(
+    'subjectId',
+  );
+  @override
+  late final GeneratedColumn<int> subjectId = GeneratedColumn<int>(
+    'subject_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _episodeOffsetMeta = const VerificationMeta(
+    'episodeOffset',
+  );
+  @override
+  late final GeneratedColumn<int> episodeOffset = GeneratedColumn<int>(
+    'episode_offset',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    folderId,
+    directory,
+    seriesKey,
+    subjectId,
+    episodeOffset,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'folder_bindings';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<FolderBinding> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('folder_id')) {
+      context.handle(
+        _folderIdMeta,
+        folderId.isAcceptableOrUnknown(data['folder_id']!, _folderIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_folderIdMeta);
+    }
+    if (data.containsKey('directory')) {
+      context.handle(
+        _directoryMeta,
+        directory.isAcceptableOrUnknown(data['directory']!, _directoryMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_directoryMeta);
+    }
+    if (data.containsKey('series_key')) {
+      context.handle(
+        _seriesKeyMeta,
+        seriesKey.isAcceptableOrUnknown(data['series_key']!, _seriesKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_seriesKeyMeta);
+    }
+    if (data.containsKey('subject_id')) {
+      context.handle(
+        _subjectIdMeta,
+        subjectId.isAcceptableOrUnknown(data['subject_id']!, _subjectIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_subjectIdMeta);
+    }
+    if (data.containsKey('episode_offset')) {
+      context.handle(
+        _episodeOffsetMeta,
+        episodeOffset.isAcceptableOrUnknown(
+          data['episode_offset']!,
+          _episodeOffsetMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_episodeOffsetMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {directory, seriesKey};
+  @override
+  FolderBinding map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return FolderBinding(
+      folderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}folder_id'],
+      )!,
+      directory: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}directory'],
+      )!,
+      seriesKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}series_key'],
+      )!,
+      subjectId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}subject_id'],
+      )!,
+      episodeOffset: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}episode_offset'],
+      )!,
+    );
+  }
+
+  @override
+  $FolderBindingsTable createAlias(String alias) {
+    return $FolderBindingsTable(attachedDatabase, alias);
+  }
+}
+
+class FolderBinding extends DataClass implements Insertable<FolderBinding> {
+  final int folderId;
+  final String directory;
+  final String seriesKey;
+  final int subjectId;
+  final int episodeOffset;
+  const FolderBinding({
+    required this.folderId,
+    required this.directory,
+    required this.seriesKey,
+    required this.subjectId,
+    required this.episodeOffset,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['folder_id'] = Variable<int>(folderId);
+    map['directory'] = Variable<String>(directory);
+    map['series_key'] = Variable<String>(seriesKey);
+    map['subject_id'] = Variable<int>(subjectId);
+    map['episode_offset'] = Variable<int>(episodeOffset);
+    return map;
+  }
+
+  FolderBindingsCompanion toCompanion(bool nullToAbsent) {
+    return FolderBindingsCompanion(
+      folderId: Value(folderId),
+      directory: Value(directory),
+      seriesKey: Value(seriesKey),
+      subjectId: Value(subjectId),
+      episodeOffset: Value(episodeOffset),
+    );
+  }
+
+  factory FolderBinding.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return FolderBinding(
+      folderId: serializer.fromJson<int>(json['folderId']),
+      directory: serializer.fromJson<String>(json['directory']),
+      seriesKey: serializer.fromJson<String>(json['seriesKey']),
+      subjectId: serializer.fromJson<int>(json['subjectId']),
+      episodeOffset: serializer.fromJson<int>(json['episodeOffset']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'folderId': serializer.toJson<int>(folderId),
+      'directory': serializer.toJson<String>(directory),
+      'seriesKey': serializer.toJson<String>(seriesKey),
+      'subjectId': serializer.toJson<int>(subjectId),
+      'episodeOffset': serializer.toJson<int>(episodeOffset),
+    };
+  }
+
+  FolderBinding copyWith({
+    int? folderId,
+    String? directory,
+    String? seriesKey,
+    int? subjectId,
+    int? episodeOffset,
+  }) => FolderBinding(
+    folderId: folderId ?? this.folderId,
+    directory: directory ?? this.directory,
+    seriesKey: seriesKey ?? this.seriesKey,
+    subjectId: subjectId ?? this.subjectId,
+    episodeOffset: episodeOffset ?? this.episodeOffset,
+  );
+  FolderBinding copyWithCompanion(FolderBindingsCompanion data) {
+    return FolderBinding(
+      folderId: data.folderId.present ? data.folderId.value : this.folderId,
+      directory: data.directory.present ? data.directory.value : this.directory,
+      seriesKey: data.seriesKey.present ? data.seriesKey.value : this.seriesKey,
+      subjectId: data.subjectId.present ? data.subjectId.value : this.subjectId,
+      episodeOffset: data.episodeOffset.present
+          ? data.episodeOffset.value
+          : this.episodeOffset,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FolderBinding(')
+          ..write('folderId: $folderId, ')
+          ..write('directory: $directory, ')
+          ..write('seriesKey: $seriesKey, ')
+          ..write('subjectId: $subjectId, ')
+          ..write('episodeOffset: $episodeOffset')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(folderId, directory, seriesKey, subjectId, episodeOffset);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is FolderBinding &&
+          other.folderId == this.folderId &&
+          other.directory == this.directory &&
+          other.seriesKey == this.seriesKey &&
+          other.subjectId == this.subjectId &&
+          other.episodeOffset == this.episodeOffset);
+}
+
+class FolderBindingsCompanion extends UpdateCompanion<FolderBinding> {
+  final Value<int> folderId;
+  final Value<String> directory;
+  final Value<String> seriesKey;
+  final Value<int> subjectId;
+  final Value<int> episodeOffset;
+  final Value<int> rowid;
+  const FolderBindingsCompanion({
+    this.folderId = const Value.absent(),
+    this.directory = const Value.absent(),
+    this.seriesKey = const Value.absent(),
+    this.subjectId = const Value.absent(),
+    this.episodeOffset = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  FolderBindingsCompanion.insert({
+    required int folderId,
+    required String directory,
+    required String seriesKey,
+    required int subjectId,
+    required int episodeOffset,
+    this.rowid = const Value.absent(),
+  }) : folderId = Value(folderId),
+       directory = Value(directory),
+       seriesKey = Value(seriesKey),
+       subjectId = Value(subjectId),
+       episodeOffset = Value(episodeOffset);
+  static Insertable<FolderBinding> custom({
+    Expression<int>? folderId,
+    Expression<String>? directory,
+    Expression<String>? seriesKey,
+    Expression<int>? subjectId,
+    Expression<int>? episodeOffset,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (folderId != null) 'folder_id': folderId,
+      if (directory != null) 'directory': directory,
+      if (seriesKey != null) 'series_key': seriesKey,
+      if (subjectId != null) 'subject_id': subjectId,
+      if (episodeOffset != null) 'episode_offset': episodeOffset,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  FolderBindingsCompanion copyWith({
+    Value<int>? folderId,
+    Value<String>? directory,
+    Value<String>? seriesKey,
+    Value<int>? subjectId,
+    Value<int>? episodeOffset,
+    Value<int>? rowid,
+  }) {
+    return FolderBindingsCompanion(
+      folderId: folderId ?? this.folderId,
+      directory: directory ?? this.directory,
+      seriesKey: seriesKey ?? this.seriesKey,
+      subjectId: subjectId ?? this.subjectId,
+      episodeOffset: episodeOffset ?? this.episodeOffset,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (folderId.present) {
+      map['folder_id'] = Variable<int>(folderId.value);
+    }
+    if (directory.present) {
+      map['directory'] = Variable<String>(directory.value);
+    }
+    if (seriesKey.present) {
+      map['series_key'] = Variable<String>(seriesKey.value);
+    }
+    if (subjectId.present) {
+      map['subject_id'] = Variable<int>(subjectId.value);
+    }
+    if (episodeOffset.present) {
+      map['episode_offset'] = Variable<int>(episodeOffset.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FolderBindingsCompanion(')
+          ..write('folderId: $folderId, ')
+          ..write('directory: $directory, ')
+          ..write('seriesKey: $seriesKey, ')
+          ..write('subjectId: $subjectId, ')
+          ..write('episodeOffset: $episodeOffset, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $AnimeSubjectsTable extends AnimeSubjects
     with TableInfo<$AnimeSubjectsTable, AnimeSubject> {
   @override
@@ -279,83 +694,126 @@ class $AnimeSubjectsTable extends AnimeSubjects
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<int> id = GeneratedColumn<int>(
-      'id', aliasedName, false,
-      hasAutoIncrement: true,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultConstraints:
-          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
-  static const VerificationMeta _bgmSubjectIdMeta =
-      const VerificationMeta('bgmSubjectId');
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _bgmSubjectIdMeta = const VerificationMeta(
+    'bgmSubjectId',
+  );
   @override
   late final GeneratedColumn<int> bgmSubjectId = GeneratedColumn<int>(
-      'bgm_subject_id', aliasedName, true,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'));
-  static const VerificationMeta _dandanAnimeIdMeta =
-      const VerificationMeta('dandanAnimeId');
+    'bgm_subject_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+  );
+  static const VerificationMeta _dandanAnimeIdMeta = const VerificationMeta(
+    'dandanAnimeId',
+  );
   @override
   late final GeneratedColumn<int> dandanAnimeId = GeneratedColumn<int>(
-      'dandan_anime_id', aliasedName, true,
-      type: DriftSqlType.int, requiredDuringInsert: false);
+    'dandan_anime_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _titleMeta = const VerificationMeta('title');
   @override
   late final GeneratedColumn<String> title = GeneratedColumn<String>(
-      'title', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _titleCnMeta =
-      const VerificationMeta('titleCn');
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleCnMeta = const VerificationMeta(
+    'titleCn',
+  );
   @override
   late final GeneratedColumn<String> titleCn = GeneratedColumn<String>(
-      'title_cn', aliasedName, true,
-      type: DriftSqlType.string, requiredDuringInsert: false);
-  static const VerificationMeta _coverUrlMeta =
-      const VerificationMeta('coverUrl');
+    'title_cn',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _coverUrlMeta = const VerificationMeta(
+    'coverUrl',
+  );
   @override
   late final GeneratedColumn<String> coverUrl = GeneratedColumn<String>(
-      'cover_url', aliasedName, true,
-      type: DriftSqlType.string, requiredDuringInsert: false);
-  static const VerificationMeta _totalEpisodesMeta =
-      const VerificationMeta('totalEpisodes');
+    'cover_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _totalEpisodesMeta = const VerificationMeta(
+    'totalEpisodes',
+  );
   @override
   late final GeneratedColumn<int> totalEpisodes = GeneratedColumn<int>(
-      'total_episodes', aliasedName, true,
-      type: DriftSqlType.int, requiredDuringInsert: false);
-  static const VerificationMeta _collectionTypeMeta =
-      const VerificationMeta('collectionType');
+    'total_episodes',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _collectionTypeMeta = const VerificationMeta(
+    'collectionType',
+  );
   @override
   late final GeneratedColumn<int> collectionType = GeneratedColumn<int>(
-      'collection_type', aliasedName, true,
-      type: DriftSqlType.int, requiredDuringInsert: false);
-  static const VerificationMeta _updatedAtMeta =
-      const VerificationMeta('updatedAt');
+    'collection_type',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
   @override
   late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
-      'updated_at', aliasedName, false,
-      type: DriftSqlType.dateTime,
-      requiredDuringInsert: false,
-      defaultValue: currentDateAndTime);
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
   @override
   List<GeneratedColumn> get $columns => [
-        id,
-        bgmSubjectId,
-        dandanAnimeId,
-        title,
-        titleCn,
-        coverUrl,
-        totalEpisodes,
-        collectionType,
-        updatedAt
-      ];
+    id,
+    bgmSubjectId,
+    dandanAnimeId,
+    title,
+    titleCn,
+    coverUrl,
+    totalEpisodes,
+    collectionType,
+    updatedAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
   static const String $name = 'anime_subjects';
   @override
-  VerificationContext validateIntegrity(Insertable<AnimeSubject> instance,
-      {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<AnimeSubject> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('id')) {
@@ -363,45 +821,65 @@ class $AnimeSubjectsTable extends AnimeSubjects
     }
     if (data.containsKey('bgm_subject_id')) {
       context.handle(
+        _bgmSubjectIdMeta,
+        bgmSubjectId.isAcceptableOrUnknown(
+          data['bgm_subject_id']!,
           _bgmSubjectIdMeta,
-          bgmSubjectId.isAcceptableOrUnknown(
-              data['bgm_subject_id']!, _bgmSubjectIdMeta));
+        ),
+      );
     }
     if (data.containsKey('dandan_anime_id')) {
       context.handle(
+        _dandanAnimeIdMeta,
+        dandanAnimeId.isAcceptableOrUnknown(
+          data['dandan_anime_id']!,
           _dandanAnimeIdMeta,
-          dandanAnimeId.isAcceptableOrUnknown(
-              data['dandan_anime_id']!, _dandanAnimeIdMeta));
+        ),
+      );
     }
     if (data.containsKey('title')) {
       context.handle(
-          _titleMeta, title.isAcceptableOrUnknown(data['title']!, _titleMeta));
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
     } else if (isInserting) {
       context.missing(_titleMeta);
     }
     if (data.containsKey('title_cn')) {
-      context.handle(_titleCnMeta,
-          titleCn.isAcceptableOrUnknown(data['title_cn']!, _titleCnMeta));
+      context.handle(
+        _titleCnMeta,
+        titleCn.isAcceptableOrUnknown(data['title_cn']!, _titleCnMeta),
+      );
     }
     if (data.containsKey('cover_url')) {
-      context.handle(_coverUrlMeta,
-          coverUrl.isAcceptableOrUnknown(data['cover_url']!, _coverUrlMeta));
+      context.handle(
+        _coverUrlMeta,
+        coverUrl.isAcceptableOrUnknown(data['cover_url']!, _coverUrlMeta),
+      );
     }
     if (data.containsKey('total_episodes')) {
       context.handle(
+        _totalEpisodesMeta,
+        totalEpisodes.isAcceptableOrUnknown(
+          data['total_episodes']!,
           _totalEpisodesMeta,
-          totalEpisodes.isAcceptableOrUnknown(
-              data['total_episodes']!, _totalEpisodesMeta));
+        ),
+      );
     }
     if (data.containsKey('collection_type')) {
       context.handle(
+        _collectionTypeMeta,
+        collectionType.isAcceptableOrUnknown(
+          data['collection_type']!,
           _collectionTypeMeta,
-          collectionType.isAcceptableOrUnknown(
-              data['collection_type']!, _collectionTypeMeta));
+        ),
+      );
     }
     if (data.containsKey('updated_at')) {
-      context.handle(_updatedAtMeta,
-          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
     }
     return context;
   }
@@ -412,24 +890,42 @@ class $AnimeSubjectsTable extends AnimeSubjects
   AnimeSubject map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return AnimeSubject(
-      id: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
-      bgmSubjectId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}bgm_subject_id']),
-      dandanAnimeId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}dandan_anime_id']),
-      title: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}title'])!,
-      titleCn: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}title_cn']),
-      coverUrl: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}cover_url']),
-      totalEpisodes: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}total_episodes']),
-      collectionType: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}collection_type']),
-      updatedAt: attachedDatabase.typeMapping
-          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      bgmSubjectId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bgm_subject_id'],
+      ),
+      dandanAnimeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}dandan_anime_id'],
+      ),
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      titleCn: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title_cn'],
+      ),
+      coverUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cover_url'],
+      ),
+      totalEpisodes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}total_episodes'],
+      ),
+      collectionType: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}collection_type'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
     );
   }
 
@@ -451,16 +947,17 @@ class AnimeSubject extends DataClass implements Insertable<AnimeSubject> {
   /// Bangumi collection type: 1=wish, 2=collect, 3=doing, 4=on_hold, 5=dropped
   final int? collectionType;
   final DateTime updatedAt;
-  const AnimeSubject(
-      {required this.id,
-      this.bgmSubjectId,
-      this.dandanAnimeId,
-      required this.title,
-      this.titleCn,
-      this.coverUrl,
-      this.totalEpisodes,
-      this.collectionType,
-      required this.updatedAt});
+  const AnimeSubject({
+    required this.id,
+    this.bgmSubjectId,
+    this.dandanAnimeId,
+    required this.title,
+    this.titleCn,
+    this.coverUrl,
+    this.totalEpisodes,
+    this.collectionType,
+    required this.updatedAt,
+  });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -514,8 +1011,10 @@ class AnimeSubject extends DataClass implements Insertable<AnimeSubject> {
     );
   }
 
-  factory AnimeSubject.fromJson(Map<String, dynamic> json,
-      {ValueSerializer? serializer}) {
+  factory AnimeSubject.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return AnimeSubject(
       id: serializer.fromJson<int>(json['id']),
@@ -545,31 +1044,33 @@ class AnimeSubject extends DataClass implements Insertable<AnimeSubject> {
     };
   }
 
-  AnimeSubject copyWith(
-          {int? id,
-          Value<int?> bgmSubjectId = const Value.absent(),
-          Value<int?> dandanAnimeId = const Value.absent(),
-          String? title,
-          Value<String?> titleCn = const Value.absent(),
-          Value<String?> coverUrl = const Value.absent(),
-          Value<int?> totalEpisodes = const Value.absent(),
-          Value<int?> collectionType = const Value.absent(),
-          DateTime? updatedAt}) =>
-      AnimeSubject(
-        id: id ?? this.id,
-        bgmSubjectId:
-            bgmSubjectId.present ? bgmSubjectId.value : this.bgmSubjectId,
-        dandanAnimeId:
-            dandanAnimeId.present ? dandanAnimeId.value : this.dandanAnimeId,
-        title: title ?? this.title,
-        titleCn: titleCn.present ? titleCn.value : this.titleCn,
-        coverUrl: coverUrl.present ? coverUrl.value : this.coverUrl,
-        totalEpisodes:
-            totalEpisodes.present ? totalEpisodes.value : this.totalEpisodes,
-        collectionType:
-            collectionType.present ? collectionType.value : this.collectionType,
-        updatedAt: updatedAt ?? this.updatedAt,
-      );
+  AnimeSubject copyWith({
+    int? id,
+    Value<int?> bgmSubjectId = const Value.absent(),
+    Value<int?> dandanAnimeId = const Value.absent(),
+    String? title,
+    Value<String?> titleCn = const Value.absent(),
+    Value<String?> coverUrl = const Value.absent(),
+    Value<int?> totalEpisodes = const Value.absent(),
+    Value<int?> collectionType = const Value.absent(),
+    DateTime? updatedAt,
+  }) => AnimeSubject(
+    id: id ?? this.id,
+    bgmSubjectId: bgmSubjectId.present ? bgmSubjectId.value : this.bgmSubjectId,
+    dandanAnimeId: dandanAnimeId.present
+        ? dandanAnimeId.value
+        : this.dandanAnimeId,
+    title: title ?? this.title,
+    titleCn: titleCn.present ? titleCn.value : this.titleCn,
+    coverUrl: coverUrl.present ? coverUrl.value : this.coverUrl,
+    totalEpisodes: totalEpisodes.present
+        ? totalEpisodes.value
+        : this.totalEpisodes,
+    collectionType: collectionType.present
+        ? collectionType.value
+        : this.collectionType,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
   AnimeSubject copyWithCompanion(AnimeSubjectsCompanion data) {
     return AnimeSubject(
       id: data.id.present ? data.id.value : this.id,
@@ -609,8 +1110,17 @@ class AnimeSubject extends DataClass implements Insertable<AnimeSubject> {
   }
 
   @override
-  int get hashCode => Object.hash(id, bgmSubjectId, dandanAnimeId, title,
-      titleCn, coverUrl, totalEpisodes, collectionType, updatedAt);
+  int get hashCode => Object.hash(
+    id,
+    bgmSubjectId,
+    dandanAnimeId,
+    title,
+    titleCn,
+    coverUrl,
+    totalEpisodes,
+    collectionType,
+    updatedAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -682,16 +1192,17 @@ class AnimeSubjectsCompanion extends UpdateCompanion<AnimeSubject> {
     });
   }
 
-  AnimeSubjectsCompanion copyWith(
-      {Value<int>? id,
-      Value<int?>? bgmSubjectId,
-      Value<int?>? dandanAnimeId,
-      Value<String>? title,
-      Value<String?>? titleCn,
-      Value<String?>? coverUrl,
-      Value<int?>? totalEpisodes,
-      Value<int?>? collectionType,
-      Value<DateTime>? updatedAt}) {
+  AnimeSubjectsCompanion copyWith({
+    Value<int>? id,
+    Value<int?>? bgmSubjectId,
+    Value<int?>? dandanAnimeId,
+    Value<String>? title,
+    Value<String?>? titleCn,
+    Value<String?>? coverUrl,
+    Value<int?>? totalEpisodes,
+    Value<int?>? collectionType,
+    Value<DateTime>? updatedAt,
+  }) {
     return AnimeSubjectsCompanion(
       id: id ?? this.id,
       bgmSubjectId: bgmSubjectId ?? this.bgmSubjectId,
@@ -764,236 +1275,350 @@ class $LocalMediaFilesTable extends LocalMediaFiles
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<int> id = GeneratedColumn<int>(
-      'id', aliasedName, false,
-      hasAutoIncrement: true,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultConstraints:
-          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
-  static const VerificationMeta _folderIdMeta =
-      const VerificationMeta('folderId');
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _folderIdMeta = const VerificationMeta(
+    'folderId',
+  );
   @override
   late final GeneratedColumn<int> folderId = GeneratedColumn<int>(
-      'folder_id', aliasedName, true,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultConstraints: GeneratedColumn.constraintIsAlways(
-          'REFERENCES library_folders (id) ON DELETE SET NULL'));
-  static const VerificationMeta _filePathMeta =
-      const VerificationMeta('filePath');
+    'folder_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES library_folders (id) ON DELETE SET NULL',
+    ),
+  );
+  static const VerificationMeta _filePathMeta = const VerificationMeta(
+    'filePath',
+  );
   @override
   late final GeneratedColumn<String> filePath = GeneratedColumn<String>(
-      'file_path', aliasedName, false,
-      type: DriftSqlType.string,
-      requiredDuringInsert: true,
-      defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'));
-  static const VerificationMeta _fileNameMeta =
-      const VerificationMeta('fileName');
+    'file_path',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+  );
+  static const VerificationMeta _fileNameMeta = const VerificationMeta(
+    'fileName',
+  );
   @override
   late final GeneratedColumn<String> fileName = GeneratedColumn<String>(
-      'file_name', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _fileSizeMeta =
-      const VerificationMeta('fileSize');
+    'file_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fileSizeMeta = const VerificationMeta(
+    'fileSize',
+  );
   @override
   late final GeneratedColumn<int> fileSize = GeneratedColumn<int>(
-      'file_size', aliasedName, false,
-      type: DriftSqlType.int, requiredDuringInsert: true);
-  static const VerificationMeta _fileHash16mbMeta =
-      const VerificationMeta('fileHash16mb');
+    'file_size',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fileHash16mbMeta = const VerificationMeta(
+    'fileHash16mb',
+  );
   @override
   late final GeneratedColumn<String> fileHash16mb = GeneratedColumn<String>(
-      'file_hash16mb', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _durationMsMeta =
-      const VerificationMeta('durationMs');
+    'file_hash16mb',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _durationMsMeta = const VerificationMeta(
+    'durationMs',
+  );
   @override
   late final GeneratedColumn<int> durationMs = GeneratedColumn<int>(
-      'duration_ms', aliasedName, false,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultValue: const Constant(0));
-  static const VerificationMeta _lastPositionMsMeta =
-      const VerificationMeta('lastPositionMs');
+    'duration_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastPositionMsMeta = const VerificationMeta(
+    'lastPositionMs',
+  );
   @override
   late final GeneratedColumn<int> lastPositionMs = GeneratedColumn<int>(
-      'last_position_ms', aliasedName, false,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultValue: const Constant(0));
-  static const VerificationMeta _dandanAnimeIdMeta =
-      const VerificationMeta('dandanAnimeId');
+    'last_position_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _dandanAnimeIdMeta = const VerificationMeta(
+    'dandanAnimeId',
+  );
   @override
   late final GeneratedColumn<int> dandanAnimeId = GeneratedColumn<int>(
-      'dandan_anime_id', aliasedName, true,
-      type: DriftSqlType.int, requiredDuringInsert: false);
-  static const VerificationMeta _dandanEpisodeIdMeta =
-      const VerificationMeta('dandanEpisodeId');
+    'dandan_anime_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _dandanEpisodeIdMeta = const VerificationMeta(
+    'dandanEpisodeId',
+  );
   @override
   late final GeneratedColumn<int> dandanEpisodeId = GeneratedColumn<int>(
-      'dandan_episode_id', aliasedName, true,
-      type: DriftSqlType.int, requiredDuringInsert: false);
-  static const VerificationMeta _bgmSubjectIdMeta =
-      const VerificationMeta('bgmSubjectId');
+    'dandan_episode_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bgmSubjectIdMeta = const VerificationMeta(
+    'bgmSubjectId',
+  );
   @override
   late final GeneratedColumn<int> bgmSubjectId = GeneratedColumn<int>(
-      'bgm_subject_id', aliasedName, true,
-      type: DriftSqlType.int, requiredDuringInsert: false);
-  static const VerificationMeta _bgmEpisodeIdMeta =
-      const VerificationMeta('bgmEpisodeId');
+    'bgm_subject_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bgmEpisodeIdMeta = const VerificationMeta(
+    'bgmEpisodeId',
+  );
   @override
   late final GeneratedColumn<int> bgmEpisodeId = GeneratedColumn<int>(
-      'bgm_episode_id', aliasedName, true,
-      type: DriftSqlType.int, requiredDuringInsert: false);
-  static const VerificationMeta _episodeSortMeta =
-      const VerificationMeta('episodeSort');
+    'bgm_episode_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _episodeSortMeta = const VerificationMeta(
+    'episodeSort',
+  );
   @override
   late final GeneratedColumn<double> episodeSort = GeneratedColumn<double>(
-      'episode_sort', aliasedName, true,
-      type: DriftSqlType.double, requiredDuringInsert: false);
-  static const VerificationMeta _matchSourceMeta =
-      const VerificationMeta('matchSource');
+    'episode_sort',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _matchSourceMeta = const VerificationMeta(
+    'matchSource',
+  );
   @override
   late final GeneratedColumn<String> matchSource = GeneratedColumn<String>(
-      'match_source', aliasedName, false,
-      type: DriftSqlType.string,
-      requiredDuringInsert: false,
-      defaultValue: const Constant('auto'));
-  static const VerificationMeta _bgmSyncedMeta =
-      const VerificationMeta('bgmSynced');
+    'match_source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('auto'),
+  );
+  static const VerificationMeta _bgmSyncedMeta = const VerificationMeta(
+    'bgmSynced',
+  );
   @override
   late final GeneratedColumn<bool> bgmSynced = GeneratedColumn<bool>(
-      'bgm_synced', aliasedName, false,
-      type: DriftSqlType.bool,
-      requiredDuringInsert: false,
-      defaultConstraints:
-          GeneratedColumn.constraintIsAlways('CHECK ("bgm_synced" IN (0, 1))'),
-      defaultValue: const Constant(false));
-  static const VerificationMeta _lastPlayedAtMeta =
-      const VerificationMeta('lastPlayedAt');
+    'bgm_synced',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("bgm_synced" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _lastPlayedAtMeta = const VerificationMeta(
+    'lastPlayedAt',
+  );
   @override
   late final GeneratedColumn<DateTime> lastPlayedAt = GeneratedColumn<DateTime>(
-      'last_played_at', aliasedName, true,
-      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+    'last_played_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
-        id,
-        folderId,
-        filePath,
-        fileName,
-        fileSize,
-        fileHash16mb,
-        durationMs,
-        lastPositionMs,
-        dandanAnimeId,
-        dandanEpisodeId,
-        bgmSubjectId,
-        bgmEpisodeId,
-        episodeSort,
-        matchSource,
-        bgmSynced,
-        lastPlayedAt
-      ];
+    id,
+    folderId,
+    filePath,
+    fileName,
+    fileSize,
+    fileHash16mb,
+    durationMs,
+    lastPositionMs,
+    dandanAnimeId,
+    dandanEpisodeId,
+    bgmSubjectId,
+    bgmEpisodeId,
+    episodeSort,
+    matchSource,
+    bgmSynced,
+    lastPlayedAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
   static const String $name = 'local_media_files';
   @override
-  VerificationContext validateIntegrity(Insertable<LocalMediaFile> instance,
-      {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<LocalMediaFile> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('id')) {
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     }
     if (data.containsKey('folder_id')) {
-      context.handle(_folderIdMeta,
-          folderId.isAcceptableOrUnknown(data['folder_id']!, _folderIdMeta));
+      context.handle(
+        _folderIdMeta,
+        folderId.isAcceptableOrUnknown(data['folder_id']!, _folderIdMeta),
+      );
     }
     if (data.containsKey('file_path')) {
-      context.handle(_filePathMeta,
-          filePath.isAcceptableOrUnknown(data['file_path']!, _filePathMeta));
+      context.handle(
+        _filePathMeta,
+        filePath.isAcceptableOrUnknown(data['file_path']!, _filePathMeta),
+      );
     } else if (isInserting) {
       context.missing(_filePathMeta);
     }
     if (data.containsKey('file_name')) {
-      context.handle(_fileNameMeta,
-          fileName.isAcceptableOrUnknown(data['file_name']!, _fileNameMeta));
+      context.handle(
+        _fileNameMeta,
+        fileName.isAcceptableOrUnknown(data['file_name']!, _fileNameMeta),
+      );
     } else if (isInserting) {
       context.missing(_fileNameMeta);
     }
     if (data.containsKey('file_size')) {
-      context.handle(_fileSizeMeta,
-          fileSize.isAcceptableOrUnknown(data['file_size']!, _fileSizeMeta));
+      context.handle(
+        _fileSizeMeta,
+        fileSize.isAcceptableOrUnknown(data['file_size']!, _fileSizeMeta),
+      );
     } else if (isInserting) {
       context.missing(_fileSizeMeta);
     }
     if (data.containsKey('file_hash16mb')) {
       context.handle(
+        _fileHash16mbMeta,
+        fileHash16mb.isAcceptableOrUnknown(
+          data['file_hash16mb']!,
           _fileHash16mbMeta,
-          fileHash16mb.isAcceptableOrUnknown(
-              data['file_hash16mb']!, _fileHash16mbMeta));
+        ),
+      );
     } else if (isInserting) {
       context.missing(_fileHash16mbMeta);
     }
     if (data.containsKey('duration_ms')) {
       context.handle(
-          _durationMsMeta,
-          durationMs.isAcceptableOrUnknown(
-              data['duration_ms']!, _durationMsMeta));
+        _durationMsMeta,
+        durationMs.isAcceptableOrUnknown(data['duration_ms']!, _durationMsMeta),
+      );
     }
     if (data.containsKey('last_position_ms')) {
       context.handle(
+        _lastPositionMsMeta,
+        lastPositionMs.isAcceptableOrUnknown(
+          data['last_position_ms']!,
           _lastPositionMsMeta,
-          lastPositionMs.isAcceptableOrUnknown(
-              data['last_position_ms']!, _lastPositionMsMeta));
+        ),
+      );
     }
     if (data.containsKey('dandan_anime_id')) {
       context.handle(
+        _dandanAnimeIdMeta,
+        dandanAnimeId.isAcceptableOrUnknown(
+          data['dandan_anime_id']!,
           _dandanAnimeIdMeta,
-          dandanAnimeId.isAcceptableOrUnknown(
-              data['dandan_anime_id']!, _dandanAnimeIdMeta));
+        ),
+      );
     }
     if (data.containsKey('dandan_episode_id')) {
       context.handle(
+        _dandanEpisodeIdMeta,
+        dandanEpisodeId.isAcceptableOrUnknown(
+          data['dandan_episode_id']!,
           _dandanEpisodeIdMeta,
-          dandanEpisodeId.isAcceptableOrUnknown(
-              data['dandan_episode_id']!, _dandanEpisodeIdMeta));
+        ),
+      );
     }
     if (data.containsKey('bgm_subject_id')) {
       context.handle(
+        _bgmSubjectIdMeta,
+        bgmSubjectId.isAcceptableOrUnknown(
+          data['bgm_subject_id']!,
           _bgmSubjectIdMeta,
-          bgmSubjectId.isAcceptableOrUnknown(
-              data['bgm_subject_id']!, _bgmSubjectIdMeta));
+        ),
+      );
     }
     if (data.containsKey('bgm_episode_id')) {
       context.handle(
+        _bgmEpisodeIdMeta,
+        bgmEpisodeId.isAcceptableOrUnknown(
+          data['bgm_episode_id']!,
           _bgmEpisodeIdMeta,
-          bgmEpisodeId.isAcceptableOrUnknown(
-              data['bgm_episode_id']!, _bgmEpisodeIdMeta));
+        ),
+      );
     }
     if (data.containsKey('episode_sort')) {
       context.handle(
+        _episodeSortMeta,
+        episodeSort.isAcceptableOrUnknown(
+          data['episode_sort']!,
           _episodeSortMeta,
-          episodeSort.isAcceptableOrUnknown(
-              data['episode_sort']!, _episodeSortMeta));
+        ),
+      );
     }
     if (data.containsKey('match_source')) {
       context.handle(
+        _matchSourceMeta,
+        matchSource.isAcceptableOrUnknown(
+          data['match_source']!,
           _matchSourceMeta,
-          matchSource.isAcceptableOrUnknown(
-              data['match_source']!, _matchSourceMeta));
+        ),
+      );
     }
     if (data.containsKey('bgm_synced')) {
-      context.handle(_bgmSyncedMeta,
-          bgmSynced.isAcceptableOrUnknown(data['bgm_synced']!, _bgmSyncedMeta));
+      context.handle(
+        _bgmSyncedMeta,
+        bgmSynced.isAcceptableOrUnknown(data['bgm_synced']!, _bgmSyncedMeta),
+      );
     }
     if (data.containsKey('last_played_at')) {
       context.handle(
+        _lastPlayedAtMeta,
+        lastPlayedAt.isAcceptableOrUnknown(
+          data['last_played_at']!,
           _lastPlayedAtMeta,
-          lastPlayedAt.isAcceptableOrUnknown(
-              data['last_played_at']!, _lastPlayedAtMeta));
+        ),
+      );
     }
     return context;
   }
@@ -1004,38 +1629,70 @@ class $LocalMediaFilesTable extends LocalMediaFiles
   LocalMediaFile map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return LocalMediaFile(
-      id: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
-      folderId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}folder_id']),
-      filePath: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}file_path'])!,
-      fileName: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}file_name'])!,
-      fileSize: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}file_size'])!,
-      fileHash16mb: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}file_hash16mb'])!,
-      durationMs: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}duration_ms'])!,
-      lastPositionMs: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}last_position_ms'])!,
-      dandanAnimeId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}dandan_anime_id']),
-      dandanEpisodeId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}dandan_episode_id']),
-      bgmSubjectId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}bgm_subject_id']),
-      bgmEpisodeId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}bgm_episode_id']),
-      episodeSort: attachedDatabase.typeMapping
-          .read(DriftSqlType.double, data['${effectivePrefix}episode_sort']),
-      matchSource: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}match_source'])!,
-      bgmSynced: attachedDatabase.typeMapping
-          .read(DriftSqlType.bool, data['${effectivePrefix}bgm_synced'])!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      folderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}folder_id'],
+      ),
+      filePath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_path'],
+      )!,
+      fileName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_name'],
+      )!,
+      fileSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}file_size'],
+      )!,
+      fileHash16mb: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}file_hash16mb'],
+      )!,
+      durationMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}duration_ms'],
+      )!,
+      lastPositionMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_position_ms'],
+      )!,
+      dandanAnimeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}dandan_anime_id'],
+      ),
+      dandanEpisodeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}dandan_episode_id'],
+      ),
+      bgmSubjectId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bgm_subject_id'],
+      ),
+      bgmEpisodeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bgm_episode_id'],
+      ),
+      episodeSort: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}episode_sort'],
+      ),
+      matchSource: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}match_source'],
+      )!,
+      bgmSynced: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}bgm_synced'],
+      )!,
       lastPlayedAt: attachedDatabase.typeMapping.read(
-          DriftSqlType.dateTime, data['${effectivePrefix}last_played_at']),
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_played_at'],
+      ),
     );
   }
 
@@ -1064,23 +1721,24 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
   final String matchSource;
   final bool bgmSynced;
   final DateTime? lastPlayedAt;
-  const LocalMediaFile(
-      {required this.id,
-      this.folderId,
-      required this.filePath,
-      required this.fileName,
-      required this.fileSize,
-      required this.fileHash16mb,
-      required this.durationMs,
-      required this.lastPositionMs,
-      this.dandanAnimeId,
-      this.dandanEpisodeId,
-      this.bgmSubjectId,
-      this.bgmEpisodeId,
-      this.episodeSort,
-      required this.matchSource,
-      required this.bgmSynced,
-      this.lastPlayedAt});
+  const LocalMediaFile({
+    required this.id,
+    this.folderId,
+    required this.filePath,
+    required this.fileName,
+    required this.fileSize,
+    required this.fileHash16mb,
+    required this.durationMs,
+    required this.lastPositionMs,
+    this.dandanAnimeId,
+    this.dandanEpisodeId,
+    this.bgmSubjectId,
+    this.bgmEpisodeId,
+    this.episodeSort,
+    required this.matchSource,
+    required this.bgmSynced,
+    this.lastPlayedAt,
+  });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -1152,8 +1810,10 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
     );
   }
 
-  factory LocalMediaFile.fromJson(Map<String, dynamic> json,
-      {ValueSerializer? serializer}) {
+  factory LocalMediaFile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return LocalMediaFile(
       id: serializer.fromJson<int>(json['id']),
@@ -1197,47 +1857,45 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
     };
   }
 
-  LocalMediaFile copyWith(
-          {int? id,
-          Value<int?> folderId = const Value.absent(),
-          String? filePath,
-          String? fileName,
-          int? fileSize,
-          String? fileHash16mb,
-          int? durationMs,
-          int? lastPositionMs,
-          Value<int?> dandanAnimeId = const Value.absent(),
-          Value<int?> dandanEpisodeId = const Value.absent(),
-          Value<int?> bgmSubjectId = const Value.absent(),
-          Value<int?> bgmEpisodeId = const Value.absent(),
-          Value<double?> episodeSort = const Value.absent(),
-          String? matchSource,
-          bool? bgmSynced,
-          Value<DateTime?> lastPlayedAt = const Value.absent()}) =>
-      LocalMediaFile(
-        id: id ?? this.id,
-        folderId: folderId.present ? folderId.value : this.folderId,
-        filePath: filePath ?? this.filePath,
-        fileName: fileName ?? this.fileName,
-        fileSize: fileSize ?? this.fileSize,
-        fileHash16mb: fileHash16mb ?? this.fileHash16mb,
-        durationMs: durationMs ?? this.durationMs,
-        lastPositionMs: lastPositionMs ?? this.lastPositionMs,
-        dandanAnimeId:
-            dandanAnimeId.present ? dandanAnimeId.value : this.dandanAnimeId,
-        dandanEpisodeId: dandanEpisodeId.present
-            ? dandanEpisodeId.value
-            : this.dandanEpisodeId,
-        bgmSubjectId:
-            bgmSubjectId.present ? bgmSubjectId.value : this.bgmSubjectId,
-        bgmEpisodeId:
-            bgmEpisodeId.present ? bgmEpisodeId.value : this.bgmEpisodeId,
-        episodeSort: episodeSort.present ? episodeSort.value : this.episodeSort,
-        matchSource: matchSource ?? this.matchSource,
-        bgmSynced: bgmSynced ?? this.bgmSynced,
-        lastPlayedAt:
-            lastPlayedAt.present ? lastPlayedAt.value : this.lastPlayedAt,
-      );
+  LocalMediaFile copyWith({
+    int? id,
+    Value<int?> folderId = const Value.absent(),
+    String? filePath,
+    String? fileName,
+    int? fileSize,
+    String? fileHash16mb,
+    int? durationMs,
+    int? lastPositionMs,
+    Value<int?> dandanAnimeId = const Value.absent(),
+    Value<int?> dandanEpisodeId = const Value.absent(),
+    Value<int?> bgmSubjectId = const Value.absent(),
+    Value<int?> bgmEpisodeId = const Value.absent(),
+    Value<double?> episodeSort = const Value.absent(),
+    String? matchSource,
+    bool? bgmSynced,
+    Value<DateTime?> lastPlayedAt = const Value.absent(),
+  }) => LocalMediaFile(
+    id: id ?? this.id,
+    folderId: folderId.present ? folderId.value : this.folderId,
+    filePath: filePath ?? this.filePath,
+    fileName: fileName ?? this.fileName,
+    fileSize: fileSize ?? this.fileSize,
+    fileHash16mb: fileHash16mb ?? this.fileHash16mb,
+    durationMs: durationMs ?? this.durationMs,
+    lastPositionMs: lastPositionMs ?? this.lastPositionMs,
+    dandanAnimeId: dandanAnimeId.present
+        ? dandanAnimeId.value
+        : this.dandanAnimeId,
+    dandanEpisodeId: dandanEpisodeId.present
+        ? dandanEpisodeId.value
+        : this.dandanEpisodeId,
+    bgmSubjectId: bgmSubjectId.present ? bgmSubjectId.value : this.bgmSubjectId,
+    bgmEpisodeId: bgmEpisodeId.present ? bgmEpisodeId.value : this.bgmEpisodeId,
+    episodeSort: episodeSort.present ? episodeSort.value : this.episodeSort,
+    matchSource: matchSource ?? this.matchSource,
+    bgmSynced: bgmSynced ?? this.bgmSynced,
+    lastPlayedAt: lastPlayedAt.present ? lastPlayedAt.value : this.lastPlayedAt,
+  );
   LocalMediaFile copyWithCompanion(LocalMediaFilesCompanion data) {
     return LocalMediaFile(
       id: data.id.present ? data.id.value : this.id,
@@ -1248,8 +1906,9 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
       fileHash16mb: data.fileHash16mb.present
           ? data.fileHash16mb.value
           : this.fileHash16mb,
-      durationMs:
-          data.durationMs.present ? data.durationMs.value : this.durationMs,
+      durationMs: data.durationMs.present
+          ? data.durationMs.value
+          : this.durationMs,
       lastPositionMs: data.lastPositionMs.present
           ? data.lastPositionMs.value
           : this.lastPositionMs,
@@ -1265,10 +1924,12 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
       bgmEpisodeId: data.bgmEpisodeId.present
           ? data.bgmEpisodeId.value
           : this.bgmEpisodeId,
-      episodeSort:
-          data.episodeSort.present ? data.episodeSort.value : this.episodeSort,
-      matchSource:
-          data.matchSource.present ? data.matchSource.value : this.matchSource,
+      episodeSort: data.episodeSort.present
+          ? data.episodeSort.value
+          : this.episodeSort,
+      matchSource: data.matchSource.present
+          ? data.matchSource.value
+          : this.matchSource,
       bgmSynced: data.bgmSynced.present ? data.bgmSynced.value : this.bgmSynced,
       lastPlayedAt: data.lastPlayedAt.present
           ? data.lastPlayedAt.value
@@ -1301,22 +1962,23 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
 
   @override
   int get hashCode => Object.hash(
-      id,
-      folderId,
-      filePath,
-      fileName,
-      fileSize,
-      fileHash16mb,
-      durationMs,
-      lastPositionMs,
-      dandanAnimeId,
-      dandanEpisodeId,
-      bgmSubjectId,
-      bgmEpisodeId,
-      episodeSort,
-      matchSource,
-      bgmSynced,
-      lastPlayedAt);
+    id,
+    folderId,
+    filePath,
+    fileName,
+    fileSize,
+    fileHash16mb,
+    durationMs,
+    lastPositionMs,
+    dandanAnimeId,
+    dandanEpisodeId,
+    bgmSubjectId,
+    bgmEpisodeId,
+    episodeSort,
+    matchSource,
+    bgmSynced,
+    lastPlayedAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1391,10 +2053,10 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
     this.matchSource = const Value.absent(),
     this.bgmSynced = const Value.absent(),
     this.lastPlayedAt = const Value.absent(),
-  })  : filePath = Value(filePath),
-        fileName = Value(fileName),
-        fileSize = Value(fileSize),
-        fileHash16mb = Value(fileHash16mb);
+  }) : filePath = Value(filePath),
+       fileName = Value(fileName),
+       fileSize = Value(fileSize),
+       fileHash16mb = Value(fileHash16mb);
   static Insertable<LocalMediaFile> custom({
     Expression<int>? id,
     Expression<int>? folderId,
@@ -1433,23 +2095,24 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
     });
   }
 
-  LocalMediaFilesCompanion copyWith(
-      {Value<int>? id,
-      Value<int?>? folderId,
-      Value<String>? filePath,
-      Value<String>? fileName,
-      Value<int>? fileSize,
-      Value<String>? fileHash16mb,
-      Value<int>? durationMs,
-      Value<int>? lastPositionMs,
-      Value<int?>? dandanAnimeId,
-      Value<int?>? dandanEpisodeId,
-      Value<int?>? bgmSubjectId,
-      Value<int?>? bgmEpisodeId,
-      Value<double?>? episodeSort,
-      Value<String>? matchSource,
-      Value<bool>? bgmSynced,
-      Value<DateTime?>? lastPlayedAt}) {
+  LocalMediaFilesCompanion copyWith({
+    Value<int>? id,
+    Value<int?>? folderId,
+    Value<String>? filePath,
+    Value<String>? fileName,
+    Value<int>? fileSize,
+    Value<String>? fileHash16mb,
+    Value<int>? durationMs,
+    Value<int>? lastPositionMs,
+    Value<int?>? dandanAnimeId,
+    Value<int?>? dandanEpisodeId,
+    Value<int?>? bgmSubjectId,
+    Value<int?>? bgmEpisodeId,
+    Value<double?>? episodeSort,
+    Value<String>? matchSource,
+    Value<bool>? bgmSynced,
+    Value<DateTime?>? lastPlayedAt,
+  }) {
     return LocalMediaFilesCompanion(
       id: id ?? this.id,
       folderId: folderId ?? this.folderId,
@@ -1554,70 +2217,106 @@ class $DanmakuCacheTable extends DanmakuCache
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $DanmakuCacheTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _dandanEpisodeIdMeta =
-      const VerificationMeta('dandanEpisodeId');
+  static const VerificationMeta _dandanEpisodeIdMeta = const VerificationMeta(
+    'dandanEpisodeId',
+  );
   @override
   late final GeneratedColumn<int> dandanEpisodeId = GeneratedColumn<int>(
-      'dandan_episode_id', aliasedName, false,
-      type: DriftSqlType.int, requiredDuringInsert: false);
-  static const VerificationMeta _commentsJsonMeta =
-      const VerificationMeta('commentsJson');
+    'dandan_episode_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _commentsJsonMeta = const VerificationMeta(
+    'commentsJson',
+  );
   @override
   late final GeneratedColumn<String> commentsJson = GeneratedColumn<String>(
-      'comments_json', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _commentCountMeta =
-      const VerificationMeta('commentCount');
+    'comments_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _commentCountMeta = const VerificationMeta(
+    'commentCount',
+  );
   @override
   late final GeneratedColumn<int> commentCount = GeneratedColumn<int>(
-      'comment_count', aliasedName, false,
-      type: DriftSqlType.int, requiredDuringInsert: true);
-  static const VerificationMeta _fetchedAtMeta =
-      const VerificationMeta('fetchedAt');
+    'comment_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fetchedAtMeta = const VerificationMeta(
+    'fetchedAt',
+  );
   @override
   late final GeneratedColumn<DateTime> fetchedAt = GeneratedColumn<DateTime>(
-      'fetched_at', aliasedName, false,
-      type: DriftSqlType.dateTime,
-      requiredDuringInsert: false,
-      defaultValue: currentDateAndTime);
+    'fetched_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
   @override
-  List<GeneratedColumn> get $columns =>
-      [dandanEpisodeId, commentsJson, commentCount, fetchedAt];
+  List<GeneratedColumn> get $columns => [
+    dandanEpisodeId,
+    commentsJson,
+    commentCount,
+    fetchedAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
   static const String $name = 'danmaku_cache';
   @override
-  VerificationContext validateIntegrity(Insertable<DanmakuCacheData> instance,
-      {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<DanmakuCacheData> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('dandan_episode_id')) {
       context.handle(
+        _dandanEpisodeIdMeta,
+        dandanEpisodeId.isAcceptableOrUnknown(
+          data['dandan_episode_id']!,
           _dandanEpisodeIdMeta,
-          dandanEpisodeId.isAcceptableOrUnknown(
-              data['dandan_episode_id']!, _dandanEpisodeIdMeta));
+        ),
+      );
     }
     if (data.containsKey('comments_json')) {
       context.handle(
+        _commentsJsonMeta,
+        commentsJson.isAcceptableOrUnknown(
+          data['comments_json']!,
           _commentsJsonMeta,
-          commentsJson.isAcceptableOrUnknown(
-              data['comments_json']!, _commentsJsonMeta));
+        ),
+      );
     } else if (isInserting) {
       context.missing(_commentsJsonMeta);
     }
     if (data.containsKey('comment_count')) {
       context.handle(
+        _commentCountMeta,
+        commentCount.isAcceptableOrUnknown(
+          data['comment_count']!,
           _commentCountMeta,
-          commentCount.isAcceptableOrUnknown(
-              data['comment_count']!, _commentCountMeta));
+        ),
+      );
     } else if (isInserting) {
       context.missing(_commentCountMeta);
     }
     if (data.containsKey('fetched_at')) {
-      context.handle(_fetchedAtMeta,
-          fetchedAt.isAcceptableOrUnknown(data['fetched_at']!, _fetchedAtMeta));
+      context.handle(
+        _fetchedAtMeta,
+        fetchedAt.isAcceptableOrUnknown(data['fetched_at']!, _fetchedAtMeta),
+      );
     }
     return context;
   }
@@ -1628,14 +2327,22 @@ class $DanmakuCacheTable extends DanmakuCache
   DanmakuCacheData map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return DanmakuCacheData(
-      dandanEpisodeId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}dandan_episode_id'])!,
-      commentsJson: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}comments_json'])!,
-      commentCount: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}comment_count'])!,
-      fetchedAt: attachedDatabase.typeMapping
-          .read(DriftSqlType.dateTime, data['${effectivePrefix}fetched_at'])!,
+      dandanEpisodeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}dandan_episode_id'],
+      )!,
+      commentsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}comments_json'],
+      )!,
+      commentCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}comment_count'],
+      )!,
+      fetchedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}fetched_at'],
+      )!,
     );
   }
 
@@ -1651,11 +2358,12 @@ class DanmakuCacheData extends DataClass
   final String commentsJson;
   final int commentCount;
   final DateTime fetchedAt;
-  const DanmakuCacheData(
-      {required this.dandanEpisodeId,
-      required this.commentsJson,
-      required this.commentCount,
-      required this.fetchedAt});
+  const DanmakuCacheData({
+    required this.dandanEpisodeId,
+    required this.commentsJson,
+    required this.commentCount,
+    required this.fetchedAt,
+  });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -1675,8 +2383,10 @@ class DanmakuCacheData extends DataClass
     );
   }
 
-  factory DanmakuCacheData.fromJson(Map<String, dynamic> json,
-      {ValueSerializer? serializer}) {
+  factory DanmakuCacheData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return DanmakuCacheData(
       dandanEpisodeId: serializer.fromJson<int>(json['dandanEpisodeId']),
@@ -1696,17 +2406,17 @@ class DanmakuCacheData extends DataClass
     };
   }
 
-  DanmakuCacheData copyWith(
-          {int? dandanEpisodeId,
-          String? commentsJson,
-          int? commentCount,
-          DateTime? fetchedAt}) =>
-      DanmakuCacheData(
-        dandanEpisodeId: dandanEpisodeId ?? this.dandanEpisodeId,
-        commentsJson: commentsJson ?? this.commentsJson,
-        commentCount: commentCount ?? this.commentCount,
-        fetchedAt: fetchedAt ?? this.fetchedAt,
-      );
+  DanmakuCacheData copyWith({
+    int? dandanEpisodeId,
+    String? commentsJson,
+    int? commentCount,
+    DateTime? fetchedAt,
+  }) => DanmakuCacheData(
+    dandanEpisodeId: dandanEpisodeId ?? this.dandanEpisodeId,
+    commentsJson: commentsJson ?? this.commentsJson,
+    commentCount: commentCount ?? this.commentCount,
+    fetchedAt: fetchedAt ?? this.fetchedAt,
+  );
   DanmakuCacheData copyWithCompanion(DanmakuCacheCompanion data) {
     return DanmakuCacheData(
       dandanEpisodeId: data.dandanEpisodeId.present
@@ -1762,8 +2472,8 @@ class DanmakuCacheCompanion extends UpdateCompanion<DanmakuCacheData> {
     required String commentsJson,
     required int commentCount,
     this.fetchedAt = const Value.absent(),
-  })  : commentsJson = Value(commentsJson),
-        commentCount = Value(commentCount);
+  }) : commentsJson = Value(commentsJson),
+       commentCount = Value(commentCount);
   static Insertable<DanmakuCacheData> custom({
     Expression<int>? dandanEpisodeId,
     Expression<String>? commentsJson,
@@ -1778,11 +2488,12 @@ class DanmakuCacheCompanion extends UpdateCompanion<DanmakuCacheData> {
     });
   }
 
-  DanmakuCacheCompanion copyWith(
-      {Value<int>? dandanEpisodeId,
-      Value<String>? commentsJson,
-      Value<int>? commentCount,
-      Value<DateTime>? fetchedAt}) {
+  DanmakuCacheCompanion copyWith({
+    Value<int>? dandanEpisodeId,
+    Value<String>? commentsJson,
+    Value<int>? commentCount,
+    Value<DateTime>? fetchedAt,
+  }) {
     return DanmakuCacheCompanion(
       dandanEpisodeId: dandanEpisodeId ?? this.dandanEpisodeId,
       commentsJson: commentsJson ?? this.commentsJson,
@@ -1830,80 +2541,116 @@ class $SyncQueueTable extends SyncQueue
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<int> id = GeneratedColumn<int>(
-      'id', aliasedName, false,
-      hasAutoIncrement: true,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultConstraints:
-          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
-  static const VerificationMeta _mediaFileIdMeta =
-      const VerificationMeta('mediaFileId');
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _mediaFileIdMeta = const VerificationMeta(
+    'mediaFileId',
+  );
   @override
   late final GeneratedColumn<int> mediaFileId = GeneratedColumn<int>(
-      'media_file_id', aliasedName, false,
-      type: DriftSqlType.int, requiredDuringInsert: true);
-  static const VerificationMeta _bgmSubjectIdMeta =
-      const VerificationMeta('bgmSubjectId');
+    'media_file_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bgmSubjectIdMeta = const VerificationMeta(
+    'bgmSubjectId',
+  );
   @override
   late final GeneratedColumn<int> bgmSubjectId = GeneratedColumn<int>(
-      'bgm_subject_id', aliasedName, false,
-      type: DriftSqlType.int, requiredDuringInsert: true);
-  static const VerificationMeta _bgmEpisodeIdMeta =
-      const VerificationMeta('bgmEpisodeId');
+    'bgm_subject_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bgmEpisodeIdMeta = const VerificationMeta(
+    'bgmEpisodeId',
+  );
   @override
   late final GeneratedColumn<int> bgmEpisodeId = GeneratedColumn<int>(
-      'bgm_episode_id', aliasedName, false,
-      type: DriftSqlType.int, requiredDuringInsert: true);
-  static const VerificationMeta _targetTypeMeta =
-      const VerificationMeta('targetType');
+    'bgm_episode_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetTypeMeta = const VerificationMeta(
+    'targetType',
+  );
   @override
   late final GeneratedColumn<int> targetType = GeneratedColumn<int>(
-      'target_type', aliasedName, false,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultValue: const Constant(2));
-  static const VerificationMeta _retryCountMeta =
-      const VerificationMeta('retryCount');
+    'target_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(2),
+  );
+  static const VerificationMeta _retryCountMeta = const VerificationMeta(
+    'retryCount',
+  );
   @override
   late final GeneratedColumn<int> retryCount = GeneratedColumn<int>(
-      'retry_count', aliasedName, false,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultValue: const Constant(0));
+    'retry_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumn<String> status = GeneratedColumn<String>(
-      'status', aliasedName, false,
-      type: DriftSqlType.string,
-      requiredDuringInsert: false,
-      defaultValue: const Constant('pending'));
-  static const VerificationMeta _createdAtMeta =
-      const VerificationMeta('createdAt');
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending'),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
   @override
   late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
-      'created_at', aliasedName, false,
-      type: DriftSqlType.dateTime,
-      requiredDuringInsert: false,
-      defaultValue: currentDateAndTime);
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    defaultValue: currentDateAndTime,
+  );
   @override
   List<GeneratedColumn> get $columns => [
-        id,
-        mediaFileId,
-        bgmSubjectId,
-        bgmEpisodeId,
-        targetType,
-        retryCount,
-        status,
-        createdAt
-      ];
+    id,
+    mediaFileId,
+    bgmSubjectId,
+    bgmEpisodeId,
+    targetType,
+    retryCount,
+    status,
+    createdAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
   static const String $name = 'sync_queue';
   @override
-  VerificationContext validateIntegrity(Insertable<SyncQueueData> instance,
-      {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<SyncQueueData> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('id')) {
@@ -1911,47 +2658,60 @@ class $SyncQueueTable extends SyncQueue
     }
     if (data.containsKey('media_file_id')) {
       context.handle(
+        _mediaFileIdMeta,
+        mediaFileId.isAcceptableOrUnknown(
+          data['media_file_id']!,
           _mediaFileIdMeta,
-          mediaFileId.isAcceptableOrUnknown(
-              data['media_file_id']!, _mediaFileIdMeta));
+        ),
+      );
     } else if (isInserting) {
       context.missing(_mediaFileIdMeta);
     }
     if (data.containsKey('bgm_subject_id')) {
       context.handle(
+        _bgmSubjectIdMeta,
+        bgmSubjectId.isAcceptableOrUnknown(
+          data['bgm_subject_id']!,
           _bgmSubjectIdMeta,
-          bgmSubjectId.isAcceptableOrUnknown(
-              data['bgm_subject_id']!, _bgmSubjectIdMeta));
+        ),
+      );
     } else if (isInserting) {
       context.missing(_bgmSubjectIdMeta);
     }
     if (data.containsKey('bgm_episode_id')) {
       context.handle(
+        _bgmEpisodeIdMeta,
+        bgmEpisodeId.isAcceptableOrUnknown(
+          data['bgm_episode_id']!,
           _bgmEpisodeIdMeta,
-          bgmEpisodeId.isAcceptableOrUnknown(
-              data['bgm_episode_id']!, _bgmEpisodeIdMeta));
+        ),
+      );
     } else if (isInserting) {
       context.missing(_bgmEpisodeIdMeta);
     }
     if (data.containsKey('target_type')) {
       context.handle(
-          _targetTypeMeta,
-          targetType.isAcceptableOrUnknown(
-              data['target_type']!, _targetTypeMeta));
+        _targetTypeMeta,
+        targetType.isAcceptableOrUnknown(data['target_type']!, _targetTypeMeta),
+      );
     }
     if (data.containsKey('retry_count')) {
       context.handle(
-          _retryCountMeta,
-          retryCount.isAcceptableOrUnknown(
-              data['retry_count']!, _retryCountMeta));
+        _retryCountMeta,
+        retryCount.isAcceptableOrUnknown(data['retry_count']!, _retryCountMeta),
+      );
     }
     if (data.containsKey('status')) {
-      context.handle(_statusMeta,
-          status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
     }
     if (data.containsKey('created_at')) {
-      context.handle(_createdAtMeta,
-          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
     }
     return context;
   }
@@ -1962,22 +2722,38 @@ class $SyncQueueTable extends SyncQueue
   SyncQueueData map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return SyncQueueData(
-      id: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
-      mediaFileId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}media_file_id'])!,
-      bgmSubjectId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}bgm_subject_id'])!,
-      bgmEpisodeId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}bgm_episode_id'])!,
-      targetType: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}target_type'])!,
-      retryCount: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}retry_count'])!,
-      status: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}status'])!,
-      createdAt: attachedDatabase.typeMapping
-          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      mediaFileId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}media_file_id'],
+      )!,
+      bgmSubjectId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bgm_subject_id'],
+      )!,
+      bgmEpisodeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bgm_episode_id'],
+      )!,
+      targetType: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}target_type'],
+      )!,
+      retryCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}retry_count'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
     );
   }
 
@@ -2000,15 +2776,16 @@ class SyncQueueData extends DataClass implements Insertable<SyncQueueData> {
   /// 'pending' | 'failed' | 'done'
   final String status;
   final DateTime createdAt;
-  const SyncQueueData(
-      {required this.id,
-      required this.mediaFileId,
-      required this.bgmSubjectId,
-      required this.bgmEpisodeId,
-      required this.targetType,
-      required this.retryCount,
-      required this.status,
-      required this.createdAt});
+  const SyncQueueData({
+    required this.id,
+    required this.mediaFileId,
+    required this.bgmSubjectId,
+    required this.bgmEpisodeId,
+    required this.targetType,
+    required this.retryCount,
+    required this.status,
+    required this.createdAt,
+  });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -2036,8 +2813,10 @@ class SyncQueueData extends DataClass implements Insertable<SyncQueueData> {
     );
   }
 
-  factory SyncQueueData.fromJson(Map<String, dynamic> json,
-      {ValueSerializer? serializer}) {
+  factory SyncQueueData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return SyncQueueData(
       id: serializer.fromJson<int>(json['id']),
@@ -2065,40 +2844,43 @@ class SyncQueueData extends DataClass implements Insertable<SyncQueueData> {
     };
   }
 
-  SyncQueueData copyWith(
-          {int? id,
-          int? mediaFileId,
-          int? bgmSubjectId,
-          int? bgmEpisodeId,
-          int? targetType,
-          int? retryCount,
-          String? status,
-          DateTime? createdAt}) =>
-      SyncQueueData(
-        id: id ?? this.id,
-        mediaFileId: mediaFileId ?? this.mediaFileId,
-        bgmSubjectId: bgmSubjectId ?? this.bgmSubjectId,
-        bgmEpisodeId: bgmEpisodeId ?? this.bgmEpisodeId,
-        targetType: targetType ?? this.targetType,
-        retryCount: retryCount ?? this.retryCount,
-        status: status ?? this.status,
-        createdAt: createdAt ?? this.createdAt,
-      );
+  SyncQueueData copyWith({
+    int? id,
+    int? mediaFileId,
+    int? bgmSubjectId,
+    int? bgmEpisodeId,
+    int? targetType,
+    int? retryCount,
+    String? status,
+    DateTime? createdAt,
+  }) => SyncQueueData(
+    id: id ?? this.id,
+    mediaFileId: mediaFileId ?? this.mediaFileId,
+    bgmSubjectId: bgmSubjectId ?? this.bgmSubjectId,
+    bgmEpisodeId: bgmEpisodeId ?? this.bgmEpisodeId,
+    targetType: targetType ?? this.targetType,
+    retryCount: retryCount ?? this.retryCount,
+    status: status ?? this.status,
+    createdAt: createdAt ?? this.createdAt,
+  );
   SyncQueueData copyWithCompanion(SyncQueueCompanion data) {
     return SyncQueueData(
       id: data.id.present ? data.id.value : this.id,
-      mediaFileId:
-          data.mediaFileId.present ? data.mediaFileId.value : this.mediaFileId,
+      mediaFileId: data.mediaFileId.present
+          ? data.mediaFileId.value
+          : this.mediaFileId,
       bgmSubjectId: data.bgmSubjectId.present
           ? data.bgmSubjectId.value
           : this.bgmSubjectId,
       bgmEpisodeId: data.bgmEpisodeId.present
           ? data.bgmEpisodeId.value
           : this.bgmEpisodeId,
-      targetType:
-          data.targetType.present ? data.targetType.value : this.targetType,
-      retryCount:
-          data.retryCount.present ? data.retryCount.value : this.retryCount,
+      targetType: data.targetType.present
+          ? data.targetType.value
+          : this.targetType,
+      retryCount: data.retryCount.present
+          ? data.retryCount.value
+          : this.retryCount,
       status: data.status.present ? data.status.value : this.status,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
@@ -2120,8 +2902,16 @@ class SyncQueueData extends DataClass implements Insertable<SyncQueueData> {
   }
 
   @override
-  int get hashCode => Object.hash(id, mediaFileId, bgmSubjectId, bgmEpisodeId,
-      targetType, retryCount, status, createdAt);
+  int get hashCode => Object.hash(
+    id,
+    mediaFileId,
+    bgmSubjectId,
+    bgmEpisodeId,
+    targetType,
+    retryCount,
+    status,
+    createdAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2164,9 +2954,9 @@ class SyncQueueCompanion extends UpdateCompanion<SyncQueueData> {
     this.retryCount = const Value.absent(),
     this.status = const Value.absent(),
     this.createdAt = const Value.absent(),
-  })  : mediaFileId = Value(mediaFileId),
-        bgmSubjectId = Value(bgmSubjectId),
-        bgmEpisodeId = Value(bgmEpisodeId);
+  }) : mediaFileId = Value(mediaFileId),
+       bgmSubjectId = Value(bgmSubjectId),
+       bgmEpisodeId = Value(bgmEpisodeId);
   static Insertable<SyncQueueData> custom({
     Expression<int>? id,
     Expression<int>? mediaFileId,
@@ -2189,15 +2979,16 @@ class SyncQueueCompanion extends UpdateCompanion<SyncQueueData> {
     });
   }
 
-  SyncQueueCompanion copyWith(
-      {Value<int>? id,
-      Value<int>? mediaFileId,
-      Value<int>? bgmSubjectId,
-      Value<int>? bgmEpisodeId,
-      Value<int>? targetType,
-      Value<int>? retryCount,
-      Value<String>? status,
-      Value<DateTime>? createdAt}) {
+  SyncQueueCompanion copyWith({
+    Value<int>? id,
+    Value<int>? mediaFileId,
+    Value<int>? bgmSubjectId,
+    Value<int>? bgmEpisodeId,
+    Value<int>? targetType,
+    Value<int>? retryCount,
+    Value<String>? status,
+    Value<DateTime>? createdAt,
+  }) {
     return SyncQueueCompanion(
       id: id ?? this.id,
       mediaFileId: mediaFileId ?? this.mediaFileId,
@@ -2260,65 +3051,103 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $LibraryFoldersTable libraryFolders = $LibraryFoldersTable(this);
+  late final $FolderBindingsTable folderBindings = $FolderBindingsTable(this);
   late final $AnimeSubjectsTable animeSubjects = $AnimeSubjectsTable(this);
-  late final $LocalMediaFilesTable localMediaFiles =
-      $LocalMediaFilesTable(this);
+  late final $LocalMediaFilesTable localMediaFiles = $LocalMediaFilesTable(
+    this,
+  );
   late final $DanmakuCacheTable danmakuCache = $DanmakuCacheTable(this);
   late final $SyncQueueTable syncQueue = $SyncQueueTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
-  List<DatabaseSchemaEntity> get allSchemaEntities =>
-      [libraryFolders, animeSubjects, localMediaFiles, danmakuCache, syncQueue];
+  List<DatabaseSchemaEntity> get allSchemaEntities => [
+    libraryFolders,
+    folderBindings,
+    animeSubjects,
+    localMediaFiles,
+    danmakuCache,
+    syncQueue,
+  ];
   @override
-  StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules(
-        [
-          WritePropagation(
-            on: TableUpdateQuery.onTableName('library_folders',
-                limitUpdateKind: UpdateKind.delete),
-            result: [
-              TableUpdate('local_media_files', kind: UpdateKind.update),
-            ],
-          ),
-        ],
-      );
+  StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'library_folders',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('folder_bindings', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'library_folders',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('local_media_files', kind: UpdateKind.update)],
+    ),
+  ]);
 }
 
-typedef $$LibraryFoldersTableCreateCompanionBuilder = LibraryFoldersCompanion
-    Function({
-  Value<int> id,
-  required String path,
-  required String name,
-  Value<DateTime?> lastScannedAt,
-});
-typedef $$LibraryFoldersTableUpdateCompanionBuilder = LibraryFoldersCompanion
-    Function({
-  Value<int> id,
-  Value<String> path,
-  Value<String> name,
-  Value<DateTime?> lastScannedAt,
-});
+typedef $$LibraryFoldersTableCreateCompanionBuilder =
+    LibraryFoldersCompanion Function({
+      Value<int> id,
+      required String path,
+      required String name,
+      Value<DateTime?> lastScannedAt,
+    });
+typedef $$LibraryFoldersTableUpdateCompanionBuilder =
+    LibraryFoldersCompanion Function({
+      Value<int> id,
+      Value<String> path,
+      Value<String> name,
+      Value<DateTime?> lastScannedAt,
+    });
 
 final class $$LibraryFoldersTableReferences
     extends BaseReferences<_$AppDatabase, $LibraryFoldersTable, LibraryFolder> {
   $$LibraryFoldersTableReferences(
-      super.$_db, super.$_table, super.$_typedResult);
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<$FolderBindingsTable, List<FolderBinding>>
+  _folderBindingsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.folderBindings,
+    aliasName: 'library_folders__id__folder_bindings__folder_id',
+  );
+
+  $$FolderBindingsTableProcessedTableManager get folderBindingsRefs {
+    final manager = $$FolderBindingsTableTableManager(
+      $_db,
+      $_db.folderBindings,
+    ).filter((f) => f.folderId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_folderBindingsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
 
   static MultiTypedResultKey<$LocalMediaFilesTable, List<LocalMediaFile>>
-      _localMediaFilesRefsTable(_$AppDatabase db) =>
-          MultiTypedResultKey.fromTable(db.localMediaFiles,
-              aliasName: 'library_folders__id__local_media_files__folder_id');
+  _localMediaFilesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.localMediaFiles,
+    aliasName: 'library_folders__id__local_media_files__folder_id',
+  );
 
   $$LocalMediaFilesTableProcessedTableManager get localMediaFilesRefs {
-    final manager =
-        $$LocalMediaFilesTableTableManager($_db, $_db.localMediaFiles)
-            .filter((f) => f.folderId.id.sqlEquals($_itemColumn<int>('id')!));
+    final manager = $$LocalMediaFilesTableTableManager(
+      $_db,
+      $_db.localMediaFiles,
+    ).filter((f) => f.folderId.id.sqlEquals($_itemColumn<int>('id')!));
 
-    final cache =
-        $_typedResult.readTableOrNull(_localMediaFilesRefsTable($_db));
+    final cache = $_typedResult.readTableOrNull(
+      _localMediaFilesRefsTable($_db),
+    );
     return ProcessedTableManager(
-        manager.$state.copyWith(prefetchedData: cache));
+      manager.$state.copyWith(prefetchedData: cache),
+    );
   }
 }
 
@@ -2332,35 +3161,72 @@ class $$LibraryFoldersTableFilterComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnFilters<int> get id => $composableBuilder(
-      column: $table.id, builder: (column) => ColumnFilters(column));
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get path => $composableBuilder(
-      column: $table.path, builder: (column) => ColumnFilters(column));
+    column: $table.path,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get name => $composableBuilder(
-      column: $table.name, builder: (column) => ColumnFilters(column));
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<DateTime> get lastScannedAt => $composableBuilder(
-      column: $table.lastScannedAt, builder: (column) => ColumnFilters(column));
+    column: $table.lastScannedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> folderBindingsRefs(
+    Expression<bool> Function($$FolderBindingsTableFilterComposer f) f,
+  ) {
+    final $$FolderBindingsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.folderBindings,
+      getReferencedColumn: (t) => t.folderId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$FolderBindingsTableFilterComposer(
+            $db: $db,
+            $table: $db.folderBindings,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 
   Expression<bool> localMediaFilesRefs(
-      Expression<bool> Function($$LocalMediaFilesTableFilterComposer f) f) {
+    Expression<bool> Function($$LocalMediaFilesTableFilterComposer f) f,
+  ) {
     final $$LocalMediaFilesTableFilterComposer composer = $composerBuilder(
-        composer: this,
-        getCurrentColumn: (t) => t.id,
-        referencedTable: $db.localMediaFiles,
-        getReferencedColumn: (t) => t.folderId,
-        builder: (joinBuilder,
-                {$addJoinBuilderToRootComposer,
-                $removeJoinBuilderFromRootComposer}) =>
-            $$LocalMediaFilesTableFilterComposer(
-              $db: $db,
-              $table: $db.localMediaFiles,
-              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-              joinBuilder: joinBuilder,
-              $removeJoinBuilderFromRootComposer:
-                  $removeJoinBuilderFromRootComposer,
-            ));
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.localMediaFiles,
+      getReferencedColumn: (t) => t.folderId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LocalMediaFilesTableFilterComposer(
+            $db: $db,
+            $table: $db.localMediaFiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
     return f(composer);
   }
 }
@@ -2375,17 +3241,24 @@ class $$LibraryFoldersTableOrderingComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnOrderings<int> get id => $composableBuilder(
-      column: $table.id, builder: (column) => ColumnOrderings(column));
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get path => $composableBuilder(
-      column: $table.path, builder: (column) => ColumnOrderings(column));
+    column: $table.path,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get name => $composableBuilder(
-      column: $table.name, builder: (column) => ColumnOrderings(column));
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<DateTime> get lastScannedAt => $composableBuilder(
-      column: $table.lastScannedAt,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.lastScannedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$LibraryFoldersTableAnnotationComposer
@@ -2407,45 +3280,84 @@ class $$LibraryFoldersTableAnnotationComposer
       $composableBuilder(column: $table.name, builder: (column) => column);
 
   GeneratedColumn<DateTime> get lastScannedAt => $composableBuilder(
-      column: $table.lastScannedAt, builder: (column) => column);
+    column: $table.lastScannedAt,
+    builder: (column) => column,
+  );
+
+  Expression<T> folderBindingsRefs<T extends Object>(
+    Expression<T> Function($$FolderBindingsTableAnnotationComposer a) f,
+  ) {
+    final $$FolderBindingsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.folderBindings,
+      getReferencedColumn: (t) => t.folderId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$FolderBindingsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.folderBindings,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 
   Expression<T> localMediaFilesRefs<T extends Object>(
-      Expression<T> Function($$LocalMediaFilesTableAnnotationComposer a) f) {
+    Expression<T> Function($$LocalMediaFilesTableAnnotationComposer a) f,
+  ) {
     final $$LocalMediaFilesTableAnnotationComposer composer = $composerBuilder(
-        composer: this,
-        getCurrentColumn: (t) => t.id,
-        referencedTable: $db.localMediaFiles,
-        getReferencedColumn: (t) => t.folderId,
-        builder: (joinBuilder,
-                {$addJoinBuilderToRootComposer,
-                $removeJoinBuilderFromRootComposer}) =>
-            $$LocalMediaFilesTableAnnotationComposer(
-              $db: $db,
-              $table: $db.localMediaFiles,
-              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-              joinBuilder: joinBuilder,
-              $removeJoinBuilderFromRootComposer:
-                  $removeJoinBuilderFromRootComposer,
-            ));
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.localMediaFiles,
+      getReferencedColumn: (t) => t.folderId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LocalMediaFilesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.localMediaFiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
     return f(composer);
   }
 }
 
-class $$LibraryFoldersTableTableManager extends RootTableManager<
-    _$AppDatabase,
-    $LibraryFoldersTable,
-    LibraryFolder,
-    $$LibraryFoldersTableFilterComposer,
-    $$LibraryFoldersTableOrderingComposer,
-    $$LibraryFoldersTableAnnotationComposer,
-    $$LibraryFoldersTableCreateCompanionBuilder,
-    $$LibraryFoldersTableUpdateCompanionBuilder,
-    (LibraryFolder, $$LibraryFoldersTableReferences),
-    LibraryFolder,
-    PrefetchHooks Function({bool localMediaFilesRefs})> {
+class $$LibraryFoldersTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $LibraryFoldersTable,
+          LibraryFolder,
+          $$LibraryFoldersTableFilterComposer,
+          $$LibraryFoldersTableOrderingComposer,
+          $$LibraryFoldersTableAnnotationComposer,
+          $$LibraryFoldersTableCreateCompanionBuilder,
+          $$LibraryFoldersTableUpdateCompanionBuilder,
+          (LibraryFolder, $$LibraryFoldersTableReferences),
+          LibraryFolder,
+          PrefetchHooks Function({
+            bool folderBindingsRefs,
+            bool localMediaFilesRefs,
+          })
+        > {
   $$LibraryFoldersTableTableManager(
-      _$AppDatabase db, $LibraryFoldersTable table)
-      : super(TableManagerState(
+    _$AppDatabase db,
+    $LibraryFoldersTable table,
+  ) : super(
+        TableManagerState(
           db: db,
           table: table,
           createFilteringComposer: () =>
@@ -2454,103 +3366,465 @@ class $$LibraryFoldersTableTableManager extends RootTableManager<
               $$LibraryFoldersTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
               $$LibraryFoldersTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback: ({
-            Value<int> id = const Value.absent(),
-            Value<String> path = const Value.absent(),
-            Value<String> name = const Value.absent(),
-            Value<DateTime?> lastScannedAt = const Value.absent(),
-          }) =>
-              LibraryFoldersCompanion(
-            id: id,
-            path: path,
-            name: name,
-            lastScannedAt: lastScannedAt,
-          ),
-          createCompanionCallback: ({
-            Value<int> id = const Value.absent(),
-            required String path,
-            required String name,
-            Value<DateTime?> lastScannedAt = const Value.absent(),
-          }) =>
-              LibraryFoldersCompanion.insert(
-            id: id,
-            path: path,
-            name: name,
-            lastScannedAt: lastScannedAt,
-          ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> path = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<DateTime?> lastScannedAt = const Value.absent(),
+              }) => LibraryFoldersCompanion(
+                id: id,
+                path: path,
+                name: name,
+                lastScannedAt: lastScannedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String path,
+                required String name,
+                Value<DateTime?> lastScannedAt = const Value.absent(),
+              }) => LibraryFoldersCompanion.insert(
+                id: id,
+                path: path,
+                name: name,
+                lastScannedAt: lastScannedAt,
+              ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$LibraryFoldersTable, LibraryFolder>(table),
-                    $$LibraryFoldersTableReferences(db, table, e)
-                  ))
+              .map(
+                (e) => (
+                  e.readTable<$LibraryFoldersTable, LibraryFolder>(table),
+                  $$LibraryFoldersTableReferences(db, table, e),
+                ),
+              )
               .toList(),
-          prefetchHooksCallback: ({localMediaFilesRefs = false}) {
+          prefetchHooksCallback:
+              ({folderBindingsRefs = false, localMediaFilesRefs = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (folderBindingsRefs) db.folderBindings,
+                    if (localMediaFilesRefs) db.localMediaFiles,
+                  ],
+                  addJoins: null,
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (folderBindingsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          LibraryFolder,
+                          $LibraryFoldersTable,
+                          FolderBinding,
+                          $FolderBindingsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$LibraryFoldersTableReferences
+                              ._folderBindingsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$LibraryFoldersTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).folderBindingsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'folder_id',
+                          typedResults: items,
+                        ),
+                      if (localMediaFilesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          LibraryFolder,
+                          $LibraryFoldersTable,
+                          LocalMediaFile,
+                          $LocalMediaFilesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$LibraryFoldersTableReferences
+                              ._localMediaFilesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$LibraryFoldersTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).localMediaFilesRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'folder_id',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$LibraryFoldersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $LibraryFoldersTable,
+      LibraryFolder,
+      $$LibraryFoldersTableFilterComposer,
+      $$LibraryFoldersTableOrderingComposer,
+      $$LibraryFoldersTableAnnotationComposer,
+      $$LibraryFoldersTableCreateCompanionBuilder,
+      $$LibraryFoldersTableUpdateCompanionBuilder,
+      (LibraryFolder, $$LibraryFoldersTableReferences),
+      LibraryFolder,
+      PrefetchHooks Function({
+        bool folderBindingsRefs,
+        bool localMediaFilesRefs,
+      })
+    >;
+typedef $$FolderBindingsTableCreateCompanionBuilder =
+    FolderBindingsCompanion Function({
+      required int folderId,
+      required String directory,
+      required String seriesKey,
+      required int subjectId,
+      required int episodeOffset,
+      Value<int> rowid,
+    });
+typedef $$FolderBindingsTableUpdateCompanionBuilder =
+    FolderBindingsCompanion Function({
+      Value<int> folderId,
+      Value<String> directory,
+      Value<String> seriesKey,
+      Value<int> subjectId,
+      Value<int> episodeOffset,
+      Value<int> rowid,
+    });
+
+final class $$FolderBindingsTableReferences
+    extends BaseReferences<_$AppDatabase, $FolderBindingsTable, FolderBinding> {
+  $$FolderBindingsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $LibraryFoldersTable _folderIdTable(_$AppDatabase db) => db
+      .libraryFolders
+      .createAlias('folder_bindings__folder_id__library_folders__id');
+
+  $$LibraryFoldersTableProcessedTableManager get folderId {
+    final $_column = $_itemColumn<int>('folder_id')!;
+
+    final manager = $$LibraryFoldersTableTableManager(
+      $_db,
+      $_db.libraryFolders,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_folderIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$FolderBindingsTableFilterComposer
+    extends Composer<_$AppDatabase, $FolderBindingsTable> {
+  $$FolderBindingsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get directory => $composableBuilder(
+    column: $table.directory,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get seriesKey => $composableBuilder(
+    column: $table.seriesKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get subjectId => $composableBuilder(
+    column: $table.subjectId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get episodeOffset => $composableBuilder(
+    column: $table.episodeOffset,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$LibraryFoldersTableFilterComposer get folderId {
+    final $$LibraryFoldersTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.libraryFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LibraryFoldersTableFilterComposer(
+            $db: $db,
+            $table: $db.libraryFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$FolderBindingsTableOrderingComposer
+    extends Composer<_$AppDatabase, $FolderBindingsTable> {
+  $$FolderBindingsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get directory => $composableBuilder(
+    column: $table.directory,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get seriesKey => $composableBuilder(
+    column: $table.seriesKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get subjectId => $composableBuilder(
+    column: $table.subjectId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get episodeOffset => $composableBuilder(
+    column: $table.episodeOffset,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$LibraryFoldersTableOrderingComposer get folderId {
+    final $$LibraryFoldersTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.libraryFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LibraryFoldersTableOrderingComposer(
+            $db: $db,
+            $table: $db.libraryFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$FolderBindingsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $FolderBindingsTable> {
+  $$FolderBindingsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get directory =>
+      $composableBuilder(column: $table.directory, builder: (column) => column);
+
+  GeneratedColumn<String> get seriesKey =>
+      $composableBuilder(column: $table.seriesKey, builder: (column) => column);
+
+  GeneratedColumn<int> get subjectId =>
+      $composableBuilder(column: $table.subjectId, builder: (column) => column);
+
+  GeneratedColumn<int> get episodeOffset => $composableBuilder(
+    column: $table.episodeOffset,
+    builder: (column) => column,
+  );
+
+  $$LibraryFoldersTableAnnotationComposer get folderId {
+    final $$LibraryFoldersTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.libraryFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LibraryFoldersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.libraryFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$FolderBindingsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $FolderBindingsTable,
+          FolderBinding,
+          $$FolderBindingsTableFilterComposer,
+          $$FolderBindingsTableOrderingComposer,
+          $$FolderBindingsTableAnnotationComposer,
+          $$FolderBindingsTableCreateCompanionBuilder,
+          $$FolderBindingsTableUpdateCompanionBuilder,
+          (FolderBinding, $$FolderBindingsTableReferences),
+          FolderBinding,
+          PrefetchHooks Function({bool folderId})
+        > {
+  $$FolderBindingsTableTableManager(
+    _$AppDatabase db,
+    $FolderBindingsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$FolderBindingsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$FolderBindingsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$FolderBindingsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> folderId = const Value.absent(),
+                Value<String> directory = const Value.absent(),
+                Value<String> seriesKey = const Value.absent(),
+                Value<int> subjectId = const Value.absent(),
+                Value<int> episodeOffset = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => FolderBindingsCompanion(
+                folderId: folderId,
+                directory: directory,
+                seriesKey: seriesKey,
+                subjectId: subjectId,
+                episodeOffset: episodeOffset,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int folderId,
+                required String directory,
+                required String seriesKey,
+                required int subjectId,
+                required int episodeOffset,
+                Value<int> rowid = const Value.absent(),
+              }) => FolderBindingsCompanion.insert(
+                folderId: folderId,
+                directory: directory,
+                seriesKey: seriesKey,
+                subjectId: subjectId,
+                episodeOffset: episodeOffset,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$FolderBindingsTable, FolderBinding>(table),
+                  $$FolderBindingsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({folderId = false}) {
             return PrefetchHooks(
               db: db,
-              explicitlyWatchedTables: [
-                if (localMediaFilesRefs) db.localMediaFiles
-              ],
-              addJoins: null,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (folderId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.folderId,
+                                referencedTable: $$FolderBindingsTableReferences
+                                    ._folderIdTable(db),
+                                referencedColumn:
+                                    $$FolderBindingsTableReferences
+                                        ._folderIdTable(db)
+                                        .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
               getPrefetchedDataCallback: (items) async {
-                return [
-                  if (localMediaFilesRefs)
-                    await $_getPrefetchedDataByColumns<
-                            LibraryFolder,
-                            $LibraryFoldersTable,
-                            LocalMediaFile,
-                            $LocalMediaFilesTable>(
-                        currentTable: table,
-                        referencedTable: $$LibraryFoldersTableReferences
-                            ._localMediaFilesRefsTable(db),
-                        managerFromTypedResult: (p0) =>
-                            $$LibraryFoldersTableReferences(db, table, p0)
-                                .localMediaFilesRefs,
-                        currentColumn: 'id',
-                        referencedColumn: 'folder_id',
-                        typedResults: items)
-                ];
+                return [];
               },
             );
           },
-        ));
+        ),
+      );
 }
 
-typedef $$LibraryFoldersTableProcessedTableManager = ProcessedTableManager<
-    _$AppDatabase,
-    $LibraryFoldersTable,
-    LibraryFolder,
-    $$LibraryFoldersTableFilterComposer,
-    $$LibraryFoldersTableOrderingComposer,
-    $$LibraryFoldersTableAnnotationComposer,
-    $$LibraryFoldersTableCreateCompanionBuilder,
-    $$LibraryFoldersTableUpdateCompanionBuilder,
-    (LibraryFolder, $$LibraryFoldersTableReferences),
-    LibraryFolder,
-    PrefetchHooks Function({bool localMediaFilesRefs})>;
-typedef $$AnimeSubjectsTableCreateCompanionBuilder = AnimeSubjectsCompanion
-    Function({
-  Value<int> id,
-  Value<int?> bgmSubjectId,
-  Value<int?> dandanAnimeId,
-  required String title,
-  Value<String?> titleCn,
-  Value<String?> coverUrl,
-  Value<int?> totalEpisodes,
-  Value<int?> collectionType,
-  Value<DateTime> updatedAt,
-});
-typedef $$AnimeSubjectsTableUpdateCompanionBuilder = AnimeSubjectsCompanion
-    Function({
-  Value<int> id,
-  Value<int?> bgmSubjectId,
-  Value<int?> dandanAnimeId,
-  Value<String> title,
-  Value<String?> titleCn,
-  Value<String?> coverUrl,
-  Value<int?> totalEpisodes,
-  Value<int?> collectionType,
-  Value<DateTime> updatedAt,
-});
+typedef $$FolderBindingsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $FolderBindingsTable,
+      FolderBinding,
+      $$FolderBindingsTableFilterComposer,
+      $$FolderBindingsTableOrderingComposer,
+      $$FolderBindingsTableAnnotationComposer,
+      $$FolderBindingsTableCreateCompanionBuilder,
+      $$FolderBindingsTableUpdateCompanionBuilder,
+      (FolderBinding, $$FolderBindingsTableReferences),
+      FolderBinding,
+      PrefetchHooks Function({bool folderId})
+    >;
+typedef $$AnimeSubjectsTableCreateCompanionBuilder =
+    AnimeSubjectsCompanion Function({
+      Value<int> id,
+      Value<int?> bgmSubjectId,
+      Value<int?> dandanAnimeId,
+      required String title,
+      Value<String?> titleCn,
+      Value<String?> coverUrl,
+      Value<int?> totalEpisodes,
+      Value<int?> collectionType,
+      Value<DateTime> updatedAt,
+    });
+typedef $$AnimeSubjectsTableUpdateCompanionBuilder =
+    AnimeSubjectsCompanion Function({
+      Value<int> id,
+      Value<int?> bgmSubjectId,
+      Value<int?> dandanAnimeId,
+      Value<String> title,
+      Value<String?> titleCn,
+      Value<String?> coverUrl,
+      Value<int?> totalEpisodes,
+      Value<int?> collectionType,
+      Value<DateTime> updatedAt,
+    });
 
 class $$AnimeSubjectsTableFilterComposer
     extends Composer<_$AppDatabase, $AnimeSubjectsTable> {
@@ -2562,32 +3836,49 @@ class $$AnimeSubjectsTableFilterComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnFilters<int> get id => $composableBuilder(
-      column: $table.id, builder: (column) => ColumnFilters(column));
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get bgmSubjectId => $composableBuilder(
-      column: $table.bgmSubjectId, builder: (column) => ColumnFilters(column));
+    column: $table.bgmSubjectId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get dandanAnimeId => $composableBuilder(
-      column: $table.dandanAnimeId, builder: (column) => ColumnFilters(column));
+    column: $table.dandanAnimeId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get title => $composableBuilder(
-      column: $table.title, builder: (column) => ColumnFilters(column));
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get titleCn => $composableBuilder(
-      column: $table.titleCn, builder: (column) => ColumnFilters(column));
+    column: $table.titleCn,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get coverUrl => $composableBuilder(
-      column: $table.coverUrl, builder: (column) => ColumnFilters(column));
+    column: $table.coverUrl,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get totalEpisodes => $composableBuilder(
-      column: $table.totalEpisodes, builder: (column) => ColumnFilters(column));
+    column: $table.totalEpisodes,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get collectionType => $composableBuilder(
-      column: $table.collectionType,
-      builder: (column) => ColumnFilters(column));
+    column: $table.collectionType,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
-      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$AnimeSubjectsTableOrderingComposer
@@ -2600,35 +3891,49 @@ class $$AnimeSubjectsTableOrderingComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnOrderings<int> get id => $composableBuilder(
-      column: $table.id, builder: (column) => ColumnOrderings(column));
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get bgmSubjectId => $composableBuilder(
-      column: $table.bgmSubjectId,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.bgmSubjectId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get dandanAnimeId => $composableBuilder(
-      column: $table.dandanAnimeId,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.dandanAnimeId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get title => $composableBuilder(
-      column: $table.title, builder: (column) => ColumnOrderings(column));
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get titleCn => $composableBuilder(
-      column: $table.titleCn, builder: (column) => ColumnOrderings(column));
+    column: $table.titleCn,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get coverUrl => $composableBuilder(
-      column: $table.coverUrl, builder: (column) => ColumnOrderings(column));
+    column: $table.coverUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get totalEpisodes => $composableBuilder(
-      column: $table.totalEpisodes,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.totalEpisodes,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get collectionType => $composableBuilder(
-      column: $table.collectionType,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.collectionType,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
-      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$AnimeSubjectsTableAnnotationComposer
@@ -2644,10 +3949,14 @@ class $$AnimeSubjectsTableAnnotationComposer
       $composableBuilder(column: $table.id, builder: (column) => column);
 
   GeneratedColumn<int> get bgmSubjectId => $composableBuilder(
-      column: $table.bgmSubjectId, builder: (column) => column);
+    column: $table.bgmSubjectId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get dandanAnimeId => $composableBuilder(
-      column: $table.dandanAnimeId, builder: (column) => column);
+    column: $table.dandanAnimeId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get title =>
       $composableBuilder(column: $table.title, builder: (column) => column);
@@ -2659,32 +3968,40 @@ class $$AnimeSubjectsTableAnnotationComposer
       $composableBuilder(column: $table.coverUrl, builder: (column) => column);
 
   GeneratedColumn<int> get totalEpisodes => $composableBuilder(
-      column: $table.totalEpisodes, builder: (column) => column);
+    column: $table.totalEpisodes,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get collectionType => $composableBuilder(
-      column: $table.collectionType, builder: (column) => column);
+    column: $table.collectionType,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 }
 
-class $$AnimeSubjectsTableTableManager extends RootTableManager<
-    _$AppDatabase,
-    $AnimeSubjectsTable,
-    AnimeSubject,
-    $$AnimeSubjectsTableFilterComposer,
-    $$AnimeSubjectsTableOrderingComposer,
-    $$AnimeSubjectsTableAnnotationComposer,
-    $$AnimeSubjectsTableCreateCompanionBuilder,
-    $$AnimeSubjectsTableUpdateCompanionBuilder,
-    (
-      AnimeSubject,
-      BaseReferences<_$AppDatabase, $AnimeSubjectsTable, AnimeSubject>
-    ),
-    AnimeSubject,
-    PrefetchHooks Function()> {
+class $$AnimeSubjectsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AnimeSubjectsTable,
+          AnimeSubject,
+          $$AnimeSubjectsTableFilterComposer,
+          $$AnimeSubjectsTableOrderingComposer,
+          $$AnimeSubjectsTableAnnotationComposer,
+          $$AnimeSubjectsTableCreateCompanionBuilder,
+          $$AnimeSubjectsTableUpdateCompanionBuilder,
+          (
+            AnimeSubject,
+            BaseReferences<_$AppDatabase, $AnimeSubjectsTable, AnimeSubject>,
+          ),
+          AnimeSubject,
+          PrefetchHooks Function()
+        > {
   $$AnimeSubjectsTableTableManager(_$AppDatabase db, $AnimeSubjectsTable table)
-      : super(TableManagerState(
+    : super(
+        TableManagerState(
           db: db,
           table: table,
           createFilteringComposer: () =>
@@ -2693,133 +4010,148 @@ class $$AnimeSubjectsTableTableManager extends RootTableManager<
               $$AnimeSubjectsTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
               $$AnimeSubjectsTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback: ({
-            Value<int> id = const Value.absent(),
-            Value<int?> bgmSubjectId = const Value.absent(),
-            Value<int?> dandanAnimeId = const Value.absent(),
-            Value<String> title = const Value.absent(),
-            Value<String?> titleCn = const Value.absent(),
-            Value<String?> coverUrl = const Value.absent(),
-            Value<int?> totalEpisodes = const Value.absent(),
-            Value<int?> collectionType = const Value.absent(),
-            Value<DateTime> updatedAt = const Value.absent(),
-          }) =>
-              AnimeSubjectsCompanion(
-            id: id,
-            bgmSubjectId: bgmSubjectId,
-            dandanAnimeId: dandanAnimeId,
-            title: title,
-            titleCn: titleCn,
-            coverUrl: coverUrl,
-            totalEpisodes: totalEpisodes,
-            collectionType: collectionType,
-            updatedAt: updatedAt,
-          ),
-          createCompanionCallback: ({
-            Value<int> id = const Value.absent(),
-            Value<int?> bgmSubjectId = const Value.absent(),
-            Value<int?> dandanAnimeId = const Value.absent(),
-            required String title,
-            Value<String?> titleCn = const Value.absent(),
-            Value<String?> coverUrl = const Value.absent(),
-            Value<int?> totalEpisodes = const Value.absent(),
-            Value<int?> collectionType = const Value.absent(),
-            Value<DateTime> updatedAt = const Value.absent(),
-          }) =>
-              AnimeSubjectsCompanion.insert(
-            id: id,
-            bgmSubjectId: bgmSubjectId,
-            dandanAnimeId: dandanAnimeId,
-            title: title,
-            titleCn: titleCn,
-            coverUrl: coverUrl,
-            totalEpisodes: totalEpisodes,
-            collectionType: collectionType,
-            updatedAt: updatedAt,
-          ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int?> bgmSubjectId = const Value.absent(),
+                Value<int?> dandanAnimeId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String?> titleCn = const Value.absent(),
+                Value<String?> coverUrl = const Value.absent(),
+                Value<int?> totalEpisodes = const Value.absent(),
+                Value<int?> collectionType = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+              }) => AnimeSubjectsCompanion(
+                id: id,
+                bgmSubjectId: bgmSubjectId,
+                dandanAnimeId: dandanAnimeId,
+                title: title,
+                titleCn: titleCn,
+                coverUrl: coverUrl,
+                totalEpisodes: totalEpisodes,
+                collectionType: collectionType,
+                updatedAt: updatedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int?> bgmSubjectId = const Value.absent(),
+                Value<int?> dandanAnimeId = const Value.absent(),
+                required String title,
+                Value<String?> titleCn = const Value.absent(),
+                Value<String?> coverUrl = const Value.absent(),
+                Value<int?> totalEpisodes = const Value.absent(),
+                Value<int?> collectionType = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+              }) => AnimeSubjectsCompanion.insert(
+                id: id,
+                bgmSubjectId: bgmSubjectId,
+                dandanAnimeId: dandanAnimeId,
+                title: title,
+                titleCn: titleCn,
+                coverUrl: coverUrl,
+                totalEpisodes: totalEpisodes,
+                collectionType: collectionType,
+                updatedAt: updatedAt,
+              ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$AnimeSubjectsTable, AnimeSubject>(table),
-                    BaseReferences<_$AppDatabase, $AnimeSubjectsTable,
-                        AnimeSubject>(db, table, e)
-                  ))
+              .map(
+                (e) => (
+                  e.readTable<$AnimeSubjectsTable, AnimeSubject>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $AnimeSubjectsTable,
+                    AnimeSubject
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
-        ));
+        ),
+      );
 }
 
-typedef $$AnimeSubjectsTableProcessedTableManager = ProcessedTableManager<
-    _$AppDatabase,
-    $AnimeSubjectsTable,
-    AnimeSubject,
-    $$AnimeSubjectsTableFilterComposer,
-    $$AnimeSubjectsTableOrderingComposer,
-    $$AnimeSubjectsTableAnnotationComposer,
-    $$AnimeSubjectsTableCreateCompanionBuilder,
-    $$AnimeSubjectsTableUpdateCompanionBuilder,
-    (
+typedef $$AnimeSubjectsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AnimeSubjectsTable,
       AnimeSubject,
-      BaseReferences<_$AppDatabase, $AnimeSubjectsTable, AnimeSubject>
-    ),
-    AnimeSubject,
-    PrefetchHooks Function()>;
-typedef $$LocalMediaFilesTableCreateCompanionBuilder = LocalMediaFilesCompanion
-    Function({
-  Value<int> id,
-  Value<int?> folderId,
-  required String filePath,
-  required String fileName,
-  required int fileSize,
-  required String fileHash16mb,
-  Value<int> durationMs,
-  Value<int> lastPositionMs,
-  Value<int?> dandanAnimeId,
-  Value<int?> dandanEpisodeId,
-  Value<int?> bgmSubjectId,
-  Value<int?> bgmEpisodeId,
-  Value<double?> episodeSort,
-  Value<String> matchSource,
-  Value<bool> bgmSynced,
-  Value<DateTime?> lastPlayedAt,
-});
-typedef $$LocalMediaFilesTableUpdateCompanionBuilder = LocalMediaFilesCompanion
-    Function({
-  Value<int> id,
-  Value<int?> folderId,
-  Value<String> filePath,
-  Value<String> fileName,
-  Value<int> fileSize,
-  Value<String> fileHash16mb,
-  Value<int> durationMs,
-  Value<int> lastPositionMs,
-  Value<int?> dandanAnimeId,
-  Value<int?> dandanEpisodeId,
-  Value<int?> bgmSubjectId,
-  Value<int?> bgmEpisodeId,
-  Value<double?> episodeSort,
-  Value<String> matchSource,
-  Value<bool> bgmSynced,
-  Value<DateTime?> lastPlayedAt,
-});
+      $$AnimeSubjectsTableFilterComposer,
+      $$AnimeSubjectsTableOrderingComposer,
+      $$AnimeSubjectsTableAnnotationComposer,
+      $$AnimeSubjectsTableCreateCompanionBuilder,
+      $$AnimeSubjectsTableUpdateCompanionBuilder,
+      (
+        AnimeSubject,
+        BaseReferences<_$AppDatabase, $AnimeSubjectsTable, AnimeSubject>,
+      ),
+      AnimeSubject,
+      PrefetchHooks Function()
+    >;
+typedef $$LocalMediaFilesTableCreateCompanionBuilder =
+    LocalMediaFilesCompanion Function({
+      Value<int> id,
+      Value<int?> folderId,
+      required String filePath,
+      required String fileName,
+      required int fileSize,
+      required String fileHash16mb,
+      Value<int> durationMs,
+      Value<int> lastPositionMs,
+      Value<int?> dandanAnimeId,
+      Value<int?> dandanEpisodeId,
+      Value<int?> bgmSubjectId,
+      Value<int?> bgmEpisodeId,
+      Value<double?> episodeSort,
+      Value<String> matchSource,
+      Value<bool> bgmSynced,
+      Value<DateTime?> lastPlayedAt,
+    });
+typedef $$LocalMediaFilesTableUpdateCompanionBuilder =
+    LocalMediaFilesCompanion Function({
+      Value<int> id,
+      Value<int?> folderId,
+      Value<String> filePath,
+      Value<String> fileName,
+      Value<int> fileSize,
+      Value<String> fileHash16mb,
+      Value<int> durationMs,
+      Value<int> lastPositionMs,
+      Value<int?> dandanAnimeId,
+      Value<int?> dandanEpisodeId,
+      Value<int?> bgmSubjectId,
+      Value<int?> bgmEpisodeId,
+      Value<double?> episodeSort,
+      Value<String> matchSource,
+      Value<bool> bgmSynced,
+      Value<DateTime?> lastPlayedAt,
+    });
 
-final class $$LocalMediaFilesTableReferences extends BaseReferences<
-    _$AppDatabase, $LocalMediaFilesTable, LocalMediaFile> {
+final class $$LocalMediaFilesTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $LocalMediaFilesTable, LocalMediaFile> {
   $$LocalMediaFilesTableReferences(
-      super.$_db, super.$_table, super.$_typedResult);
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
 
-  static $LibraryFoldersTable _folderIdTable(_$AppDatabase db) =>
-      db.libraryFolders
-          .createAlias('local_media_files__folder_id__library_folders__id');
+  static $LibraryFoldersTable _folderIdTable(_$AppDatabase db) => db
+      .libraryFolders
+      .createAlias('local_media_files__folder_id__library_folders__id');
 
   $$LibraryFoldersTableProcessedTableManager? get folderId {
     final $_column = $_itemColumn<int>('folder_id');
     if ($_column == null) return null;
-    final manager = $$LibraryFoldersTableTableManager($_db, $_db.libraryFolders)
-        .filter((f) => f.id.sqlEquals($_column));
+    final manager = $$LibraryFoldersTableTableManager(
+      $_db,
+      $_db.libraryFolders,
+    ).filter((f) => f.id.sqlEquals($_column));
     final item = $_typedResult.readTableOrNull(_folderIdTable($_db));
     if (item == null) return manager;
     return ProcessedTableManager(
-        manager.$state.copyWith(prefetchedData: [item]));
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
   }
 }
 
@@ -2833,69 +4165,100 @@ class $$LocalMediaFilesTableFilterComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnFilters<int> get id => $composableBuilder(
-      column: $table.id, builder: (column) => ColumnFilters(column));
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get filePath => $composableBuilder(
-      column: $table.filePath, builder: (column) => ColumnFilters(column));
+    column: $table.filePath,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get fileName => $composableBuilder(
-      column: $table.fileName, builder: (column) => ColumnFilters(column));
+    column: $table.fileName,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get fileSize => $composableBuilder(
-      column: $table.fileSize, builder: (column) => ColumnFilters(column));
+    column: $table.fileSize,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get fileHash16mb => $composableBuilder(
-      column: $table.fileHash16mb, builder: (column) => ColumnFilters(column));
+    column: $table.fileHash16mb,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get durationMs => $composableBuilder(
-      column: $table.durationMs, builder: (column) => ColumnFilters(column));
+    column: $table.durationMs,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get lastPositionMs => $composableBuilder(
-      column: $table.lastPositionMs,
-      builder: (column) => ColumnFilters(column));
+    column: $table.lastPositionMs,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get dandanAnimeId => $composableBuilder(
-      column: $table.dandanAnimeId, builder: (column) => ColumnFilters(column));
+    column: $table.dandanAnimeId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get dandanEpisodeId => $composableBuilder(
-      column: $table.dandanEpisodeId,
-      builder: (column) => ColumnFilters(column));
+    column: $table.dandanEpisodeId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get bgmSubjectId => $composableBuilder(
-      column: $table.bgmSubjectId, builder: (column) => ColumnFilters(column));
+    column: $table.bgmSubjectId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get bgmEpisodeId => $composableBuilder(
-      column: $table.bgmEpisodeId, builder: (column) => ColumnFilters(column));
+    column: $table.bgmEpisodeId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<double> get episodeSort => $composableBuilder(
-      column: $table.episodeSort, builder: (column) => ColumnFilters(column));
+    column: $table.episodeSort,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get matchSource => $composableBuilder(
-      column: $table.matchSource, builder: (column) => ColumnFilters(column));
+    column: $table.matchSource,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<bool> get bgmSynced => $composableBuilder(
-      column: $table.bgmSynced, builder: (column) => ColumnFilters(column));
+    column: $table.bgmSynced,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<DateTime> get lastPlayedAt => $composableBuilder(
-      column: $table.lastPlayedAt, builder: (column) => ColumnFilters(column));
+    column: $table.lastPlayedAt,
+    builder: (column) => ColumnFilters(column),
+  );
 
   $$LibraryFoldersTableFilterComposer get folderId {
     final $$LibraryFoldersTableFilterComposer composer = $composerBuilder(
-        composer: this,
-        getCurrentColumn: (t) => t.folderId,
-        referencedTable: $db.libraryFolders,
-        getReferencedColumn: (t) => t.id,
-        builder: (joinBuilder,
-                {$addJoinBuilderToRootComposer,
-                $removeJoinBuilderFromRootComposer}) =>
-            $$LibraryFoldersTableFilterComposer(
-              $db: $db,
-              $table: $db.libraryFolders,
-              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-              joinBuilder: joinBuilder,
-              $removeJoinBuilderFromRootComposer:
-                  $removeJoinBuilderFromRootComposer,
-            ));
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.libraryFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LibraryFoldersTableFilterComposer(
+            $db: $db,
+            $table: $db.libraryFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
     return composer;
   }
 }
@@ -2910,74 +4273,100 @@ class $$LocalMediaFilesTableOrderingComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnOrderings<int> get id => $composableBuilder(
-      column: $table.id, builder: (column) => ColumnOrderings(column));
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get filePath => $composableBuilder(
-      column: $table.filePath, builder: (column) => ColumnOrderings(column));
+    column: $table.filePath,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get fileName => $composableBuilder(
-      column: $table.fileName, builder: (column) => ColumnOrderings(column));
+    column: $table.fileName,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get fileSize => $composableBuilder(
-      column: $table.fileSize, builder: (column) => ColumnOrderings(column));
+    column: $table.fileSize,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get fileHash16mb => $composableBuilder(
-      column: $table.fileHash16mb,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.fileHash16mb,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get durationMs => $composableBuilder(
-      column: $table.durationMs, builder: (column) => ColumnOrderings(column));
+    column: $table.durationMs,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get lastPositionMs => $composableBuilder(
-      column: $table.lastPositionMs,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.lastPositionMs,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get dandanAnimeId => $composableBuilder(
-      column: $table.dandanAnimeId,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.dandanAnimeId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get dandanEpisodeId => $composableBuilder(
-      column: $table.dandanEpisodeId,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.dandanEpisodeId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get bgmSubjectId => $composableBuilder(
-      column: $table.bgmSubjectId,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.bgmSubjectId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get bgmEpisodeId => $composableBuilder(
-      column: $table.bgmEpisodeId,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.bgmEpisodeId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<double> get episodeSort => $composableBuilder(
-      column: $table.episodeSort, builder: (column) => ColumnOrderings(column));
+    column: $table.episodeSort,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get matchSource => $composableBuilder(
-      column: $table.matchSource, builder: (column) => ColumnOrderings(column));
+    column: $table.matchSource,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<bool> get bgmSynced => $composableBuilder(
-      column: $table.bgmSynced, builder: (column) => ColumnOrderings(column));
+    column: $table.bgmSynced,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<DateTime> get lastPlayedAt => $composableBuilder(
-      column: $table.lastPlayedAt,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.lastPlayedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   $$LibraryFoldersTableOrderingComposer get folderId {
     final $$LibraryFoldersTableOrderingComposer composer = $composerBuilder(
-        composer: this,
-        getCurrentColumn: (t) => t.folderId,
-        referencedTable: $db.libraryFolders,
-        getReferencedColumn: (t) => t.id,
-        builder: (joinBuilder,
-                {$addJoinBuilderToRootComposer,
-                $removeJoinBuilderFromRootComposer}) =>
-            $$LibraryFoldersTableOrderingComposer(
-              $db: $db,
-              $table: $db.libraryFolders,
-              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-              joinBuilder: joinBuilder,
-              $removeJoinBuilderFromRootComposer:
-                  $removeJoinBuilderFromRootComposer,
-            ));
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.libraryFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LibraryFoldersTableOrderingComposer(
+            $db: $db,
+            $table: $db.libraryFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
     return composer;
   }
 }
@@ -3004,74 +4393,102 @@ class $$LocalMediaFilesTableAnnotationComposer
       $composableBuilder(column: $table.fileSize, builder: (column) => column);
 
   GeneratedColumn<String> get fileHash16mb => $composableBuilder(
-      column: $table.fileHash16mb, builder: (column) => column);
+    column: $table.fileHash16mb,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get durationMs => $composableBuilder(
-      column: $table.durationMs, builder: (column) => column);
+    column: $table.durationMs,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get lastPositionMs => $composableBuilder(
-      column: $table.lastPositionMs, builder: (column) => column);
+    column: $table.lastPositionMs,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get dandanAnimeId => $composableBuilder(
-      column: $table.dandanAnimeId, builder: (column) => column);
+    column: $table.dandanAnimeId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get dandanEpisodeId => $composableBuilder(
-      column: $table.dandanEpisodeId, builder: (column) => column);
+    column: $table.dandanEpisodeId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get bgmSubjectId => $composableBuilder(
-      column: $table.bgmSubjectId, builder: (column) => column);
+    column: $table.bgmSubjectId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get bgmEpisodeId => $composableBuilder(
-      column: $table.bgmEpisodeId, builder: (column) => column);
+    column: $table.bgmEpisodeId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<double> get episodeSort => $composableBuilder(
-      column: $table.episodeSort, builder: (column) => column);
+    column: $table.episodeSort,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get matchSource => $composableBuilder(
-      column: $table.matchSource, builder: (column) => column);
+    column: $table.matchSource,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<bool> get bgmSynced =>
       $composableBuilder(column: $table.bgmSynced, builder: (column) => column);
 
   GeneratedColumn<DateTime> get lastPlayedAt => $composableBuilder(
-      column: $table.lastPlayedAt, builder: (column) => column);
+    column: $table.lastPlayedAt,
+    builder: (column) => column,
+  );
 
   $$LibraryFoldersTableAnnotationComposer get folderId {
     final $$LibraryFoldersTableAnnotationComposer composer = $composerBuilder(
-        composer: this,
-        getCurrentColumn: (t) => t.folderId,
-        referencedTable: $db.libraryFolders,
-        getReferencedColumn: (t) => t.id,
-        builder: (joinBuilder,
-                {$addJoinBuilderToRootComposer,
-                $removeJoinBuilderFromRootComposer}) =>
-            $$LibraryFoldersTableAnnotationComposer(
-              $db: $db,
-              $table: $db.libraryFolders,
-              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-              joinBuilder: joinBuilder,
-              $removeJoinBuilderFromRootComposer:
-                  $removeJoinBuilderFromRootComposer,
-            ));
+      composer: this,
+      getCurrentColumn: (t) => t.folderId,
+      referencedTable: $db.libraryFolders,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LibraryFoldersTableAnnotationComposer(
+            $db: $db,
+            $table: $db.libraryFolders,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
     return composer;
   }
 }
 
-class $$LocalMediaFilesTableTableManager extends RootTableManager<
-    _$AppDatabase,
-    $LocalMediaFilesTable,
-    LocalMediaFile,
-    $$LocalMediaFilesTableFilterComposer,
-    $$LocalMediaFilesTableOrderingComposer,
-    $$LocalMediaFilesTableAnnotationComposer,
-    $$LocalMediaFilesTableCreateCompanionBuilder,
-    $$LocalMediaFilesTableUpdateCompanionBuilder,
-    (LocalMediaFile, $$LocalMediaFilesTableReferences),
-    LocalMediaFile,
-    PrefetchHooks Function({bool folderId})> {
+class $$LocalMediaFilesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $LocalMediaFilesTable,
+          LocalMediaFile,
+          $$LocalMediaFilesTableFilterComposer,
+          $$LocalMediaFilesTableOrderingComposer,
+          $$LocalMediaFilesTableAnnotationComposer,
+          $$LocalMediaFilesTableCreateCompanionBuilder,
+          $$LocalMediaFilesTableUpdateCompanionBuilder,
+          (LocalMediaFile, $$LocalMediaFilesTableReferences),
+          LocalMediaFile,
+          PrefetchHooks Function({bool folderId})
+        > {
   $$LocalMediaFilesTableTableManager(
-      _$AppDatabase db, $LocalMediaFilesTable table)
-      : super(TableManagerState(
+    _$AppDatabase db,
+    $LocalMediaFilesTable table,
+  ) : super(
+        TableManagerState(
           db: db,
           table: table,
           createFilteringComposer: () =>
@@ -3080,90 +4497,93 @@ class $$LocalMediaFilesTableTableManager extends RootTableManager<
               $$LocalMediaFilesTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
               $$LocalMediaFilesTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback: ({
-            Value<int> id = const Value.absent(),
-            Value<int?> folderId = const Value.absent(),
-            Value<String> filePath = const Value.absent(),
-            Value<String> fileName = const Value.absent(),
-            Value<int> fileSize = const Value.absent(),
-            Value<String> fileHash16mb = const Value.absent(),
-            Value<int> durationMs = const Value.absent(),
-            Value<int> lastPositionMs = const Value.absent(),
-            Value<int?> dandanAnimeId = const Value.absent(),
-            Value<int?> dandanEpisodeId = const Value.absent(),
-            Value<int?> bgmSubjectId = const Value.absent(),
-            Value<int?> bgmEpisodeId = const Value.absent(),
-            Value<double?> episodeSort = const Value.absent(),
-            Value<String> matchSource = const Value.absent(),
-            Value<bool> bgmSynced = const Value.absent(),
-            Value<DateTime?> lastPlayedAt = const Value.absent(),
-          }) =>
-              LocalMediaFilesCompanion(
-            id: id,
-            folderId: folderId,
-            filePath: filePath,
-            fileName: fileName,
-            fileSize: fileSize,
-            fileHash16mb: fileHash16mb,
-            durationMs: durationMs,
-            lastPositionMs: lastPositionMs,
-            dandanAnimeId: dandanAnimeId,
-            dandanEpisodeId: dandanEpisodeId,
-            bgmSubjectId: bgmSubjectId,
-            bgmEpisodeId: bgmEpisodeId,
-            episodeSort: episodeSort,
-            matchSource: matchSource,
-            bgmSynced: bgmSynced,
-            lastPlayedAt: lastPlayedAt,
-          ),
-          createCompanionCallback: ({
-            Value<int> id = const Value.absent(),
-            Value<int?> folderId = const Value.absent(),
-            required String filePath,
-            required String fileName,
-            required int fileSize,
-            required String fileHash16mb,
-            Value<int> durationMs = const Value.absent(),
-            Value<int> lastPositionMs = const Value.absent(),
-            Value<int?> dandanAnimeId = const Value.absent(),
-            Value<int?> dandanEpisodeId = const Value.absent(),
-            Value<int?> bgmSubjectId = const Value.absent(),
-            Value<int?> bgmEpisodeId = const Value.absent(),
-            Value<double?> episodeSort = const Value.absent(),
-            Value<String> matchSource = const Value.absent(),
-            Value<bool> bgmSynced = const Value.absent(),
-            Value<DateTime?> lastPlayedAt = const Value.absent(),
-          }) =>
-              LocalMediaFilesCompanion.insert(
-            id: id,
-            folderId: folderId,
-            filePath: filePath,
-            fileName: fileName,
-            fileSize: fileSize,
-            fileHash16mb: fileHash16mb,
-            durationMs: durationMs,
-            lastPositionMs: lastPositionMs,
-            dandanAnimeId: dandanAnimeId,
-            dandanEpisodeId: dandanEpisodeId,
-            bgmSubjectId: bgmSubjectId,
-            bgmEpisodeId: bgmEpisodeId,
-            episodeSort: episodeSort,
-            matchSource: matchSource,
-            bgmSynced: bgmSynced,
-            lastPlayedAt: lastPlayedAt,
-          ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int?> folderId = const Value.absent(),
+                Value<String> filePath = const Value.absent(),
+                Value<String> fileName = const Value.absent(),
+                Value<int> fileSize = const Value.absent(),
+                Value<String> fileHash16mb = const Value.absent(),
+                Value<int> durationMs = const Value.absent(),
+                Value<int> lastPositionMs = const Value.absent(),
+                Value<int?> dandanAnimeId = const Value.absent(),
+                Value<int?> dandanEpisodeId = const Value.absent(),
+                Value<int?> bgmSubjectId = const Value.absent(),
+                Value<int?> bgmEpisodeId = const Value.absent(),
+                Value<double?> episodeSort = const Value.absent(),
+                Value<String> matchSource = const Value.absent(),
+                Value<bool> bgmSynced = const Value.absent(),
+                Value<DateTime?> lastPlayedAt = const Value.absent(),
+              }) => LocalMediaFilesCompanion(
+                id: id,
+                folderId: folderId,
+                filePath: filePath,
+                fileName: fileName,
+                fileSize: fileSize,
+                fileHash16mb: fileHash16mb,
+                durationMs: durationMs,
+                lastPositionMs: lastPositionMs,
+                dandanAnimeId: dandanAnimeId,
+                dandanEpisodeId: dandanEpisodeId,
+                bgmSubjectId: bgmSubjectId,
+                bgmEpisodeId: bgmEpisodeId,
+                episodeSort: episodeSort,
+                matchSource: matchSource,
+                bgmSynced: bgmSynced,
+                lastPlayedAt: lastPlayedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int?> folderId = const Value.absent(),
+                required String filePath,
+                required String fileName,
+                required int fileSize,
+                required String fileHash16mb,
+                Value<int> durationMs = const Value.absent(),
+                Value<int> lastPositionMs = const Value.absent(),
+                Value<int?> dandanAnimeId = const Value.absent(),
+                Value<int?> dandanEpisodeId = const Value.absent(),
+                Value<int?> bgmSubjectId = const Value.absent(),
+                Value<int?> bgmEpisodeId = const Value.absent(),
+                Value<double?> episodeSort = const Value.absent(),
+                Value<String> matchSource = const Value.absent(),
+                Value<bool> bgmSynced = const Value.absent(),
+                Value<DateTime?> lastPlayedAt = const Value.absent(),
+              }) => LocalMediaFilesCompanion.insert(
+                id: id,
+                folderId: folderId,
+                filePath: filePath,
+                fileName: fileName,
+                fileSize: fileSize,
+                fileHash16mb: fileHash16mb,
+                durationMs: durationMs,
+                lastPositionMs: lastPositionMs,
+                dandanAnimeId: dandanAnimeId,
+                dandanEpisodeId: dandanEpisodeId,
+                bgmSubjectId: bgmSubjectId,
+                bgmEpisodeId: bgmEpisodeId,
+                episodeSort: episodeSort,
+                matchSource: matchSource,
+                bgmSynced: bgmSynced,
+                lastPlayedAt: lastPlayedAt,
+              ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$LocalMediaFilesTable, LocalMediaFile>(table),
-                    $$LocalMediaFilesTableReferences(db, table, e)
-                  ))
+              .map(
+                (e) => (
+                  e.readTable<$LocalMediaFilesTable, LocalMediaFile>(table),
+                  $$LocalMediaFilesTableReferences(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: ({folderId = false}) {
             return PrefetchHooks(
               db: db,
               explicitlyWatchedTables: [],
-              addJoins: <
-                  T extends TableManagerState<
+              addJoins:
+                  <
+                    T extends TableManagerState<
                       dynamic,
                       dynamic,
                       dynamic,
@@ -3174,54 +4594,64 @@ class $$LocalMediaFilesTableTableManager extends RootTableManager<
                       dynamic,
                       dynamic,
                       dynamic,
-                      dynamic>>(state) {
-                if (folderId) {
-                  state = state.withJoin(
-                    currentTable: table,
-                    currentColumn: table.folderId,
-                    referencedTable:
-                        $$LocalMediaFilesTableReferences._folderIdTable(db),
-                    referencedColumn:
-                        $$LocalMediaFilesTableReferences._folderIdTable(db).id,
-                  ) as T;
-                }
+                      dynamic
+                    >
+                  >(state) {
+                    if (folderId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.folderId,
+                                referencedTable:
+                                    $$LocalMediaFilesTableReferences
+                                        ._folderIdTable(db),
+                                referencedColumn:
+                                    $$LocalMediaFilesTableReferences
+                                        ._folderIdTable(db)
+                                        .id,
+                              )
+                              as T;
+                    }
 
-                return state;
-              },
+                    return state;
+                  },
               getPrefetchedDataCallback: (items) async {
                 return [];
               },
             );
           },
-        ));
+        ),
+      );
 }
 
-typedef $$LocalMediaFilesTableProcessedTableManager = ProcessedTableManager<
-    _$AppDatabase,
-    $LocalMediaFilesTable,
-    LocalMediaFile,
-    $$LocalMediaFilesTableFilterComposer,
-    $$LocalMediaFilesTableOrderingComposer,
-    $$LocalMediaFilesTableAnnotationComposer,
-    $$LocalMediaFilesTableCreateCompanionBuilder,
-    $$LocalMediaFilesTableUpdateCompanionBuilder,
-    (LocalMediaFile, $$LocalMediaFilesTableReferences),
-    LocalMediaFile,
-    PrefetchHooks Function({bool folderId})>;
-typedef $$DanmakuCacheTableCreateCompanionBuilder = DanmakuCacheCompanion
-    Function({
-  Value<int> dandanEpisodeId,
-  required String commentsJson,
-  required int commentCount,
-  Value<DateTime> fetchedAt,
-});
-typedef $$DanmakuCacheTableUpdateCompanionBuilder = DanmakuCacheCompanion
-    Function({
-  Value<int> dandanEpisodeId,
-  Value<String> commentsJson,
-  Value<int> commentCount,
-  Value<DateTime> fetchedAt,
-});
+typedef $$LocalMediaFilesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $LocalMediaFilesTable,
+      LocalMediaFile,
+      $$LocalMediaFilesTableFilterComposer,
+      $$LocalMediaFilesTableOrderingComposer,
+      $$LocalMediaFilesTableAnnotationComposer,
+      $$LocalMediaFilesTableCreateCompanionBuilder,
+      $$LocalMediaFilesTableUpdateCompanionBuilder,
+      (LocalMediaFile, $$LocalMediaFilesTableReferences),
+      LocalMediaFile,
+      PrefetchHooks Function({bool folderId})
+    >;
+typedef $$DanmakuCacheTableCreateCompanionBuilder =
+    DanmakuCacheCompanion Function({
+      Value<int> dandanEpisodeId,
+      required String commentsJson,
+      required int commentCount,
+      Value<DateTime> fetchedAt,
+    });
+typedef $$DanmakuCacheTableUpdateCompanionBuilder =
+    DanmakuCacheCompanion Function({
+      Value<int> dandanEpisodeId,
+      Value<String> commentsJson,
+      Value<int> commentCount,
+      Value<DateTime> fetchedAt,
+    });
 
 class $$DanmakuCacheTableFilterComposer
     extends Composer<_$AppDatabase, $DanmakuCacheTable> {
@@ -3233,17 +4663,24 @@ class $$DanmakuCacheTableFilterComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnFilters<int> get dandanEpisodeId => $composableBuilder(
-      column: $table.dandanEpisodeId,
-      builder: (column) => ColumnFilters(column));
+    column: $table.dandanEpisodeId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get commentsJson => $composableBuilder(
-      column: $table.commentsJson, builder: (column) => ColumnFilters(column));
+    column: $table.commentsJson,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get commentCount => $composableBuilder(
-      column: $table.commentCount, builder: (column) => ColumnFilters(column));
+    column: $table.commentCount,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<DateTime> get fetchedAt => $composableBuilder(
-      column: $table.fetchedAt, builder: (column) => ColumnFilters(column));
+    column: $table.fetchedAt,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$DanmakuCacheTableOrderingComposer
@@ -3256,19 +4693,24 @@ class $$DanmakuCacheTableOrderingComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnOrderings<int> get dandanEpisodeId => $composableBuilder(
-      column: $table.dandanEpisodeId,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.dandanEpisodeId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get commentsJson => $composableBuilder(
-      column: $table.commentsJson,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.commentsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get commentCount => $composableBuilder(
-      column: $table.commentCount,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.commentCount,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<DateTime> get fetchedAt => $composableBuilder(
-      column: $table.fetchedAt, builder: (column) => ColumnOrderings(column));
+    column: $table.fetchedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$DanmakuCacheTableAnnotationComposer
@@ -3281,35 +4723,45 @@ class $$DanmakuCacheTableAnnotationComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   GeneratedColumn<int> get dandanEpisodeId => $composableBuilder(
-      column: $table.dandanEpisodeId, builder: (column) => column);
+    column: $table.dandanEpisodeId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get commentsJson => $composableBuilder(
-      column: $table.commentsJson, builder: (column) => column);
+    column: $table.commentsJson,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get commentCount => $composableBuilder(
-      column: $table.commentCount, builder: (column) => column);
+    column: $table.commentCount,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<DateTime> get fetchedAt =>
       $composableBuilder(column: $table.fetchedAt, builder: (column) => column);
 }
 
-class $$DanmakuCacheTableTableManager extends RootTableManager<
-    _$AppDatabase,
-    $DanmakuCacheTable,
-    DanmakuCacheData,
-    $$DanmakuCacheTableFilterComposer,
-    $$DanmakuCacheTableOrderingComposer,
-    $$DanmakuCacheTableAnnotationComposer,
-    $$DanmakuCacheTableCreateCompanionBuilder,
-    $$DanmakuCacheTableUpdateCompanionBuilder,
-    (
-      DanmakuCacheData,
-      BaseReferences<_$AppDatabase, $DanmakuCacheTable, DanmakuCacheData>
-    ),
-    DanmakuCacheData,
-    PrefetchHooks Function()> {
+class $$DanmakuCacheTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $DanmakuCacheTable,
+          DanmakuCacheData,
+          $$DanmakuCacheTableFilterComposer,
+          $$DanmakuCacheTableOrderingComposer,
+          $$DanmakuCacheTableAnnotationComposer,
+          $$DanmakuCacheTableCreateCompanionBuilder,
+          $$DanmakuCacheTableUpdateCompanionBuilder,
+          (
+            DanmakuCacheData,
+            BaseReferences<_$AppDatabase, $DanmakuCacheTable, DanmakuCacheData>,
+          ),
+          DanmakuCacheData,
+          PrefetchHooks Function()
+        > {
   $$DanmakuCacheTableTableManager(_$AppDatabase db, $DanmakuCacheTable table)
-      : super(TableManagerState(
+    : super(
+        TableManagerState(
           db: db,
           table: table,
           createFilteringComposer: () =>
@@ -3318,76 +4770,86 @@ class $$DanmakuCacheTableTableManager extends RootTableManager<
               $$DanmakuCacheTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
               $$DanmakuCacheTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback: ({
-            Value<int> dandanEpisodeId = const Value.absent(),
-            Value<String> commentsJson = const Value.absent(),
-            Value<int> commentCount = const Value.absent(),
-            Value<DateTime> fetchedAt = const Value.absent(),
-          }) =>
-              DanmakuCacheCompanion(
-            dandanEpisodeId: dandanEpisodeId,
-            commentsJson: commentsJson,
-            commentCount: commentCount,
-            fetchedAt: fetchedAt,
-          ),
-          createCompanionCallback: ({
-            Value<int> dandanEpisodeId = const Value.absent(),
-            required String commentsJson,
-            required int commentCount,
-            Value<DateTime> fetchedAt = const Value.absent(),
-          }) =>
-              DanmakuCacheCompanion.insert(
-            dandanEpisodeId: dandanEpisodeId,
-            commentsJson: commentsJson,
-            commentCount: commentCount,
-            fetchedAt: fetchedAt,
-          ),
+          updateCompanionCallback:
+              ({
+                Value<int> dandanEpisodeId = const Value.absent(),
+                Value<String> commentsJson = const Value.absent(),
+                Value<int> commentCount = const Value.absent(),
+                Value<DateTime> fetchedAt = const Value.absent(),
+              }) => DanmakuCacheCompanion(
+                dandanEpisodeId: dandanEpisodeId,
+                commentsJson: commentsJson,
+                commentCount: commentCount,
+                fetchedAt: fetchedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> dandanEpisodeId = const Value.absent(),
+                required String commentsJson,
+                required int commentCount,
+                Value<DateTime> fetchedAt = const Value.absent(),
+              }) => DanmakuCacheCompanion.insert(
+                dandanEpisodeId: dandanEpisodeId,
+                commentsJson: commentsJson,
+                commentCount: commentCount,
+                fetchedAt: fetchedAt,
+              ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$DanmakuCacheTable, DanmakuCacheData>(table),
-                    BaseReferences<_$AppDatabase, $DanmakuCacheTable,
-                        DanmakuCacheData>(db, table, e)
-                  ))
+              .map(
+                (e) => (
+                  e.readTable<$DanmakuCacheTable, DanmakuCacheData>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $DanmakuCacheTable,
+                    DanmakuCacheData
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
-        ));
+        ),
+      );
 }
 
-typedef $$DanmakuCacheTableProcessedTableManager = ProcessedTableManager<
-    _$AppDatabase,
-    $DanmakuCacheTable,
-    DanmakuCacheData,
-    $$DanmakuCacheTableFilterComposer,
-    $$DanmakuCacheTableOrderingComposer,
-    $$DanmakuCacheTableAnnotationComposer,
-    $$DanmakuCacheTableCreateCompanionBuilder,
-    $$DanmakuCacheTableUpdateCompanionBuilder,
-    (
+typedef $$DanmakuCacheTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $DanmakuCacheTable,
       DanmakuCacheData,
-      BaseReferences<_$AppDatabase, $DanmakuCacheTable, DanmakuCacheData>
-    ),
-    DanmakuCacheData,
-    PrefetchHooks Function()>;
-typedef $$SyncQueueTableCreateCompanionBuilder = SyncQueueCompanion Function({
-  Value<int> id,
-  required int mediaFileId,
-  required int bgmSubjectId,
-  required int bgmEpisodeId,
-  Value<int> targetType,
-  Value<int> retryCount,
-  Value<String> status,
-  Value<DateTime> createdAt,
-});
-typedef $$SyncQueueTableUpdateCompanionBuilder = SyncQueueCompanion Function({
-  Value<int> id,
-  Value<int> mediaFileId,
-  Value<int> bgmSubjectId,
-  Value<int> bgmEpisodeId,
-  Value<int> targetType,
-  Value<int> retryCount,
-  Value<String> status,
-  Value<DateTime> createdAt,
-});
+      $$DanmakuCacheTableFilterComposer,
+      $$DanmakuCacheTableOrderingComposer,
+      $$DanmakuCacheTableAnnotationComposer,
+      $$DanmakuCacheTableCreateCompanionBuilder,
+      $$DanmakuCacheTableUpdateCompanionBuilder,
+      (
+        DanmakuCacheData,
+        BaseReferences<_$AppDatabase, $DanmakuCacheTable, DanmakuCacheData>,
+      ),
+      DanmakuCacheData,
+      PrefetchHooks Function()
+    >;
+typedef $$SyncQueueTableCreateCompanionBuilder =
+    SyncQueueCompanion Function({
+      Value<int> id,
+      required int mediaFileId,
+      required int bgmSubjectId,
+      required int bgmEpisodeId,
+      Value<int> targetType,
+      Value<int> retryCount,
+      Value<String> status,
+      Value<DateTime> createdAt,
+    });
+typedef $$SyncQueueTableUpdateCompanionBuilder =
+    SyncQueueCompanion Function({
+      Value<int> id,
+      Value<int> mediaFileId,
+      Value<int> bgmSubjectId,
+      Value<int> bgmEpisodeId,
+      Value<int> targetType,
+      Value<int> retryCount,
+      Value<String> status,
+      Value<DateTime> createdAt,
+    });
 
 class $$SyncQueueTableFilterComposer
     extends Composer<_$AppDatabase, $SyncQueueTable> {
@@ -3399,28 +4861,44 @@ class $$SyncQueueTableFilterComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnFilters<int> get id => $composableBuilder(
-      column: $table.id, builder: (column) => ColumnFilters(column));
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get mediaFileId => $composableBuilder(
-      column: $table.mediaFileId, builder: (column) => ColumnFilters(column));
+    column: $table.mediaFileId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get bgmSubjectId => $composableBuilder(
-      column: $table.bgmSubjectId, builder: (column) => ColumnFilters(column));
+    column: $table.bgmSubjectId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get bgmEpisodeId => $composableBuilder(
-      column: $table.bgmEpisodeId, builder: (column) => ColumnFilters(column));
+    column: $table.bgmEpisodeId,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get targetType => $composableBuilder(
-      column: $table.targetType, builder: (column) => ColumnFilters(column));
+    column: $table.targetType,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<int> get retryCount => $composableBuilder(
-      column: $table.retryCount, builder: (column) => ColumnFilters(column));
+    column: $table.retryCount,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<String> get status => $composableBuilder(
-      column: $table.status, builder: (column) => ColumnFilters(column));
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
-      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$SyncQueueTableOrderingComposer
@@ -3433,30 +4911,44 @@ class $$SyncQueueTableOrderingComposer
     super.$removeJoinBuilderFromRootComposer,
   });
   ColumnOrderings<int> get id => $composableBuilder(
-      column: $table.id, builder: (column) => ColumnOrderings(column));
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get mediaFileId => $composableBuilder(
-      column: $table.mediaFileId, builder: (column) => ColumnOrderings(column));
+    column: $table.mediaFileId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get bgmSubjectId => $composableBuilder(
-      column: $table.bgmSubjectId,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.bgmSubjectId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get bgmEpisodeId => $composableBuilder(
-      column: $table.bgmEpisodeId,
-      builder: (column) => ColumnOrderings(column));
+    column: $table.bgmEpisodeId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get targetType => $composableBuilder(
-      column: $table.targetType, builder: (column) => ColumnOrderings(column));
+    column: $table.targetType,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<int> get retryCount => $composableBuilder(
-      column: $table.retryCount, builder: (column) => ColumnOrderings(column));
+    column: $table.retryCount,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<String> get status => $composableBuilder(
-      column: $table.status, builder: (column) => ColumnOrderings(column));
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
 
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
-      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SyncQueueTableAnnotationComposer
@@ -3472,19 +4964,29 @@ class $$SyncQueueTableAnnotationComposer
       $composableBuilder(column: $table.id, builder: (column) => column);
 
   GeneratedColumn<int> get mediaFileId => $composableBuilder(
-      column: $table.mediaFileId, builder: (column) => column);
+    column: $table.mediaFileId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get bgmSubjectId => $composableBuilder(
-      column: $table.bgmSubjectId, builder: (column) => column);
+    column: $table.bgmSubjectId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get bgmEpisodeId => $composableBuilder(
-      column: $table.bgmEpisodeId, builder: (column) => column);
+    column: $table.bgmEpisodeId,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get targetType => $composableBuilder(
-      column: $table.targetType, builder: (column) => column);
+    column: $table.targetType,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get retryCount => $composableBuilder(
-      column: $table.retryCount, builder: (column) => column);
+    column: $table.retryCount,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
@@ -3493,23 +4995,27 @@ class $$SyncQueueTableAnnotationComposer
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 }
 
-class $$SyncQueueTableTableManager extends RootTableManager<
-    _$AppDatabase,
-    $SyncQueueTable,
-    SyncQueueData,
-    $$SyncQueueTableFilterComposer,
-    $$SyncQueueTableOrderingComposer,
-    $$SyncQueueTableAnnotationComposer,
-    $$SyncQueueTableCreateCompanionBuilder,
-    $$SyncQueueTableUpdateCompanionBuilder,
-    (
-      SyncQueueData,
-      BaseReferences<_$AppDatabase, $SyncQueueTable, SyncQueueData>
-    ),
-    SyncQueueData,
-    PrefetchHooks Function()> {
+class $$SyncQueueTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SyncQueueTable,
+          SyncQueueData,
+          $$SyncQueueTableFilterComposer,
+          $$SyncQueueTableOrderingComposer,
+          $$SyncQueueTableAnnotationComposer,
+          $$SyncQueueTableCreateCompanionBuilder,
+          $$SyncQueueTableUpdateCompanionBuilder,
+          (
+            SyncQueueData,
+            BaseReferences<_$AppDatabase, $SyncQueueTable, SyncQueueData>,
+          ),
+          SyncQueueData,
+          PrefetchHooks Function()
+        > {
   $$SyncQueueTableTableManager(_$AppDatabase db, $SyncQueueTable table)
-      : super(TableManagerState(
+    : super(
+        TableManagerState(
           db: db,
           table: table,
           createFilteringComposer: () =>
@@ -3518,78 +5024,88 @@ class $$SyncQueueTableTableManager extends RootTableManager<
               $$SyncQueueTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
               $$SyncQueueTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback: ({
-            Value<int> id = const Value.absent(),
-            Value<int> mediaFileId = const Value.absent(),
-            Value<int> bgmSubjectId = const Value.absent(),
-            Value<int> bgmEpisodeId = const Value.absent(),
-            Value<int> targetType = const Value.absent(),
-            Value<int> retryCount = const Value.absent(),
-            Value<String> status = const Value.absent(),
-            Value<DateTime> createdAt = const Value.absent(),
-          }) =>
-              SyncQueueCompanion(
-            id: id,
-            mediaFileId: mediaFileId,
-            bgmSubjectId: bgmSubjectId,
-            bgmEpisodeId: bgmEpisodeId,
-            targetType: targetType,
-            retryCount: retryCount,
-            status: status,
-            createdAt: createdAt,
-          ),
-          createCompanionCallback: ({
-            Value<int> id = const Value.absent(),
-            required int mediaFileId,
-            required int bgmSubjectId,
-            required int bgmEpisodeId,
-            Value<int> targetType = const Value.absent(),
-            Value<int> retryCount = const Value.absent(),
-            Value<String> status = const Value.absent(),
-            Value<DateTime> createdAt = const Value.absent(),
-          }) =>
-              SyncQueueCompanion.insert(
-            id: id,
-            mediaFileId: mediaFileId,
-            bgmSubjectId: bgmSubjectId,
-            bgmEpisodeId: bgmEpisodeId,
-            targetType: targetType,
-            retryCount: retryCount,
-            status: status,
-            createdAt: createdAt,
-          ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> mediaFileId = const Value.absent(),
+                Value<int> bgmSubjectId = const Value.absent(),
+                Value<int> bgmEpisodeId = const Value.absent(),
+                Value<int> targetType = const Value.absent(),
+                Value<int> retryCount = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+              }) => SyncQueueCompanion(
+                id: id,
+                mediaFileId: mediaFileId,
+                bgmSubjectId: bgmSubjectId,
+                bgmEpisodeId: bgmEpisodeId,
+                targetType: targetType,
+                retryCount: retryCount,
+                status: status,
+                createdAt: createdAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int mediaFileId,
+                required int bgmSubjectId,
+                required int bgmEpisodeId,
+                Value<int> targetType = const Value.absent(),
+                Value<int> retryCount = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+              }) => SyncQueueCompanion.insert(
+                id: id,
+                mediaFileId: mediaFileId,
+                bgmSubjectId: bgmSubjectId,
+                bgmEpisodeId: bgmEpisodeId,
+                targetType: targetType,
+                retryCount: retryCount,
+                status: status,
+                createdAt: createdAt,
+              ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (
-                    e.readTable<$SyncQueueTable, SyncQueueData>(table),
-                    BaseReferences<_$AppDatabase, $SyncQueueTable,
-                        SyncQueueData>(db, table, e)
-                  ))
+              .map(
+                (e) => (
+                  e.readTable<$SyncQueueTable, SyncQueueData>(table),
+                  BaseReferences<_$AppDatabase, $SyncQueueTable, SyncQueueData>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
-        ));
+        ),
+      );
 }
 
-typedef $$SyncQueueTableProcessedTableManager = ProcessedTableManager<
-    _$AppDatabase,
-    $SyncQueueTable,
-    SyncQueueData,
-    $$SyncQueueTableFilterComposer,
-    $$SyncQueueTableOrderingComposer,
-    $$SyncQueueTableAnnotationComposer,
-    $$SyncQueueTableCreateCompanionBuilder,
-    $$SyncQueueTableUpdateCompanionBuilder,
-    (
+typedef $$SyncQueueTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SyncQueueTable,
       SyncQueueData,
-      BaseReferences<_$AppDatabase, $SyncQueueTable, SyncQueueData>
-    ),
-    SyncQueueData,
-    PrefetchHooks Function()>;
+      $$SyncQueueTableFilterComposer,
+      $$SyncQueueTableOrderingComposer,
+      $$SyncQueueTableAnnotationComposer,
+      $$SyncQueueTableCreateCompanionBuilder,
+      $$SyncQueueTableUpdateCompanionBuilder,
+      (
+        SyncQueueData,
+        BaseReferences<_$AppDatabase, $SyncQueueTable, SyncQueueData>,
+      ),
+      SyncQueueData,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
   $AppDatabaseManager(this._db);
   $$LibraryFoldersTableTableManager get libraryFolders =>
       $$LibraryFoldersTableTableManager(_db, _db.libraryFolders);
+  $$FolderBindingsTableTableManager get folderBindings =>
+      $$FolderBindingsTableTableManager(_db, _db.folderBindings);
   $$AnimeSubjectsTableTableManager get animeSubjects =>
       $$AnimeSubjectsTableTableManager(_db, _db.animeSubjects);
   $$LocalMediaFilesTableTableManager get localMediaFiles =>

@@ -18,6 +18,11 @@ class DandanAuthConfig {
 
   bool get hasCustomProxy => customProxyUrl.trim().isNotEmpty;
 
+  /// 是否已配置可用的远程弹幕源（自定义代理/自建 danmu_api，或官方 AppId+AppSecret）。
+  bool get isConfigured =>
+      hasCustomProxy ||
+      (appId.trim().isNotEmpty && appSecret.trim().isNotEmpty);
+
   bool get shouldSign {
     if (hasCustomProxy && skipSignatureWhenUsingProxy) {
       return false;
@@ -36,6 +41,11 @@ class DandanAuthSigner {
     final withoutQuery = rawPath.split('?').first.trim();
     if (withoutQuery.isEmpty) {
       return '/';
+    }
+    // 兼容带 /<token> 子路径的反向代理，签名固定从 /api/ 开始截取标准接口路径。
+    final apiIndex = withoutQuery.indexOf('/api/');
+    if (apiIndex > 0) {
+      return withoutQuery.substring(apiIndex);
     }
     return withoutQuery.startsWith('/') ? withoutQuery : '/$withoutQuery';
   }

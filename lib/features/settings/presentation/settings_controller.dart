@@ -16,10 +16,13 @@ class DandanAuthConfigNotifier extends AsyncNotifier<DandanAuthConfig> {
 
   Future<void> save(DandanAuthConfig config) async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    try {
       await ref.read(settingsRepositoryProvider).saveDandanAuthConfig(config);
-      return config;
-    });
+      state = AsyncData(config);
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 }
 
@@ -36,9 +39,12 @@ class BangumiSettingsNotifier extends AsyncNotifier<BangumiSettingsConfig> {
 
   Future<void> save(BangumiSettingsConfig config) async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    try {
       await ref.read(settingsRepositoryProvider).saveBangumiConfig(config);
-      return config;
-    });
+      state = AsyncData(config);
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
   }
 }

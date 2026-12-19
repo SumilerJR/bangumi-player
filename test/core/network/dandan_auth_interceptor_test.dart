@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:bangumi_player/core/network/dandan_auth_interceptor.dart';
+import 'package:bangumi_player/core/network/dio_client.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,6 +113,26 @@ void main() {
       expect(headers.containsKey('X-AppId'), isFalse);
       expect(headers.containsKey('X-Timestamp'), isFalse);
       expect(headers.containsKey('X-Signature'), isFalse);
+    });
+
+    test('normalizes danmu_api token subpath URLs and configuration flags', () {
+      expect(const DandanAuthConfig().isConfigured, isFalse);
+      expect(
+        const DandanAuthConfig(
+          customProxyUrl: 'https://demo.vercel.app/myToken/',
+        ).isConfigured,
+        isTrue,
+      );
+      expect(
+        DioClientFactory.normalizeDandanBaseUrl(
+          'https://demo.vercel.app/myToken/api/v2/',
+        ),
+        equals('https://demo.vercel.app/myToken'),
+      );
+      expect(
+        DandanAuthSigner.normalizePath('/myToken/api/v2/comment/10001?format=json'),
+        equals('/api/v2/comment/10001'),
+      );
     });
   });
 }

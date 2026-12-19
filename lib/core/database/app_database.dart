@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'tables/anime_subjects.dart';
 import 'tables/danmaku_cache.dart';
+import 'tables/folder_bindings.dart';
 import 'tables/library_folders.dart';
 import 'tables/local_media_files.dart';
 import 'tables/sync_queue.dart';
@@ -13,6 +14,7 @@ part 'app_database.g.dart';
 @DriftDatabase(
   tables: [
     LibraryFolders,
+    FolderBindings,
     AnimeSubjects,
     LocalMediaFiles,
     DanmakuCache,
@@ -20,21 +22,24 @@ part 'app_database.g.dart';
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase([QueryExecutor? executor])
-      : super(executor ?? _openConnection());
+  AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (Migrator m) async {
-          await m.createAll();
-        },
-        beforeOpen: (OpeningDetails details) async {
-          await customStatement('PRAGMA foreign_keys = ON');
-        },
-      );
+    onCreate: (Migrator m) async {
+      await m.createAll();
+    },
+    onUpgrade: (m, from, to) async {
+      // 历史记录没有经过用户确认，不能从已有文件反推整目录的绑定。
+      if (from < 2) await m.createTable(folderBindings);
+    },
+    beforeOpen: (OpeningDetails details) async {
+      await customStatement('PRAGMA foreign_keys = ON');
+    },
+  );
 
   static QueryExecutor _openConnection() {
     return driftDatabase(name: 'bangumi_player');

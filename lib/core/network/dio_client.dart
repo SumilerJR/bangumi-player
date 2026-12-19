@@ -7,14 +7,27 @@ import 'dandan_auth_interceptor.dart';
 class DioClientFactory {
   const DioClientFactory._();
 
+  /// 规范化自定义弹幕服务根地址：去除末尾斜杠及用户可能误填的 `/api/v2` 后缀，
+  /// 保留 `danmu_api` 所需的 `/<token>` 子路径前缀。
+  static String normalizeDandanBaseUrl(String rawProxyUrl) {
+    var url = rawProxyUrl.trim();
+    while (url.endsWith('/')) {
+      url = url.substring(0, url.length - 1);
+    }
+    if (url.toLowerCase().endsWith('/api/v2')) {
+      url = url.substring(0, url.length - '/api/v2'.length);
+    }
+    return url;
+  }
+
   static Dio createDandanClient({
     required DandanAuthConfigLoader configLoader,
   }) {
     final dio = Dio(
       BaseOptions(
         baseUrl: AppConstants.dandanDefaultBaseUrl,
-        connectTimeout: const Duration(seconds: 12),
-        receiveTimeout: const Duration(seconds: 20),
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
         headers: const {
           'Accept': 'application/json',
           'Content-Type': 'application/json',
@@ -27,11 +40,9 @@ class DioClientFactory {
       InterceptorsWrapper(
         onRequest: (options, handler) async {
           final config = await configLoader();
-          final proxy = config.customProxyUrl.trim();
-          if (proxy.isNotEmpty) {
-            options.baseUrl = proxy.endsWith('/')
-                ? proxy.substring(0, proxy.length - 1)
-                : proxy;
+          final normalized = normalizeDandanBaseUrl(config.customProxyUrl);
+          if (normalized.isNotEmpty) {
+            options.baseUrl = normalized;
           } else {
             options.baseUrl = AppConstants.dandanDefaultBaseUrl;
           }
