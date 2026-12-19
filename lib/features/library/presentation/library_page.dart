@@ -1,15 +1,20 @@
 import 'dart:io';
 
-import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/database/app_database.dart';
+import '../../../app/bangumi_theme.dart';
+import '../../../app/bangumi_toast.dart';
+import '../../bangumi/data/bangumi_collection_service.dart';
 import '../../bangumi/domain/bangumi_models.dart';
-import '../../player/presentation/player_controller.dart';
+import '../../bangumi/presentation/collection_providers.dart';
+import '../../bangumi/presentation/subject_detail_page.dart';
+import 'binding_dialog.dart';
 import '../data/library_repository.dart';
 import 'library_controller.dart';
+import 'library_drop_target.dart';
+import 'local_episode_tile.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key});
@@ -19,49 +24,19 @@ class LibraryPage extends ConsumerStatefulWidget {
 }
 
 class _LibraryPageState extends ConsumerState<LibraryPage> {
-  bool _isDragging = false;
+  /// `null` = 全部；`1..5` = 对应 Bangumi 五类收藏状态；`0` = 仅已关联未标记收藏状态。
+  int? _statusFilter;
 
-  Future<void> _handleDrop(DropDetails details) async {
-    setState(() => _isDragging = false);
-
-    // 1. Check if a folder was dropped -> add & scan into library
-    final dirItem = details.items.whereType<DropDirectoryItem>().firstOrNull;
-    final dirPath = dirItem?.localPath;
-    if (dirPath != null && dirPath.isNotEmpty) {
-      await ref
-          .read(libraryControllerProvider.notifier)
-          .addAndScanFolder(dirPath);
-      return;
+  int? _effectiveStatusOf(
+    LibraryAnimeGroup group,
+    Map<int, int> syncedStatusMap,
+  ) {
+    final bgmId = group.subject.bgmSubjectId;
+    if (bgmId != null && syncedStatusMap.containsKey(bgmId)) {
+      return syncedStatusMap[bgmId];
     }
-
-    // 2. Otherwise check if a video file was dropped -> play immediately
-    final fileItem = details.items.whereType<DropFileItem>().firstOrNull;
-    final filePath = fileItem?.localPath;
-    if (filePath == null || filePath.isEmpty) return;
-
-    if (Directory(filePath).existsSync()) {
-      await ref
-          .read(libraryControllerProvider.notifier)
-          .addAndScanFolder(filePath);
-      return;
-    }
-
-    if (!PlayerController.isSupportedVideoFile(filePath)) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('请拖入本地番剧视频（MKV / MP4 等）或番剧文件夹'),
-          ),
-        );
-      }
-      return;
-    }
-
-    if (mounted) {
-      context.go('/player', extra: filePath);
-    }
+    return group.subject.collectionType;
   }
-
   Future<void> _showAddFolderDialog() async {
     final textController = TextEditingController();
     final path = await showDialog<String>(
@@ -99,19 +74,22 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (path != null && path.isNotEmpty) {
       if (!Directory(path).existsSync()) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('路径不存在，请检查文件夹路径是否正确')),
+          BangumiToast.show(
+            context,
+            '路径不存在，请检查文件夹路径是否正确',
+            type: BangumiToastType.warning,
           );
         }
         return;
       }
-      await ref
-          .read(libraryControllerProvider.notifier)
-          .addAndScanFolder(path);
+      await ref.read(libraryControllerProvider.notifier).addAndScanFolder(path);
     }
   }
 
-  void _showEpisodesModal(LibraryAnimeGroup group) {
+  void _showEpisodesModal(LibraryAnimeGroup group, {int? effectiveStatus}) {
+    final statusText = effectiveStatus != null
+        ? BangumiCollectionType.labelOf(effectiveStatus)
+        : group.statusLabel;
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -137,12 +115,47 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Bangumi 状态：${BangumiCollectionType.labelOf(group.subject.collectionType)} · 本地 ${group.episodes.length} 集',
+                          'Bangumi · $statusText · 本地 ${group.episodes.length} 集',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
                   ),
+                  if (group.subject.bgmSubjectId != null)
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        final subjectId = group.subject.bgmSubjectId!;
+                        final outerNav = Navigator.of(
+                          this.context,
+                          rootNavigator: false,
+                        );
+                        Navigator.of(context).pop();
+                        outerNav.push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => SubjectDetailPage(
+                              subjectId: subjectId,
+                              initialCollectionType: effectiveStatus,
+                              initialItem: AnimeCollection(
+                                subjectId: subjectId,
+                                title: group.displayTitle,
+                                originalTitle: group.subject.title,
+                                coverUrl: BangumiCoverUrl.upgradeCachedToHd(
+                                  group.subject.coverUrl,
+                                ),
+                                watched: effectiveStatus ==
+                                        BangumiCollectionType.collect
+                                    ? (group.subject.totalEpisodes ??
+                                        group.episodes.length)
+                                    : group.syncedCount,
+                                total: group.subject.totalEpisodes ?? 0,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.info_outline_rounded, size: 17),
+                      label: const Text('番剧详情与点格子'),
+                    ),
                 ],
               ),
             ),
@@ -154,11 +167,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (context, index) {
                   final ep = group.episodes[index];
-                  return _EpisodeListTile(
+                  return LocalEpisodeTile(
                     file: ep,
                     onTap: () {
                       Navigator.of(context).pop();
-                      this.context.go('/player', extra: ep.filePath);
+                      this.context.push<void>('/player', extra: ep.filePath);
                     },
                   );
                 },
@@ -173,16 +186,53 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   @override
   Widget build(BuildContext context) {
     final libraryAsync = ref.watch(libraryControllerProvider);
+    final syncedStatuses =
+        ref.watch(accountAllCollectionsSyncProvider).asData?.value ??
+        const <int, int>{};
     final colorScheme = Theme.of(context).colorScheme;
+    // 仅在用户发起的扫描结束时弹出一次预览，进入页面不触发在线检索。
+    ref.listen(libraryControllerProvider, (previous, next) {
+      final result = next.asData?.value;
+      if (previous?.asData?.value.isScanning != true ||
+          result == null ||
+          result.isScanning ||
+          result.scanStatus != null) {
+        return;
+      }
+      final groups = result.snapshot.pending;
+      if (groups.isEmpty) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          showBindingDialog(context, ref, groups: groups);
+        }
+      });
+    });
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Bangumi Player'),
+        title: const Text(
+          '本地媒体库',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.auto_fix_high_rounded),
+            tooltip: '自动刮削',
+            onPressed: libraryAsync.asData?.value.isScanning == true
+                ? null
+                : () => showBindingDialog(
+                    context,
+                    ref,
+                    groups: libraryAsync.asData?.value.snapshot.pending,
+                  ),
+          ),
           IconButton(
             icon: const Icon(Icons.create_new_folder_outlined),
             tooltip: '添加本地番剧文件夹',
-            onPressed: _showAddFolderDialog,
+            onPressed: libraryAsync.asData?.value.isScanning == true
+                ? null
+                : _showAddFolderDialog,
           ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
@@ -190,105 +240,121 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             onPressed: libraryAsync.asData?.value.isScanning == true
                 ? null
                 : () =>
-                    ref.read(libraryControllerProvider.notifier).rescanAll(),
-          ),
-          IconButton(
-            icon: const Icon(Icons.play_circle_outline_rounded),
-            tooltip: '进入播放页',
-            onPressed: () => context.go('/player'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: '设置',
-            onPressed: () => context.go('/settings'),
+                      ref.read(libraryControllerProvider.notifier).rescanAll(),
           ),
           const SizedBox(width: 8),
         ],
       ),
-      body: DropTarget(
-        acceptedKinds: const {DropItemKind.file, DropItemKind.directory},
-        onEnter: (_) => setState(() => _isDragging = true),
-        onLeave: () => setState(() => _isDragging = false),
-        onDrop: _handleDrop,
-        child: Stack(
-          children: [
-            libraryAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('加载媒体库失败：$err')),
-              data: (viewState) {
-                final snapshot = viewState.snapshot;
-                final isEmpty = snapshot.animeGroups.isEmpty &&
-                    snapshot.unmatchedFiles.isEmpty;
+      body: LibraryDropTarget(
+        child: libraryAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (err, _) => Center(child: Text('加载媒体库失败：$err')),
+          data: (viewState) {
+            final snapshot = viewState.snapshot;
+            final isEmpty =
+                snapshot.animeGroups.isEmpty && snapshot.unmatchedFiles.isEmpty;
 
-                return Column(
-                  children: [
-                    if (viewState.isScanning || viewState.scanStatus != null)
-                      Material(
-                        color: colorScheme.surfaceContainerHighest,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 8,
+            return Column(
+              children: [
+                if (viewState.isScanning || viewState.scanStatus != null)
+                  Material(
+                    color: colorScheme.surfaceContainerHighest,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          if (viewState.isScanning) ...[
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 12),
+                          ],
+                          Expanded(
+                            child: Text(
+                              viewState.scanStatus ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
                           ),
-                          child: Row(
-                            children: [
-                              if (viewState.isScanning) ...[
-                                const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (snapshot.unmatchedFiles.isNotEmpty && !viewState.isScanning)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: FilledButton.tonalIcon(
+                        icon: const Icon(Icons.auto_fix_high_rounded),
+                        label: const Text('自动刮削未关联视频'),
+                        onPressed: () => showBindingDialog(
+                          context,
+                          ref,
+                          groups: snapshot.pending,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (snapshot.folders.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: snapshot.folders
+                            .map(
+                              (f) => InputChip(
+                                avatar: const Icon(
+                                  Icons.folder_outlined,
+                                  size: 16,
                                 ),
-                                const SizedBox(width: 12),
-                              ],
-                              Expanded(
-                                child: Text(
-                                  viewState.scanStatus ?? '',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
+                                label: Text(f.name),
+                                tooltip: f.path,
+                                onDeleted: () => ref
+                                    .read(libraryControllerProvider.notifier)
+                                    .removeFolder(f.id),
                               ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (snapshot.folders.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: snapshot.folders
-                                .map(
-                                  (f) => InputChip(
-                                    avatar: const Icon(
-                                      Icons.folder_outlined,
-                                      size: 16,
-                                    ),
-                                    label: Text(f.name),
-                                    tooltip: f.path,
-                                    onDeleted: () => ref
-                                        .read(
-                                          libraryControllerProvider.notifier,
-                                        )
-                                        .removeFolder(f.id),
-                                  ),
-                                )
-                                .toList(),
-                          ),
-                        ),
-                      ),
-                    Expanded(
-                      child: isEmpty
-                          ? _EmptyDropZone(
-                              isDragging: _isDragging,
-                              onAddFolder: _showAddFolderDialog,
                             )
-                          : CustomScrollView(
+                            .toList(),
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: isEmpty
+                      ? _EmptyDropZone(onAddFolder: _showAddFolderDialog)
+                      : LayoutBuilder(
+                          builder: (context, constraints) {
+                            final usable =
+                                (constraints.maxWidth - 40).clamp(220.0, 4000.0);
+                            final gap = usable < 600 ? 12.0 : 18.0;
+                            final columns = ((usable + gap) /
+                                    (usable < 600 ? 132 : 186))
+                                .floor()
+                                .clamp(2, 10);
+                            final tileWidth =
+                                (usable - gap * (columns - 1)) / columns;
+                            final visibleGroups = snapshot.animeGroups
+                                .where((g) {
+                                  final st = _effectiveStatusOf(
+                                    g,
+                                    syncedStatuses,
+                                  );
+                                  if (_statusFilter == null) return true;
+                                  if (_statusFilter == 0) return st == null;
+                                  return st == _statusFilter;
+                                })
+                                .toList();
+
+                            return CustomScrollView(
                               slivers: [
                                 if (snapshot.animeGroups.isNotEmpty) ...[
                                   SliverPadding(
@@ -296,122 +362,179 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                       20,
                                       16,
                                       20,
-                                      8,
+                                      10,
                                     ),
                                     sliver: SliverToBoxAdapter(
-                                      child: Text(
-                                        '番剧海报墙（${snapshot.animeGroups.length}）',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium,
-                                      ),
-                                    ),
-                                  ),
-                                  SliverPadding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 20,
-                                    ),
-                                    sliver: SliverGrid(
-                                      gridDelegate:
-                                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                                        maxCrossAxisExtent: 200,
-                                        childAspectRatio: 0.66,
-                                        crossAxisSpacing: 16,
-                                        mainAxisSpacing: 16,
-                                      ),
-                                      delegate: SliverChildBuilderDelegate(
-                                        (context, index) {
-                                          final group =
-                                              snapshot.animeGroups[index];
-                                          return _AnimePosterCard(
-                                            group: group,
-                                            onTap: () =>
-                                                _showEpisodesModal(group),
-                                          );
-                                        },
-                                        childCount: snapshot.animeGroups.length,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                                if (snapshot.unmatchedFiles.isNotEmpty) ...[
-                                  SliverPadding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      20,
-                                      24,
-                                      20,
-                                      8,
-                                    ),
-                                    sliver: SliverToBoxAdapter(
-                                      child: Text(
-                                        '本地视频（未关联 Bangumi 条目 · ${snapshot.unmatchedFiles.length}）',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium,
-                                      ),
-                                    ),
-                                  ),
-                                  SliverPadding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      20,
-                                      0,
-                                      20,
-                                      24,
-                                    ),
-                                    sliver: SliverList.separated(
-                                      itemCount: snapshot.unmatchedFiles.length,
-                                      separatorBuilder: (_, _) =>
-                                          const Divider(height: 1),
-                                      itemBuilder: (context, index) {
-                                        final file =
-                                            snapshot.unmatchedFiles[index];
-                                        return _EpisodeListTile(
-                                          file: file,
-                                          onTap: () => context.go(
-                                            '/player',
-                                            extra: file.filePath,
+                                      child: Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        alignment: WrapAlignment.spaceBetween,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          Text(
+                                            '番剧海报墙（${visibleGroups.length} / ${snapshot.animeGroups.length}）',
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.titleMedium,
                                           ),
-                                        );
-                                      },
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 6,
+                                            children: [
+                                              for (final (int? code, String label)
+                                                  in const [
+                                                    (null, '全部'),
+                                                    (
+                                                      BangumiCollectionType
+                                                          .doing,
+                                                      '在看',
+                                                    ),
+                                                    (
+                                                      BangumiCollectionType
+                                                          .wish,
+                                                      '想看',
+                                                    ),
+                                                    (
+                                                      BangumiCollectionType
+                                                          .collect,
+                                                      '看过',
+                                                    ),
+                                                    (
+                                                      BangumiCollectionType
+                                                          .onHold,
+                                                      '搁置',
+                                                    ),
+                                                    (
+                                                      BangumiCollectionType
+                                                          .dropped,
+                                                      '抛弃',
+                                                    ),
+                                                    (0, '未标记'),
+                                                  ])
+                                                ChoiceChip(
+                                                  label: Text(label),
+                                                  selected:
+                                                      _statusFilter == code,
+                                                  showCheckmark: false,
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  onSelected: (_) => setState(
+                                                    () => _statusFilter = code,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
+                                  if (visibleGroups.isEmpty)
+                                    SliverPadding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 20,
+                                        vertical: 28,
+                                      ),
+                                      sliver: SliverToBoxAdapter(
+                                        child: Center(
+                                          child: TextButton(
+                                            onPressed: () => setState(
+                                              () => _statusFilter = null,
+                                            ),
+                                            child: const Text(
+                                              '当前状态下暂无本地番剧，点击显示全部',
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    SliverPadding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 20,
+                                      ),
+                                      sliver: SliverGrid(
+                                        gridDelegate:
+                                            SliverGridDelegateWithFixedCrossAxisCount(
+                                              crossAxisCount: columns,
+                                              crossAxisSpacing: gap,
+                                              mainAxisSpacing: gap,
+                                              mainAxisExtent:
+                                                  tileWidth * 1.42 + 74,
+                                            ),
+                                        delegate: SliverChildBuilderDelegate(
+                                          (context, index) {
+                                            final group = visibleGroups[index];
+                                            final effectiveStatus =
+                                                _effectiveStatusOf(
+                                                  group,
+                                                  syncedStatuses,
+                                                );
+                                            return _AnimePosterCard(
+                                              group: group,
+                                              effectiveCollectionType:
+                                                  effectiveStatus,
+                                              onTap: () => _showEpisodesModal(
+                                                group,
+                                                effectiveStatus:
+                                                    effectiveStatus,
+                                              ),
+                                            );
+                                          },
+                                          childCount: visibleGroups.length,
+                                        ),
+                                      ),
+                                    ),
                                 ],
-                              ],
-                            ),
-                    ),
-                  ],
-                );
-              },
-            ),
-            if (_isDragging)
-              IgnorePointer(
-                child: Container(
-                  color: colorScheme.primary.withValues(alpha: 0.16),
-                  child: const Center(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.black87,
-                        borderRadius: BorderRadius.all(Radius.circular(14)),
+                            if (snapshot.unmatchedFiles.isNotEmpty) ...[
+                              SliverPadding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  24,
+                                  20,
+                                  8,
+                                ),
+                                sliver: SliverToBoxAdapter(
+                                  child: Text(
+                                    '本地视频（未关联 Bangumi 条目 · ${snapshot.unmatchedFiles.length}）',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleMedium,
+                                  ),
+                                ),
+                              ),
+                              SliverPadding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  0,
+                                  20,
+                                  24,
+                                ),
+                                sliver: SliverList.separated(
+                                  itemCount: snapshot.unmatchedFiles.length,
+                                  separatorBuilder: (_, _) =>
+                                      const Divider(height: 1),
+                                  itemBuilder: (context, index) {
+                                    final file = snapshot.unmatchedFiles[index];
+                                    return LocalEpisodeTile(
+                                      file: file,
+                                      onTap: () => context.push<void>(
+                                        '/player',
+                                        extra: file.filePath,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                            ],
+                          );
+                        },
                       ),
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 28,
-                          vertical: 18,
-                        ),
-                        child: Text(
-                          '松开鼠标：视频将直接播放 · 文件夹将扫描入库',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
                 ),
-              ),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );
@@ -419,67 +542,58 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 }
 
 class _EmptyDropZone extends StatelessWidget {
-  const _EmptyDropZone({
-    required this.isDragging,
-    required this.onAddFolder,
-  });
+  const _EmptyDropZone({required this.onAddFolder});
 
-  final bool isDragging;
   final VoidCallback onAddFolder;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return Center(
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        width: 580,
-        padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 44),
-        decoration: BoxDecoration(
-          color: isDragging
-              ? colorScheme.primaryContainer.withValues(alpha: 0.35)
-              : colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color:
-                isDragging ? colorScheme.primary : colorScheme.outlineVariant,
-            width: isDragging ? 2 : 1,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Container(
+          width: 580,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: colorScheme.outlineVariant),
           ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isDragging
-                  ? Icons.file_download_done_rounded
-                  : Icons.video_library_outlined,
-              size: 64,
-              color: isDragging
-                  ? colorScheme.primary
-                  : colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 20),
-            Text(
-              '拖入单个视频即播，或拖入番剧文件夹生成海报墙',
-              style: Theme.of(context).textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '支持 10-bit HEVC MKV、MP4 及内封 / 外挂 ASS 特效字幕\n'
-              'Bangumi 优先只读少写：仅对「在看」番剧自动点亮已看单集',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: onAddFolder,
-              icon: const Icon(Icons.create_new_folder_outlined),
-              label: const Text('添加本地番剧文件夹'),
-            ),
-          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.video_library_outlined,
+                size: 64,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 20),
+              Text(
+                '拖入单个视频即播，或拖入番剧文件夹生成海报墙',
+                style: Theme.of(context).textTheme.titleLarge,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '支持 10-bit HEVC MKV、MP4 及内封 / 外挂 ASS 特效字幕\n'
+                '仅对 Bangumi「在看」的番剧自动点亮已看单集',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: FilledButton.icon(
+                  onPressed: onAddFolder,
+                  icon: const Icon(Icons.create_new_folder_outlined),
+                  label: const Text('添加本地番剧文件夹'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -489,22 +603,42 @@ class _EmptyDropZone extends StatelessWidget {
 class _AnimePosterCard extends StatelessWidget {
   const _AnimePosterCard({
     required this.group,
+    required this.effectiveCollectionType,
     required this.onTap,
   });
 
   final LibraryAnimeGroup group;
+  final int? effectiveCollectionType;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final cover = group.subject.coverUrl;
-    final statusLabel =
-        BangumiCollectionType.labelOf(group.subject.collectionType);
-    final isWatching =
-        group.subject.collectionType == BangumiCollectionType.doing;
+    final cover = BangumiCoverUrl.upgradeCachedToHd(group.subject.coverUrl);
+    final badge = BangumiTheme.collectionBadgeOf(effectiveCollectionType);
+    final statusLabel = badge?.$3 ?? '已关联';
+    final badgeColor = badge?.$1 ?? const Color(0xCC24181B);
+    final badgeIcon = badge?.$2 ?? Icons.link_rounded;
 
-    return Card(
+    const fallback = ColoredBox(
+      color: BangumiTheme.posterFallbackBg,
+      child: Center(
+        child: Icon(
+          Icons.movie_outlined,
+          size: 40,
+          color: BangumiTheme.posterFallbackIcon,
+        ),
+      ),
+    );
+
+    return Material(
+      color: BangumiTheme.cardBg,
       clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: badge != null ? BangumiTheme.sakuraBorder : BangumiTheme.divider,
+        ),
+      ),
       child: InkWell(
         onTap: onTap,
         child: Column(
@@ -514,38 +648,48 @@ class _AnimePosterCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (cover != null && cover.isNotEmpty)
-                    Image.network(
-                      cover,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => const Center(
-                        child: Icon(Icons.movie_outlined, size: 40),
-                      ),
-                    )
-                  else
-                    const Center(
-                      child: Icon(Icons.movie_outlined, size: 40),
+                  ClipRRect(
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(15),
                     ),
+                    child: (cover != null && cover.isNotEmpty)
+                        ? Image.network(
+                            cover,
+                            fit: BoxFit.cover,
+                            excludeFromSemantics: true,
+                            frameBuilder: (_, child, frame, _) =>
+                                frame == null ? fallback : child,
+                            errorBuilder: (_, _, _) => fallback,
+                          )
+                        : fallback,
+                  ),
                   Positioned(
                     top: 8,
                     left: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
+                    child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: isWatching
-                            ? Theme.of(context).colorScheme.primary
-                            : Colors.black87,
-                        borderRadius: BorderRadius.circular(6),
+                        color: badgeColor,
+                        borderRadius: BorderRadius.circular(20),
                       ),
-                      child: Text(
-                        statusLabel,
-                        style: TextStyle(
-                          color: isWatching ? Colors.black : Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(badgeIcon, size: 12.5, color: Colors.white),
+                            const SizedBox(width: 3.5),
+                            Text(
+                              statusLabel,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -553,81 +697,38 @@ class _AnimePosterCard extends StatelessWidget {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    group.displayTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
+            SizedBox(
+              height: 74,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        group.displayTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                          height: 1.3,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '本地 ${group.episodes.length} 集 · 已点亮 ${group.syncedCount}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
+                    Text(
+                      '本地 ${group.episodes.length} 集 · 已点亮 ${group.syncedCount}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _EpisodeListTile extends StatelessWidget {
-  const _EpisodeListTile({
-    required this.file,
-    required this.onTap,
-  });
-
-  final LocalMediaFile file;
-  final VoidCallback onTap;
-
-  String _formatMs(int ms) {
-    final totalSec = ms ~/ 1000;
-    final m = (totalSec ~/ 60).toString().padLeft(2, '0');
-    final s = (totalSec % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final epLabel = file.episodeSort != null
-        ? 'EP ${file.episodeSort!.truncateToDouble() == file.episodeSort ? file.episodeSort!.toInt() : file.episodeSort}'
-        : null;
-    final resumeLabel =
-        file.lastPositionMs > 3000 ? '上次看到 ${_formatMs(file.lastPositionMs)}' : null;
-
-    return ListTile(
-      leading: Icon(
-        file.bgmSynced
-            ? Icons.check_circle_rounded
-            : Icons.play_circle_outline_rounded,
-        color: file.bgmSynced
-            ? Colors.greenAccent
-            : Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
-      title: Text(
-        file.fileName,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: Text(
-        [
-          ?epLabel,
-          ?resumeLabel,
-          if (file.bgmSynced) 'Bangumi 已点格子',
-        ].join(' · '),
-      ),
-      onTap: onTap,
     );
   }
 }
