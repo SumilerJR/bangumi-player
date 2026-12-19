@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/database/app_database.dart';
 import '../../bangumi/data/bangumi_repository.dart';
 import '../data/library_repository.dart';
 
@@ -30,8 +31,8 @@ class LibraryViewState {
 
 final libraryControllerProvider =
     AsyncNotifierProvider<LibraryController, LibraryViewState>(
-  LibraryController.new,
-);
+      LibraryController.new,
+    );
 
 class LibraryController extends AsyncNotifier<LibraryViewState> {
   @override
@@ -51,15 +52,22 @@ class LibraryController extends AsyncNotifier<LibraryViewState> {
     final snapshot = await ref.read(libraryRepositoryProvider).loadSnapshot();
     final current = state.asData?.value;
     state = AsyncData(
-      (current ?? LibraryViewState(snapshot: snapshot))
-          .copyWith(snapshot: snapshot),
+      (current ?? LibraryViewState(snapshot: snapshot)).copyWith(
+        snapshot: snapshot,
+      ),
     );
   }
 
   Future<void> addAndScanFolder(String folderPath) async {
+    if (state.asData?.value.isScanning == true) return;
     final repo = ref.read(libraryRepositoryProvider);
-    final folder = await repo.addFolder(folderPath);
-    await _scanFolders([folder]);
+    try {
+      final folder = await repo.addFolder(folderPath);
+      await _scanFolders([folder]);
+    } on FormatException catch (e) {
+      final current = await future;
+      state = AsyncData(current.copyWith(scanStatus: e.message));
+    }
   }
 
   Future<void> removeFolder(int folderId) async {
@@ -69,13 +77,18 @@ class LibraryController extends AsyncNotifier<LibraryViewState> {
 
   Future<void> rescanAll() async {
     final current = state.asData?.value;
-    if (current == null || current.snapshot.folders.isEmpty) return;
+    if (current == null ||
+        current.isScanning ||
+        current.snapshot.folders.isEmpty) {
+      return;
+    }
     await _scanFolders(current.snapshot.folders);
   }
 
-  Future<void> _scanFolders(List<dynamic> folders) async {
+  Future<void> _scanFolders(List<LibraryFolder> folders) async {
     final repo = ref.read(libraryRepositoryProvider);
-    final initial = state.asData?.value ??
+    final initial =
+        state.asData?.value ??
         LibraryViewState(snapshot: await repo.loadSnapshot());
 
     state = AsyncData(
