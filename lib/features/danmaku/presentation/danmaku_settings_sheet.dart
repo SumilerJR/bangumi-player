@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/bangumi_theme.dart';
 import 'danmaku_controller.dart';
 
 class DanmakuSettingsSheet extends ConsumerWidget {
@@ -200,6 +201,430 @@ class _SliderRow extends StatelessWidget {
           child: Text(valueLabel, textAlign: TextAlign.end),
         ),
       ],
+    );
+  }
+}
+
+/// 锚定在播放器弹幕按钮或侧栏设置按钮附近的常驻型弹幕设置浮层：
+/// 所有开关、屏蔽标签、滑块与时间偏移点击后均实时更新弹幕画布且保持浮层开启，点击外部空白处才收起。
+class DanmakuSettingsPopover extends ConsumerWidget {
+  const DanmakuSettingsPopover({
+    super.key,
+    this.dark = true,
+  });
+
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(danmakuControllerProvider);
+    final notifier = ref.read(danmakuControllerProvider.notifier);
+    final cfg = state.config;
+
+    final primaryText = dark ? Colors.white : const Color(0xFF241B1D);
+    final secondaryText = dark ? Colors.white70 : const Color(0xFF6E5B5F);
+    final accent = dark ? BangumiTheme.stageAccentPink : BangumiTheme.primaryPink;
+    final borderColor =
+        dark ? Colors.white.withValues(alpha: 0.12) : BangumiTheme.divider;
+
+    final offset = cfg.timeOffsetSeconds;
+    final offsetLabel = offset.abs() < 0.05
+        ? '0.0s'
+        : offset > 0
+            ? '+${offset.toStringAsFixed(1)}s'
+            : '${offset.toStringAsFixed(1)}s';
+
+    void adjustOffset(double delta) {
+      final next = ((offset + delta) * 2).round() / 2.0;
+      notifier.updateConfig(
+        cfg.copyWith(timeOffsetSeconds: next.clamp(-180.0, 180.0)),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                cfg.enabled
+                    ? Icons.subtitles_rounded
+                    : Icons.subtitles_off_outlined,
+                size: 17,
+                color: cfg.enabled ? accent : secondaryText,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  '弹幕设置（${state.comments.length} 条）',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: primaryText,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (state.dandanEpisodeId != null && state.dandanEpisodeId! > 0)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: '强制刷新弹幕池',
+                  onPressed: state.isLoading ? null : notifier.refreshComments,
+                  icon: Icon(
+                    Icons.refresh_rounded,
+                    size: 17,
+                    color: secondaryText,
+                  ),
+                ),
+              Transform.scale(
+                scale: 0.82,
+                child: Switch(
+                  value: cfg.enabled,
+                  activeThumbColor: Colors.white,
+                  activeTrackColor: accent,
+                  onChanged: (v) =>
+                      notifier.updateConfig(cfg.copyWith(enabled: v)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _PopoverToggleChip(
+                label: '屏蔽滚动',
+                selected: cfg.hideScroll,
+                dark: dark,
+                onTap: () => notifier.updateConfig(
+                  cfg.copyWith(hideScroll: !cfg.hideScroll),
+                ),
+              ),
+              _PopoverToggleChip(
+                label: '屏蔽顶部',
+                selected: cfg.hideTop,
+                dark: dark,
+                onTap: () => notifier.updateConfig(
+                  cfg.copyWith(hideTop: !cfg.hideTop),
+                ),
+              ),
+              _PopoverToggleChip(
+                label: '屏蔽底部',
+                selected: cfg.hideBottom,
+                dark: dark,
+                onTap: () => notifier.updateConfig(
+                  cfg.copyWith(hideBottom: !cfg.hideBottom),
+                ),
+              ),
+              _PopoverToggleChip(
+                label: '来源着色',
+                selected: cfg.colorBySource,
+                dark: dark,
+                onTap: notifier.toggleColorBySource,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Divider(height: 1, color: borderColor),
+          const SizedBox(height: 6),
+          _PopoverSliderRow(
+            label: '不透明度',
+            valueLabel: '${(cfg.opacity * 100).round()}%',
+            value: cfg.opacity,
+            min: 0.1,
+            max: 1.0,
+            dark: dark,
+            onChanged: (v) => notifier.updateConfig(cfg.copyWith(opacity: v)),
+          ),
+          _PopoverSliderRow(
+            label: '字体大小',
+            valueLabel: '${cfg.fontSize.round()}px',
+            value: cfg.fontSize,
+            min: 12,
+            max: 36,
+            dark: dark,
+            onChanged: (v) => notifier.updateConfig(cfg.copyWith(fontSize: v)),
+          ),
+          _PopoverSliderRow(
+            label: '滚动时长',
+            valueLabel: '${cfg.durationSeconds.toStringAsFixed(1)}s',
+            value: cfg.durationSeconds,
+            min: 4,
+            max: 16,
+            dark: dark,
+            onChanged: (v) =>
+                notifier.updateConfig(cfg.copyWith(durationSeconds: v)),
+          ),
+          _PopoverSliderRow(
+            label: '显示区域',
+            valueLabel: '${(cfg.area * 100).round()}%',
+            value: cfg.area,
+            min: 0.25,
+            max: 1.0,
+            dark: dark,
+            onChanged: (v) => notifier.updateConfig(cfg.copyWith(area: v)),
+          ),
+          const SizedBox(height: 4),
+          Divider(height: 1, color: borderColor),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: 368,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                Text(
+                  '时间偏移',
+                  style: TextStyle(
+                    color: secondaryText,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _PopoverStepButton(
+                      label: '-5s',
+                      dark: dark,
+                      onTap: () => adjustOffset(-5.0),
+                    ),
+                    const SizedBox(width: 4),
+                    _PopoverStepButton(
+                      label: '-0.5s',
+                      dark: dark,
+                      onTap: () => adjustOffset(-0.5),
+                    ),
+                    const SizedBox(width: 4),
+                    GestureDetector(
+                      onTap: offset.abs() < 0.05
+                          ? null
+                          : () => notifier.updateConfig(
+                                cfg.copyWith(timeOffsetSeconds: 0.0),
+                              ),
+                      child: MouseRegion(
+                        cursor: offset.abs() < 0.05
+                            ? SystemMouseCursors.basic
+                            : SystemMouseCursors.click,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 42),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: Text(
+                              offsetLabel,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: offset.abs() < 0.05
+                                    ? secondaryText
+                                    : accent,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    _PopoverStepButton(
+                      label: '+0.5s',
+                      dark: dark,
+                      onTap: () => adjustOffset(0.5),
+                    ),
+                    const SizedBox(width: 4),
+                    _PopoverStepButton(
+                      label: '+5s',
+                      dark: dark,
+                      onTap: () => adjustOffset(5.0),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PopoverToggleChip extends StatelessWidget {
+  const _PopoverToggleChip({
+    required this.label,
+    required this.selected,
+    required this.dark,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool dark;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = selected
+        ? (dark ? const Color(0x38F09199) : BangumiTheme.sakuraSoft)
+        : (dark ? Colors.white.withValues(alpha: 0.07) : BangumiTheme.mutedCardBg);
+    final border = selected
+        ? (dark ? const Color(0x73F09199) : BangumiTheme.sakuraBorder)
+        : (dark ? Colors.white12 : BangumiTheme.divider);
+    final text = selected
+        ? (dark ? BangumiTheme.stageSoftPink : BangumiTheme.onSakuraDark)
+        : (dark ? Colors.white70 : const Color(0xFF554448));
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: border),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: text,
+                fontSize: 11.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PopoverSliderRow extends StatelessWidget {
+  const _PopoverSliderRow({
+    required this.label,
+    required this.valueLabel,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.dark,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String valueLabel;
+  final double value;
+  final double min;
+  final double max;
+  final bool dark;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final labelColor = dark ? Colors.white70 : const Color(0xFF554448);
+    final valColor = dark ? Colors.white : const Color(0xFF241B1D);
+    final accent = dark ? BangumiTheme.stageAccentPink : BangumiTheme.primaryPink;
+
+    return SizedBox(
+      height: 30,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 62,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: labelColor, fontSize: 12),
+            ),
+          ),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                activeTrackColor: accent,
+                inactiveTrackColor:
+                    dark ? Colors.white24 : BangumiTheme.divider,
+                thumbColor: dark ? Colors.white : accent,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 11),
+              ),
+              child: Slider(
+                value: value.clamp(min, max),
+                min: min,
+                max: max,
+                onChanged: onChanged,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 50,
+            child: Text(
+              valueLabel,
+              maxLines: 1,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                color: valColor,
+                fontSize: 11.5,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PopoverStepButton extends StatelessWidget {
+  const _PopoverStepButton({
+    required this.label,
+    required this.dark,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool dark;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.08)
+                : BangumiTheme.cardBg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: dark ? Colors.white24 : BangumiTheme.divider,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: dark ? Colors.white : const Color(0xFF332629),
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

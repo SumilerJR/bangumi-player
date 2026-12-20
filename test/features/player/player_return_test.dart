@@ -217,11 +217,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 切换右侧工作台「选集」与「弹幕源」页签
+      // 切换右侧工作台「选集」「吐槽」与「弹幕」页签
       await tester.tap(find.textContaining('选集'));
       await tester.pump(const Duration(milliseconds: 60));
       expect(tester.takeException(), isNull);
-      await tester.tap(find.textContaining('弹幕源'));
+      await tester.tap(find.text('吐槽'));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.textContaining('弹幕 ('));
       await tester.pump(const Duration(milliseconds: 60));
       expect(tester.takeException(), isNull);
 
@@ -259,5 +262,54 @@ void main() {
     } finally {
       semanticsHandle.dispose();
     }
+  });
+
+  testWidgets('鼠标单击视频画面切换播放与暂停，且保持控制栏可见', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final engine = _FakeEngine(true);
+    final router = GoRouter(
+      initialLocation: '/player',
+      routes: [
+        ShellRoute(
+          builder: (context, state, child) =>
+              BrowseShell(location: state.uri.path, child: child),
+          routes: [
+            GoRoute(path: '/player', builder: (_, _) => const PlayerPage()),
+          ],
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [playerEngineProvider.overrideWithValue(engine)],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(engine.isPlaying, isTrue);
+
+    final stageCenter = tester.getCenter(find.byType(AspectRatio));
+
+    // 第一次单击视频舞台 -> 暂停播放
+    await tester.tapAt(stageCenter);
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+    expect(engine.isPlaying, isFalse);
+    expect(
+      tester.widget<PlayerControlsOverlay>(find.byType(PlayerControlsOverlay)).visible,
+      isTrue,
+    );
+
+    // 第二次单击视频舞台 -> 恢复播放
+    await tester.tapAt(stageCenter);
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+    expect(engine.isPlaying, isTrue);
   });
 }

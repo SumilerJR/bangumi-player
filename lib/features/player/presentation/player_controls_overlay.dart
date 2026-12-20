@@ -1,9 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
+import '../../../app/bangumi_toast.dart';
 import '../../../core/player/player_engine.dart';
+import '../../../core/player/vapoursynth_manager.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
+import '../../danmaku/presentation/danmaku_settings_sheet.dart';
 import 'player_controller.dart';
 
 class PlayerControlsOverlay extends ConsumerWidget {
@@ -14,7 +20,8 @@ class PlayerControlsOverlay extends ConsumerWidget {
     required this.onBack,
     required this.onUserInteraction,
     required this.onOpenDanmakuSearch,
-    required this.onOpenDanmakuSettings,
+    this.onOpenDanmakuSettings,
+    this.onPopoverClosed,
   });
 
   final bool visible;
@@ -24,7 +31,8 @@ class PlayerControlsOverlay extends ConsumerWidget {
   final VoidCallback onBack;
   final VoidCallback onUserInteraction;
   final VoidCallback onOpenDanmakuSearch;
-  final VoidCallback onOpenDanmakuSettings;
+  final VoidCallback? onOpenDanmakuSettings;
+  final VoidCallback? onPopoverClosed;
 
   static const List<double> _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -41,6 +49,21 @@ class PlayerControlsOverlay extends ConsumerWidget {
     return '$mm:$ss';
   }
 
+  Future<void> _openAnchored(
+    BuildContext buttonContext, {
+    required double maxWidth,
+    required WidgetBuilder builder,
+  }) async {
+    onUserInteraction();
+    await showBangumiAnchoredPopover(
+      anchorContext: buttonContext,
+      maxWidth: maxWidth,
+      dark: true,
+      builder: builder,
+    );
+    onPopoverClosed?.call();
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final engine = ref.watch(playerEngineProvider);
@@ -55,8 +78,10 @@ class PlayerControlsOverlay extends ConsumerWidget {
         '本地番剧播放';
     final epLabel = viewState.formattedEpisodeLabel;
 
+    final enhancementBadge = viewState.enhancementBadgeLabel;
     final subtitleParts = <String>[
       ?epLabel,
+      ?enhancementBadge,
       if (danmakuState.isLoading)
         '正在装载弹幕…'
       else if (danmakuState.tracks.isNotEmpty)
@@ -82,7 +107,10 @@ class PlayerControlsOverlay extends ConsumerWidget {
                 offset: visible ? Offset.zero : const Offset(0, -0.08),
                 duration: const Duration(milliseconds: 200),
                 curve: Curves.easeOutCubic,
-                child: Container(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onUserInteraction,
+                  child: Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 decoration: const BoxDecoration(
@@ -159,16 +187,20 @@ class PlayerControlsOverlay extends ConsumerWidget {
                   ],
                 ),
               ),
+              ),
               )
             else
               const SizedBox.shrink(),
 
-            // Bottom OSD bar
+            // Bottom OSD bar（独立于底层画面手势层之上，拦截控条区域点击而不引入双击延迟）
             AnimatedSlide(
               offset: visible ? Offset.zero : const Offset(0, 0.08),
               duration: const Duration(milliseconds: 200),
               curve: Curves.easeOutCubic,
-              child: Container(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onUserInteraction,
+                child: Container(
               padding: const EdgeInsets.fromLTRB(14, 24, 14, 10),
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
@@ -335,41 +367,91 @@ class PlayerControlsOverlay extends ConsumerWidget {
                           ),
                         ),
                       const Spacer(),
-                      if (viewState.filePath != null &&
-                          viewState.subtitleTracks.length > 1)
-                        PopupMenuButton<String>(
-                          tooltip: '切换内封 / 外挂字幕轨道',
-                          onSelected: (trackId) {
-                            onUserInteraction();
-                            controller.selectSubtitleTrack(trackId);
-                          },
-                          itemBuilder: (context) => [
-                            for (final sub in viewState.subtitleTracks)
-                              CheckedPopupMenuItem<String>(
-                                value: sub.id,
-                                checked: viewState.activeSubtitleId == sub.id,
-                                child: Text(
-                                  sub.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                      Builder(
+                        builder: (btnContext) => Tooltip(
+                          message: '画质增强（Anime4K 超分 / 平滑补帧）',
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => _openAnchored(
+                                btnContext,
+                                maxWidth: 332,
+                                builder: (_) =>
+                                    const _VideoEnhancementPopover(),
+                              ),
+                              child: Container(
+                                margin:
+                                    const EdgeInsets.symmetric(horizontal: 4),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: viewState.hasActiveEnhancement
+                                      ? BangumiTheme.stageAccentPink
+                                          .withValues(alpha: 0.2)
+                                      : Colors.white.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: viewState.hasActiveEnhancement
+                                        ? BangumiTheme.stageAccentPink
+                                            .withValues(alpha: 0.65)
+                                        : Colors.white24,
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.auto_fix_high_rounded,
+                                      size: 15,
+                                      color: viewState.hasActiveEnhancement
+                                          ? BangumiTheme.stageAccentPink
+                                          : Colors.white70,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      viewState.enhancementBadgeLabel ?? '画质',
+                                      style: TextStyle(
+                                        color: viewState.hasActiveEnhancement
+                                            ? BangumiTheme.stageAccentPink
+                                            : Colors.white70,
+                                        fontSize: 11.5,
+                                        fontWeight:
+                                            viewState.hasActiveEnhancement
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                          ],
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 6,
                             ),
-                            child: Icon(
+                          ),
+                        ),
+                      ),
+                      if (viewState.filePath != null &&
+                          viewState.subtitleTracks.length > 1)
+                        Builder(
+                          builder: (btnContext) => IconButton(
+                            tooltip: '切换内封 / 外挂字幕轨道',
+                            icon: Icon(
                               viewState.activeSubtitleId ==
                                       PlayerSubtitleOption.off.id
                                   ? Icons.closed_caption_off_outlined
                                   : Icons.closed_caption_rounded,
                               size: 22,
-                              color: viewState.activeSubtitleId ==
-                                      PlayerSubtitleOption.off.id
-                                  ? Colors.white54
-                                  : BangumiTheme.stageAccentPink,
+                            ),
+                            color: viewState.activeSubtitleId ==
+                                    PlayerSubtitleOption.off.id
+                                ? Colors.white54
+                                : BangumiTheme.stageAccentPink,
+                            onPressed: () => _openAnchored(
+                              btnContext,
+                              maxWidth: 248,
+                              builder: (_) => const _SubtitleTracksPopover(),
                             ),
                           ),
                         ),
@@ -389,45 +471,52 @@ class PlayerControlsOverlay extends ConsumerWidget {
                           danmakuNotifier.toggleEnabled();
                         },
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.tune_rounded),
-                        color: Colors.white,
-                        tooltip: '弹幕样式设置',
-                        onPressed: () {
-                          onUserInteraction();
-                          onOpenDanmakuSettings();
-                        },
+                      Builder(
+                        builder: (btnContext) => IconButton(
+                          icon: const Icon(Icons.tune_rounded),
+                          color: Colors.white,
+                          tooltip: '弹幕样式设置',
+                          onPressed: () => _openAnchored(
+                            btnContext,
+                            maxWidth: 368,
+                            builder: (_) =>
+                                const DanmakuSettingsPopover(dark: true),
+                          ),
+                        ),
                       ),
                       StreamBuilder<double>(
                         stream: engine.rateStream,
                         initialData: engine.currentRate,
                         builder: (context, snap) {
                           final rate = snap.data ?? 1.0;
-                          return PopupMenuButton<double>(
-                            tooltip: '倍速播放',
-                            onSelected: (value) {
-                              onUserInteraction();
-                              controller.setRate(value);
-                            },
-                            itemBuilder: (context) => _rates
-                                .map(
-                                  (r) => PopupMenuItem<double>(
-                                    value: r,
-                                    child: Text('${r}x'),
+                          return Builder(
+                            builder: (btnContext) => Tooltip(
+                              message: '倍速播放',
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => _openAnchored(
+                                    btnContext,
+                                    maxWidth: 176,
+                                    builder: (_) => const _PlaybackRatePopover(
+                                      rates: _rates,
+                                    ),
                                   ),
-                                )
-                                .toList(),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 6,
-                              ),
-                              child: Text(
-                                '${rate}x',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 6,
+                                    ),
+                                    child: Text(
+                                      '${rate}x',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -504,9 +593,356 @@ class PlayerControlsOverlay extends ConsumerWidget {
               ),
             ),
             ),
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _VideoEnhancementPopover extends ConsumerStatefulWidget {
+  const _VideoEnhancementPopover();
+
+  @override
+  ConsumerState<_VideoEnhancementPopover> createState() =>
+      _VideoEnhancementPopoverState();
+}
+
+class _VideoEnhancementPopoverState
+    extends ConsumerState<_VideoEnhancementPopover> {
+  PlayerDiagnosticStats? _stats;
+  VapourSynthEnvironment? _vsEnv;
+  Timer? _pollTimer;
+  int? _prevVoDrops;
+  DateTime? _prevPollAt;
+  double _voDropRatePerSec = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStats();
+    _probeVapourSynth();
+    _pollTimer = Timer.periodic(
+      const Duration(milliseconds: 900),
+      (_) => _refreshStats(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _probeVapourSynth() async {
+    try {
+      final env = await VapourSynthManager.detectEnvironment();
+      if (mounted) {
+        setState(() => _vsEnv = env);
+      }
+    } catch (_) {}
+  }
+
+  void _resetDropBaseline() {
+    _prevVoDrops = null;
+    _prevPollAt = null;
+    _voDropRatePerSec = 0.0;
+  }
+
+  Future<void> _refreshStats() async {
+    try {
+      final engine = ref.read(playerEngineProvider);
+      final snap = await engine.readDiagnosticStats();
+      if (mounted && snap != null) {
+        final now = DateTime.now();
+        var nextRate = _voDropRatePerSec;
+        final prevDrops = _prevVoDrops;
+        final prevAt = _prevPollAt;
+        if (prevDrops != null && prevAt != null) {
+          if (snap.voDropCount < prevDrops) {
+            // 播放器重建或重载后丢帧计数已归零
+            nextRate = 0.0;
+          } else {
+            final dtSec = now.difference(prevAt).inMilliseconds / 1000.0;
+            if (dtSec >= 0.4) {
+              nextRate = (snap.voDropCount - prevDrops) / dtSec;
+            }
+          }
+        }
+        _prevVoDrops = snap.voDropCount;
+        _prevPollAt = now;
+        setState(() {
+          _stats = snap;
+          _voDropRatePerSec = nextRate;
+        });
+      }
+    } catch (_) {}
+  }
+
+  String? _trailingBadgeForMode(InterpolationMode mode) {
+    final env = _vsEnv;
+    if (env == null) return null;
+    return switch (mode) {
+      InterpolationMode.off => null,
+      InterpolationMode.mvtoolsOpticalFlow =>
+        env.hasMvtools ? '已就绪' : '未装插件',
+      InterpolationMode.rifeVulkanAi => env.hasRife ? '已就绪' : '需 RIFE',
+      InterpolationMode.vapourSynthRife => null,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewState = ref.watch(playerControllerProvider);
+    final controller = ref.read(playerControllerProvider.notifier);
+    final stats = _stats;
+    final env = _vsEnv;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Text(
+              '超分清晰度 · Anime4K',
+              style: TextStyle(
+                color: Colors.white54,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          for (final preset in ShaderPreset.values)
+            BangumiSelectableRow(
+              label: preset == ShaderPreset.off
+                  ? 'Anime4K 超分：关闭'
+                  : preset.label,
+              checked: viewState.shaderPreset == preset,
+              leadingIcon: preset == ShaderPreset.off
+                  ? Icons.auto_fix_off_rounded
+                  : Icons.hd_rounded,
+              dark: true,
+              onTap: () async {
+                _resetDropBaseline();
+                await controller.setShaderPreset(preset);
+                unawaited(_refreshStats());
+              },
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Divider(
+              height: 1,
+              color: Colors.white.withValues(alpha: 0.12),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 2, 16, 4),
+            child: Text(
+              '跨平台真运动补帧 · VapourSynth (音频主时钟锁定)',
+              style: TextStyle(
+                color: Colors.white54,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          for (final mode in InterpolationMode.values)
+            if (mode != InterpolationMode.vapourSynthRife ||
+                viewState.vapourSynthScriptPath.trim().isNotEmpty ||
+                viewState.interpolationMode ==
+                    InterpolationMode.vapourSynthRife)
+              BangumiSelectableRow(
+                label: mode == InterpolationMode.off
+                    ? '运动补帧：关闭'
+                    : mode.label,
+                trailingText: _trailingBadgeForMode(mode),
+                checked: viewState.interpolationMode == mode,
+                leadingIcon: mode == InterpolationMode.off
+                    ? Icons.motion_photos_off_outlined
+                    : Icons.motion_photos_on_rounded,
+                dark: true,
+                onTap: () async {
+                  if (mode == InterpolationMode.mvtoolsOpticalFlow &&
+                      env != null &&
+                      !env.hasMvtools) {
+                    BangumiToast.show(
+                      context,
+                      '未检测到 MVTools 插件：${env.setupHint}',
+                      type: BangumiToastType.warning,
+                    );
+                  } else if (mode == InterpolationMode.rifeVulkanAi &&
+                      env != null &&
+                      !env.hasRife) {
+                    BangumiToast.show(
+                      context,
+                      '当前尚未安装 vs-rife 插件，可先使用 MVTools 动漫光流 60fps',
+                      type: BangumiToastType.warning,
+                    );
+                  }
+                  _resetDropBaseline();
+                  await controller.setInterpolationMode(mode);
+                  unawaited(_refreshStats());
+                },
+              ),
+          if (stats != null) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: Divider(
+                height: 1,
+                color: Colors.white.withValues(alpha: 0.12),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    [
+                      if (stats.containerFps != null &&
+                          stats.estimatedVfFps != null)
+                        '${stats.containerFps!.toStringAsFixed(2)} → ${stats.estimatedVfFps!.toStringAsFixed(2)}fps'
+                      else if (stats.containerFps != null)
+                        '片源 ${stats.containerFps!.toStringAsFixed(2)}fps',
+                      if (stats.outputResolutionLabel != null)
+                        stats.outputResolutionLabel!,
+                      if (stats.avSyncSeconds != null)
+                        '音画差 ${stats.avSyncMs >= 0 ? '+${stats.avSyncMs}' : '${stats.avSyncMs}'}ms',
+                      _voDropRatePerSec >= 0.5
+                          ? '丢帧 +${_voDropRatePerSec.toStringAsFixed(1)}/s (累计 ${stats.voDropCount})'
+                          : '丢帧 0/s (累计 ${stats.voDropCount})',
+                    ].join(' · '),
+                    style: TextStyle(
+                      color: (stats.avSyncMs.abs() > 45 ||
+                              _voDropRatePerSec >= 1.5)
+                          ? Colors.amberAccent
+                          : Colors.white54,
+                      fontSize: 10.5,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (viewState.interpolationMode != InterpolationMode.off &&
+                      viewState.shaderPreset.requires2xFbo) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      viewState.shaderPreset == ShaderPreset.anime4kQuality
+                          ? '60fps 协同：单级 CNN · 真 4K 输出'
+                          : '60fps 协同：单级 CNN · 2K 高帧低耗输出',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.42),
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SubtitleTracksPopover extends ConsumerWidget {
+  const _SubtitleTracksPopover();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final viewState = ref.watch(playerControllerProvider);
+    final controller = ref.read(playerControllerProvider.notifier);
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Text(
+              '字幕轨道',
+              style: TextStyle(
+                color: Colors.white54,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          for (final sub in viewState.subtitleTracks)
+            BangumiSelectableRow(
+              label: sub.label,
+              checked: viewState.activeSubtitleId == sub.id,
+              leadingIcon: sub.id == PlayerSubtitleOption.off.id
+                  ? Icons.closed_caption_off_outlined
+                  : Icons.closed_caption_rounded,
+              dark: true,
+              onTap: () => controller.selectSubtitleTrack(sub.id),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlaybackRatePopover extends ConsumerStatefulWidget {
+  const _PlaybackRatePopover({required this.rates});
+
+  final List<double> rates;
+
+  @override
+  ConsumerState<_PlaybackRatePopover> createState() =>
+      _PlaybackRatePopoverState();
+}
+
+class _PlaybackRatePopoverState extends ConsumerState<_PlaybackRatePopover> {
+  double? _optimisticRate;
+
+  @override
+  Widget build(BuildContext context) {
+    final engine = ref.watch(playerEngineProvider);
+    final controller = ref.read(playerControllerProvider.notifier);
+
+    return StreamBuilder<double>(
+      stream: engine.rateStream,
+      initialData: engine.currentRate,
+      builder: (context, snap) {
+        final activeRate = _optimisticRate ?? snap.data ?? 1.0;
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Text(
+                  '播放速度',
+                  style: TextStyle(
+                    color: Colors.white54,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              for (final r in widget.rates)
+                BangumiSelectableRow(
+                  label: '${r}x',
+                  checked: (activeRate - r).abs() < 0.01,
+                  dark: true,
+                  onTap: () {
+                    setState(() => _optimisticRate = r);
+                    controller.setRate(r);
+                  },
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

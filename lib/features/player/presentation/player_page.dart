@@ -7,10 +7,16 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
+import 'package:window_manager/window_manager.dart';
 
+import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/utils/external_url_launcher.dart';
+import '../../bangumi/data/bangumi_comments_repository.dart';
+import '../../bangumi/domain/bangumi_comment_models.dart';
+import '../../bangumi/presentation/bangumi_comment_widgets.dart';
 import '../../danmaku/data/danmaku_repository.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
 import '../../danmaku/presentation/danmaku_overlay.dart';
@@ -20,12 +26,35 @@ import 'player_controller.dart';
 import 'player_controls_overlay.dart';
 
 enum _SideTab {
-  danmaku('弹幕源'),
-  episodes('选集');
+  danmaku('弹幕'),
+  episodes('选集'),
+  comments('吐槽');
 
   const _SideTab(this.label);
   final String label;
 }
+
+typedef _PlaybackDiscussionKey = ({
+  String filePath,
+  int? bgmEpisodeId,
+  int? bgmSubjectId,
+  String? subjectTitle,
+  double? episodeSort,
+});
+
+final _playerEpisodeDiscussionProvider = FutureProvider.autoDispose
+    .family<ResolvedEpisodeDiscussion?, _PlaybackDiscussionKey>(
+  (ref, key) {
+    return ref.watch(bangumiCommentsRepositoryProvider).resolveAndFetchForPlayback(
+          bgmEpisodeId: key.bgmEpisodeId,
+          bgmSubjectId: key.bgmSubjectId,
+          subjectTitle: key.subjectTitle,
+          filePath: key.filePath,
+          episodeSort: key.episodeSort,
+        );
+  },
+  retry: (_, _) => null,
+);
 
 class PlayerPage extends ConsumerStatefulWidget {
   const PlayerPage({super.key, this.initialFilePath});
@@ -44,6 +73,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   bool _isDragging = false;
   bool _showSideWorkbench = true;
   _SideTab _activeTab = _SideTab.danmaku;
+  int _centerFeedbackSeq = 0;
+  IconData? _centerFeedbackIcon;
 
   @override
   void initState() {
@@ -125,6 +156,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       final isFullscreen = ref.read(playerControllerProvider).isFullscreen;
       final engine = ref.read(playerEngineProvider);
       if (isFullscreen && engine.isPlaying) {
+        setState(() => _controlsVisible = false);
+      }
+    });
+  }
+
+  void _onOverlayPopoverClosed() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!_isPointerInsideStage &&
+          ModalRoute.of(context)?.isCurrent == true &&
+          _controlsVisible) {
         setState(() => _controlsVisible = false);
       }
     });
@@ -225,11 +267,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     );
   }
 
-  void _openDanmakuSettings() {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (_) => const DanmakuSettingsSheet(),
+  void _openDanmakuSettings(BuildContext anchorContext) {
+    showBangumiAnchoredPopover(
+      anchorContext: anchorContext,
+      maxWidth: 368,
+      dark: false,
+      builder: (_) => const DanmakuSettingsPopover(dark: false),
     );
   }
 
@@ -260,51 +303,102 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       cursor: (_controlsVisible || viewState.isPreparing || !isFullscreen)
           ? SystemMouseCursors.basic
           : SystemMouseCursors.none,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {
-          _focusNode.requestFocus();
-          setState(() => _controlsVisible = !_controlsVisible);
-          if (_controlsVisible && isFullscreen) {
-            _scheduleFullscreenIdleHide();
-          }
-        },
-        onDoubleTap: () {
-          controller.toggleFullscreen();
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (viewState.filePath != null)
-              Video(
-                controller: engine.videoController,
-                controls: NoVideoControls,
-              )
-            else
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.movie_creation_outlined,
-                        size: 52,
-                        color: Colors.white54,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              _focusNode.requestFocus();
+              final showVisualPulse = viewState.filePath != null ||
+                  engine.isPlaying ||
+                  engine.currentDuration > Duration.zero;
+              final nextIcon = engine.isPlaying
+                  ? Icons.pause_rounded
+                  : Icons.play_arrow_rounded;
+              setState(() {
+                _controlsVisible = true;
+                if (showVisualPulse && !viewState.isPreparing) {
+                  _centerFeedbackSeq++;
+                  _centerFeedbackIcon = nextIcon;
+                }
+              });
+              if (isFullscreen) {
+                _scheduleFullscreenIdleHide();
+              }
+              unawaited(controller.togglePlayOrPause());
+            },
+            onDoubleTap: () {
+              controller.toggleFullscreen();
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (viewState.filePath != null)
+                  ValueListenableBuilder<VideoController?>(
+                    valueListenable: engine.videoControllerListenable,
+                    builder: (context, vc, _) {
+                      if (vc != null) {
+                        return Video(
+                          key: ObjectKey(vc),
+                          controller: vc,
+                          controls: NoVideoControls,
+                        );
+                      }
+                      return const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.play_circle_outline_rounded,
+                                size: 54,
+                                color: BangumiTheme.stageSoftPink,
+                              ),
+                              SizedBox(height: 12),
+                              Text(
+                                '已自动休眠并释放视频显存 · 点击画面或按空格键继续播放',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  )
+                else
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.movie_creation_outlined,
+                            size: 52,
+                            color: Colors.white54,
+                          ),
+                          SizedBox(height: 12),
+                          Text(
+                            '从「追番」或「本地」点选剧集，或直接将 MKV/MP4 视频拖入此处播放',
+                            textAlign: TextAlign.center,
+                            style:
+                                TextStyle(color: Colors.white70, fontSize: 14),
+                          ),
+                        ],
                       ),
-                      SizedBox(height: 12),
-                      Text(
-                        '从「追番」或「本地」点选剧集，或直接将 MKV/MP4 视频拖入此处播放',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white70, fontSize: 14),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-
-            if (viewState.filePath != null)
-              const ExcludeSemantics(child: DanmakuOverlay()),
+                if (viewState.filePath != null)
+                  const ExcludeSemantics(child: DanmakuOverlay()),
+              ],
+            ),
+          ),
 
             // 起播前统一预加载门禁卡片（媒体流 + 画质管线 + 多源弹幕池）
             if (viewState.isPreparing)
@@ -357,16 +451,59 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
               ),
 
+            if (_centerFeedbackIcon != null && _centerFeedbackSeq > 0)
+              IgnorePointer(
+                child: ExcludeSemantics(
+                  child: Center(
+                    child: TweenAnimationBuilder<double>(
+                      key: ValueKey<int>(_centerFeedbackSeq),
+                      tween: Tween<double>(begin: 0.0, end: 1.0),
+                      duration: const Duration(milliseconds: 420),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, t, _) {
+                        final opacity = (1.0 - t).clamp(0.0, 1.0);
+                        if (opacity <= 0.01) return const SizedBox.shrink();
+                        final scale = 0.84 + 0.24 * t;
+                        return Opacity(
+                          opacity: opacity,
+                          child: Transform.scale(
+                            scale: scale,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: const Color(0xCC1A1316),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: BangumiTheme.stageAccentPink
+                                      .withValues(alpha: 0.55),
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: SizedBox.square(
+                                dimension: 58,
+                                child: Icon(
+                                  _centerFeedbackIcon,
+                                  size: 32,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+
             PlayerControlsOverlay(
               visible: _controlsVisible && !viewState.isPreparing,
               showTopBar: isFullscreen,
               onUserInteraction: _showControlsTemporarily,
               onOpenDanmakuSearch: _openDanmakuSearch,
-              onOpenDanmakuSettings: _openDanmakuSettings,
+              onPopoverClosed: _onOverlayPopoverClosed,
               onBack: _handleBack,
             ),
-          ],
-        ),
+        ],
       ),
     );
 
@@ -415,6 +552,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final subCaption = viewState.fileName == null
         ? '支持拖入本地高码率 MKV 视频、外挂 ASS/SRT 字幕及 XML/JSON 弹幕文件'
         : [
+            if (viewState.enhancementBadgeLabel != null)
+              '画质增强：${viewState.enhancementBadgeLabel}',
             if (danmakuState.isLoading && danmakuState.tracks.isNotEmpty)
               '正在加载其余弹幕源（已就绪 ${danmakuState.tracks.length}/${danmakuState.pendingTrackTotal > 0 ? danmakuState.pendingTrackTotal : danmakuState.tracks.length} 源 · ${danmakuState.comments.length} 条）…'
             else if (danmakuState.tracks.isNotEmpty)
@@ -493,31 +632,33 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                             ),
                             const SizedBox(width: 6),
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    mainTitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w700,
+                              child: DragToMoveArea(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      mainTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    subCaption,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      subCaption,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                             if (canDockSideWorkbench)
@@ -550,10 +691,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                 ),
                               )
                             else
-                              IconButton(
-                                tooltip: '弹幕源与设置',
-                                icon: const Icon(Icons.tune_rounded),
-                                onPressed: _openDanmakuSettings,
+                              Builder(
+                                builder: (btnCtx) => IconButton(
+                                  tooltip: '弹幕源与设置',
+                                  icon: const Icon(Icons.tune_rounded),
+                                  onPressed: () => _openDanmakuSettings(btnCtx),
+                                ),
                               ),
                             const SizedBox(width: 8),
                             FilledButton.tonalIcon(
@@ -621,7 +764,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                                 left: 16,
                                               ),
                                               child: SizedBox(
-                                                width: 320,
+                                                width: 344,
                                                 child: _PlayerSideWorkbench(
                                                   activeTab: _activeTab,
                                                   onTabChanged: (tab) =>
@@ -834,7 +977,7 @@ class _PlayerSideWorkbench extends ConsumerWidget {
   final _SideTab activeTab;
   final ValueChanged<_SideTab> onTabChanged;
   final VoidCallback onOpenDanmakuSearch;
-  final VoidCallback onOpenDanmakuSettings;
+  final ValueChanged<BuildContext> onOpenDanmakuSettings;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -852,19 +995,49 @@ class _PlayerSideWorkbench extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            padding: const EdgeInsets.fromLTRB(10, 12, 10, 8),
             child: SegmentedButton<_SideTab>(
               showSelectedIcon: false,
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: WidgetStatePropertyAll(
+                  EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                ),
+                textStyle: WidgetStatePropertyAll(
+                  TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
               segments: [
                 ButtonSegment(
                   value: _SideTab.danmaku,
-                  icon: const Icon(Icons.subtitles_outlined, size: 16),
-                  label: Text('弹幕源 (${danmakuState.tracks.length})'),
+                  icon: const Icon(Icons.subtitles_outlined, size: 15),
+                  label: Text(
+                    '弹幕 (${danmakuState.tracks.length})',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 ButtonSegment(
                   value: _SideTab.episodes,
-                  icon: const Icon(Icons.playlist_play_rounded, size: 18),
-                  label: Text('选集 (${viewState.playlist.length})'),
+                  icon: const Icon(Icons.playlist_play_rounded, size: 16),
+                  label: Text(
+                    '选集 (${viewState.playlist.length})',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const ButtonSegment(
+                  value: _SideTab.comments,
+                  icon: Icon(Icons.forum_outlined, size: 15),
+                  label: Text(
+                    '吐槽',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
               selected: {activeTab},
@@ -897,6 +1070,16 @@ class _PlayerSideWorkbench extends ConsumerWidget {
                     ),
                   ),
                 ),
+                Offstage(
+                  offstage: activeTab != _SideTab.comments,
+                  child: TickerMode(
+                    enabled: activeTab == _SideTab.comments,
+                    child: PlayerEpisodeCommentsTab(
+                      viewState: viewState,
+                      active: activeTab == _SideTab.comments,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -913,7 +1096,7 @@ class _DanmakuSourcesTab extends ConsumerWidget {
   });
 
   final VoidCallback onOpenSearch;
-  final VoidCallback onOpenSettings;
+  final ValueChanged<BuildContext> onOpenSettings;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -954,10 +1137,12 @@ class _DanmakuSourcesTab extends ConsumerWidget {
                 onPressed: state.isLoading ? null : notifier.refreshComments,
                 icon: const Icon(Icons.refresh_rounded, size: 20),
               ),
-              IconButton(
-                tooltip: '弹幕字号 / 区域 / 透明度',
-                onPressed: onOpenSettings,
-                icon: const Icon(Icons.tune_rounded, size: 20),
+              Builder(
+                builder: (btnCtx) => IconButton(
+                  tooltip: '弹幕字号 / 区域 / 透明度',
+                  onPressed: () => onOpenSettings(btnCtx),
+                  icon: const Icon(Icons.tune_rounded, size: 20),
+                ),
               ),
             ],
           ),
@@ -1302,6 +1487,377 @@ class _PlaylistEpisodesTab extends ConsumerWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// 播放页右侧工作台「吐槽」页签：自动展示当前播放集在 Bangumi 的单集讨论与楼中楼回复。
+class PlayerEpisodeCommentsTab extends ConsumerStatefulWidget {
+  const PlayerEpisodeCommentsTab({
+    super.key,
+    required this.viewState,
+    required this.active,
+  });
+
+  final PlayerViewState viewState;
+  final bool active;
+
+  @override
+  ConsumerState<PlayerEpisodeCommentsTab> createState() =>
+      _PlayerEpisodeCommentsTabState();
+}
+
+class _PlayerEpisodeCommentsTabState
+    extends ConsumerState<PlayerEpisodeCommentsTab> {
+  bool _hasActivatedOnce = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) _hasActivatedOnce = true;
+  }
+
+  @override
+  void didUpdateWidget(covariant PlayerEpisodeCommentsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !_hasActivatedOnce) {
+      _hasActivatedOnce = true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vs = widget.viewState;
+    final path = vs.filePath;
+    if (path == null || path.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Text(
+            '打开番剧视频后，即可在此边看边刷 Bangumi 本集吐槽与楼中楼讨论',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.55,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 若已知精确 bgmEpisodeId 则立即后台预拉取；若是未绑定独立视频，待用户首次切到「吐槽」页签时再执行只读匹配拉取。
+    final shouldFetch =
+        _hasActivatedOnce || (vs.bgmEpisodeId != null && vs.bgmEpisodeId! > 0);
+    if (!shouldFetch) {
+      return const SizedBox.shrink();
+    }
+
+    final key = (
+      filePath: path,
+      bgmEpisodeId: vs.bgmEpisodeId,
+      bgmSubjectId: vs.bgmSubjectId,
+      subjectTitle: vs.subjectTitle,
+      episodeSort: vs.parsedEpisode,
+    );
+
+    final discussionAsync = ref.watch(_playerEpisodeDiscussionProvider(key));
+    return discussionAsync.when(
+      loading: () => const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox.square(
+              dimension: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.2),
+            ),
+            SizedBox(height: 10),
+            Text(
+              '正在定位并加载 Bangumi 本集吐槽…',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF6E5B5F)),
+            ),
+          ],
+        ),
+      ),
+      error: (_, _) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                '拉取 Bangumi 本集吐槽失败',
+                style: TextStyle(fontSize: 12.5, color: Color(0xFF6E5B5F)),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () =>
+                    ref.invalidate(_playerEpisodeDiscussionProvider(key)),
+                icon: const Icon(Icons.refresh_rounded, size: 15),
+                label: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      data: (resolved) {
+        if (resolved == null) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(
+                '未能从当前视频文件名匹配到对应的 Bangumi 章节\n可在「追番」或「本地」关联该目录以精确绑定',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.55,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 8, 4),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.forum_outlined,
+                    size: 16,
+                    color: BangumiTheme.primaryPink,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '本集吐槽（${resolved.comments.length} 楼）',
+                          style: const TextStyle(
+                            fontSize: 12.8,
+                            fontWeight: FontWeight.w700,
+                            color: BangumiTheme.onSakuraDark,
+                          ),
+                        ),
+                        Text(
+                          resolved.headerSummary,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF7B676B),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: '刷新本集吐槽',
+                    onPressed: () =>
+                        ref.invalidate(_playerEpisodeDiscussionProvider(key)),
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: '在浏览器打开 Bangumi 本集讨论页',
+                    onPressed: () =>
+                        ExternalUrlLauncher.openUrl(resolved.webUrl),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: resolved.comments.isEmpty
+                  ? const Center(
+                      child: Text(
+                        '本集暂无 Bangumi 吐槽记录',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF7B676B),
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+                      itemCount: resolved.comments.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final floor = resolved.comments[index];
+                        return _PlayerCommentFloorTile(comment: floor);
+                      },
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _PlayerCommentFloorTile extends StatefulWidget {
+  const _PlayerCommentFloorTile({required this.comment});
+
+  final BangumiEpisodeComment comment;
+
+  @override
+  State<_PlayerCommentFloorTile> createState() =>
+      _PlayerCommentFloorTileState();
+}
+
+class _PlayerCommentFloorTileState extends State<_PlayerCommentFloorTile> {
+  bool _showAllReplies = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.comment;
+    final replies = c.replies;
+    final visibleReplies = (_showAllReplies || replies.length <= 2)
+        ? replies
+        : replies.take(2).toList();
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: BangumiTheme.cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: BangumiTheme.divider),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                BangumiCommentAvatar(user: c.user, size: 24),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    c.user.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: BangumiTheme.sakuraSoft,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1.5,
+                    ),
+                    child: Text(
+                      c.floorLabel,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: BangumiTheme.primaryPink,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (c.createdAt > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 5),
+                child: Text(
+                  formatBangumiUnixSeconds(c.createdAt),
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: Color(0xFF8C787C),
+                  ),
+                ),
+              )
+            else
+              const SizedBox(height: 6),
+            if (c.isNormal && c.content.isNotEmpty)
+              BangumiBbcodeView(rawText: c.content, fontSize: 12.2)
+            else
+              const Text(
+                '（该楼层已折叠或删除）',
+                style: TextStyle(fontSize: 11.5, color: Color(0xFF9C898D)),
+              ),
+            if (replies.isNotEmpty) ...[
+              const SizedBox(height: 7),
+              DecoratedBox(
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFCF8F9),
+                  borderRadius: BorderRadius.all(Radius.circular(8)),
+                  border: Border(
+                    left: BorderSide(
+                      color: BangumiTheme.sakuraBorder,
+                      width: 2.5,
+                    ),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 6, 7, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var i = 0; i < visibleReplies.length; i++) ...[
+                        if (i > 0)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 4),
+                            child: Divider(height: 1),
+                          ),
+                        Text(
+                          '${visibleReplies[i].user.displayName}：',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: BangumiTheme.onSakuraDark,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        BangumiBbcodeView(
+                          rawText: visibleReplies[i].content,
+                          fontSize: 11.5,
+                        ),
+                      ],
+                      if (replies.length > 2)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: InkWell(
+                            onTap: () => setState(
+                              () => _showAllReplies = !_showAllReplies,
+                            ),
+                            child: Text(
+                              _showAllReplies
+                                  ? '收起回复'
+                                  : '展开全部 ${replies.length} 条回复',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: BangumiTheme.primaryPink,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

@@ -11,6 +11,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/player/local_sidecar_scanner.dart';
 import '../../../core/player/mpv_player_engine.dart';
+import '../../../core/player/playback_wakelock.dart';
 import '../../../core/player/player_engine.dart';
 import '../../../core/utils/episode_parser.dart';
 import '../../../core/utils/file_hash_util.dart';
@@ -18,6 +19,7 @@ import '../../bangumi/data/bangumi_repository.dart';
 import '../../bangumi/domain/bangumi_models.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
 import '../../settings/data/settings_repository.dart';
+import '../../settings/presentation/settings_controller.dart';
 
 class PlayerViewState {
   const PlayerViewState({
@@ -25,6 +27,7 @@ class PlayerViewState {
     this.fileName,
     this.subjectTitle,
     this.bgmSubjectId,
+    this.bgmEpisodeId,
     this.parsedEpisode,
     this.fileHash16mb,
     this.isHashing = false,
@@ -35,6 +38,8 @@ class PlayerViewState {
     this.prepStatusText,
     this.shaderPreset = ShaderPreset.off,
     this.interpolationMode = InterpolationMode.off,
+    this.hardwareDecodeMode = HardwareDecodeMode.autoSafe,
+    this.vapourSynthScriptPath = '',
     this.playlist = const [],
     this.subtitleTracks = const [PlayerSubtitleOption.off],
     this.activeSubtitleId = 'auto',
@@ -47,6 +52,7 @@ class PlayerViewState {
   final String? fileName;
   final String? subjectTitle;
   final int? bgmSubjectId;
+  final int? bgmEpisodeId;
   final double? parsedEpisode;
   final String? fileHash16mb;
   final bool isHashing;
@@ -60,6 +66,8 @@ class PlayerViewState {
 
   final ShaderPreset shaderPreset;
   final InterpolationMode interpolationMode;
+  final HardwareDecodeMode hardwareDecodeMode;
+  final String vapourSynthScriptPath;
   final List<LocalMediaFile> playlist;
   final List<PlayerSubtitleOption> subtitleTracks;
   final String activeSubtitleId;
@@ -67,6 +75,17 @@ class PlayerViewState {
   final bool isFullscreen;
   final String? syncStatusMessage;
   final String? errorMessage;
+
+  bool get hasActiveEnhancement =>
+      shaderPreset != ShaderPreset.off ||
+      interpolationMode != InterpolationMode.off;
+
+  String? get enhancementBadgeLabel {
+    final s = shaderPreset.shortBadge;
+    final i = interpolationMode.shortBadge;
+    if (s != null && i != null) return '$s+$i';
+    return s ?? i;
+  }
 
   int get currentPlaylistIndex {
     if (filePath == null || playlist.isEmpty) return -1;
@@ -95,6 +114,8 @@ class PlayerViewState {
     bool clearSubjectTitle = false,
     int? bgmSubjectId,
     bool clearBgmSubjectId = false,
+    int? bgmEpisodeId,
+    bool clearBgmEpisodeId = false,
     double? parsedEpisode,
     bool clearParsedEpisode = false,
     String? fileHash16mb,
@@ -108,6 +129,8 @@ class PlayerViewState {
     bool clearPrepStatus = false,
     ShaderPreset? shaderPreset,
     InterpolationMode? interpolationMode,
+    HardwareDecodeMode? hardwareDecodeMode,
+    String? vapourSynthScriptPath,
     List<LocalMediaFile>? playlist,
     List<PlayerSubtitleOption>? subtitleTracks,
     String? activeSubtitleId,
@@ -124,6 +147,8 @@ class PlayerViewState {
           clearSubjectTitle ? null : (subjectTitle ?? this.subjectTitle),
       bgmSubjectId:
           clearBgmSubjectId ? null : (bgmSubjectId ?? this.bgmSubjectId),
+      bgmEpisodeId:
+          clearBgmEpisodeId ? null : (bgmEpisodeId ?? this.bgmEpisodeId),
       parsedEpisode:
           clearParsedEpisode ? null : (parsedEpisode ?? this.parsedEpisode),
       fileHash16mb:
@@ -137,6 +162,9 @@ class PlayerViewState {
           clearPrepStatus ? null : (prepStatusText ?? this.prepStatusText),
       shaderPreset: shaderPreset ?? this.shaderPreset,
       interpolationMode: interpolationMode ?? this.interpolationMode,
+      hardwareDecodeMode: hardwareDecodeMode ?? this.hardwareDecodeMode,
+      vapourSynthScriptPath:
+          vapourSynthScriptPath ?? this.vapourSynthScriptPath,
       playlist: playlist ?? this.playlist,
       subtitleTracks: subtitleTracks ?? this.subtitleTracks,
       activeSubtitleId: activeSubtitleId ?? this.activeSubtitleId,
@@ -162,22 +190,102 @@ class PlayerController extends Notifier<PlayerViewState> {
   PlayerEngine get _engine => ref.read(playerEngineProvider);
 
   StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<bool>? _playingSub;
   StreamSubscription<List<PlayerSubtitleOption>>? _subtitleTracksSub;
   StreamSubscription<String>? _activeSubtitleSub;
+  ListenerId? _windowFullscreenListenerId;
   DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
   bool _syncAttemptedForCurrentFile = false;
   int _openSessionId = 0;
   bool _userSkippedPrep = false;
   bool _pausedByExit = false;
+  bool _enhancementPrefsLoaded = false;
+  bool _disposed = false;
 
   @override
   PlayerViewState build() {
+    _disposed = false;
+    final wakelock = ref.read(playbackWakelockProvider);
+    _attachPlayingWakelockWatcher(wakelock);
+    _attachNativeFullscreenWatcher();
     ref.onDispose(() {
+      _disposed = true;
       _positionSub?.cancel();
+      _playingSub?.cancel();
       _subtitleTracksSub?.cancel();
       _activeSubtitleSub?.cancel();
+      _detachNativeFullscreenWatcher();
+      unawaited(wakelock.setPlaying(false));
     });
+    unawaited(_ensureEnhancementPrefsLoaded());
     return const PlayerViewState();
+  }
+
+  void _attachPlayingWakelockWatcher(PlaybackWakelockManager wakelock) {
+    _playingSub?.cancel();
+    try {
+      if (_engine.isPlaying) {
+        unawaited(wakelock.setPlaying(true));
+      }
+      _playingSub = _engine.playingStream.listen((playing) {
+        if (_disposed) return;
+        unawaited(wakelock.setPlaying(playing));
+      });
+    } catch (_) {}
+  }
+
+  void _attachNativeFullscreenWatcher() {
+    if (kIsWeb ||
+        !(Platform.isMacOS || Platform.isWindows || Platform.isLinux) ||
+        Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+    try {
+      final window = WindowManager.instance.getCurrent();
+      if (window == null) return;
+      _windowFullscreenListenerId = window.addListener((event) {
+        if (_disposed) return;
+        if (event is WindowEnteredFullScreenEvent && !state.isFullscreen) {
+          state = state.copyWith(isFullscreen: true);
+        } else if (event is WindowExitedFullScreenEvent &&
+            state.isFullscreen) {
+          state = state.copyWith(isFullscreen: false);
+        }
+      });
+    } catch (_) {}
+  }
+
+  void _detachNativeFullscreenWatcher() {
+    final id = _windowFullscreenListenerId;
+    if (id == null) return;
+    _windowFullscreenListenerId = null;
+    try {
+      WindowManager.instance.getCurrent()?.removeListener(id);
+    } catch (_) {}
+  }
+
+  Future<void> _ensureEnhancementPrefsLoaded() async {
+    if (_enhancementPrefsLoaded || _disposed) return;
+    try {
+      final cfg = await ref
+          .read(settingsRepositoryProvider)
+          .loadVideoEnhancementConfig();
+      if (_disposed || _enhancementPrefsLoaded) return;
+      _enhancementPrefsLoaded = true;
+      if (cfg.shaderPreset != state.shaderPreset ||
+          cfg.interpolationMode != state.interpolationMode ||
+          cfg.hardwareDecodeMode != state.hardwareDecodeMode ||
+          cfg.vapourSynthScriptPath != state.vapourSynthScriptPath) {
+        state = state.copyWith(
+          shaderPreset: cfg.shaderPreset,
+          interpolationMode: cfg.interpolationMode,
+          hardwareDecodeMode: cfg.hardwareDecodeMode,
+          vapourSynthScriptPath: cfg.vapourSynthScriptPath,
+        );
+      }
+    } catch (_) {
+      _enhancementPrefsLoaded = true;
+    }
   }
 
   static bool isSupportedVideoFile(String filePath) {
@@ -253,8 +361,17 @@ class PlayerController extends Notifier<PlayerViewState> {
   }
 
   /// 查询当前视频所属番剧的标题与同番剧/同目录选集列表，用于播放页右侧「选集」工作台。
-  Future<({String? subjectTitle, int? bgmSubjectId, double? episodeSort, List<LocalMediaFile> playlist})>
-      _loadContextAndPlaylist(String filePath, double? fallbackEpisode) async {
+  Future<
+      ({
+        String? subjectTitle,
+        int? bgmSubjectId,
+        int? bgmEpisodeId,
+        double? episodeSort,
+        List<LocalMediaFile> playlist,
+      })> _loadContextAndPlaylist(
+    String filePath,
+    double? fallbackEpisode,
+  ) async {
     try {
       final db = ref.read(appDatabaseProvider);
       final current = await (db.select(db.localMediaFiles)
@@ -296,6 +413,7 @@ class PlayerController extends Notifier<PlayerViewState> {
       return (
         subjectTitle: subjectTitle,
         bgmSubjectId: bgmSubjectId,
+        bgmEpisodeId: current?.bgmEpisodeId,
         episodeSort: current?.episodeSort ?? fallbackEpisode,
         playlist: List<LocalMediaFile>.unmodifiable(siblings),
       );
@@ -303,6 +421,7 @@ class PlayerController extends Notifier<PlayerViewState> {
       return (
         subjectTitle: null,
         bgmSubjectId: null,
+        bgmEpisodeId: null,
         episodeSort: fallbackEpisode,
         playlist: const <LocalMediaFile>[],
       );
@@ -315,6 +434,9 @@ class PlayerController extends Notifier<PlayerViewState> {
     _pausedByExit = false;
 
     await saveCurrentPlaybackPosition();
+    if (session != _openSessionId) return;
+
+    await _ensureEnhancementPrefsLoaded();
     if (session != _openSessionId) return;
 
     final fileName = p.basename(filePath);
@@ -353,6 +475,8 @@ class PlayerController extends Notifier<PlayerViewState> {
       clearSubjectTitle: contextInfo.subjectTitle == null,
       bgmSubjectId: contextInfo.bgmSubjectId,
       clearBgmSubjectId: contextInfo.bgmSubjectId == null,
+      bgmEpisodeId: contextInfo.bgmEpisodeId,
+      clearBgmEpisodeId: contextInfo.bgmEpisodeId == null,
       parsedEpisode: effectiveEpisode,
       clearParsedEpisode: effectiveEpisode == null,
       playlist: contextInfo.playlist,
@@ -367,7 +491,18 @@ class PlayerController extends Notifier<PlayerViewState> {
       clearError: true,
     );
 
-    // 阶段 1：以暂停模式打开媒体流，预解码首帧并定位至续播位置
+    // 阶段 1：预先同步画质增强偏好至引擎，再以暂停模式打开媒体流定位至续播位置（避免首帧先分配 1080p 再切 4K 产生冗余缓冲）
+    try {
+      await _engine.applyHardwareDecode(state.hardwareDecodeMode);
+      await _engine.applyShaderPreset(state.shaderPreset);
+      await _engine.applyInterpolation(
+        state.interpolationMode,
+        customVfScript: state.vapourSynthScriptPath.trim().isEmpty
+            ? null
+            : state.vapourSynthScriptPath.trim(),
+      );
+    } catch (_) {}
+
     try {
       await _engine.open(
         filePath,
@@ -407,23 +542,6 @@ class PlayerController extends Notifier<PlayerViewState> {
 
     state = state.copyWith(
       mediaReady: true,
-      prepStatusText: '正在初始化画质增强管线…',
-    );
-
-    // 阶段 2：挂载超分着色器与补帧预设（M4 画质增强统一在此阶段就绪）
-    try {
-      if (state.shaderPreset != ShaderPreset.off) {
-        await _engine.applyShaderPreset(state.shaderPreset);
-      }
-      if (state.interpolationMode != InterpolationMode.off) {
-        await _engine.applyInterpolation(state.interpolationMode);
-      }
-    } catch (_) {
-      // 着色器或滤镜降级不阻塞主播放流程。
-    }
-    if (session != _openSessionId) return;
-
-    state = state.copyWith(
       enhancementReady: true,
       prepStatusText: '正在匹配并装载多源弹幕池…',
     );
@@ -510,7 +628,7 @@ class PlayerController extends Notifier<PlayerViewState> {
     await _engine.play();
   }
 
-  /// 离开播放页（点返回或切换到左侧导航其它栏目）时显式暂停并保存进度，防止后台误点格子。
+  /// 离开播放页（点返回或切换到左侧导航其它栏目）时显式暂停、保存进度并休眠释放 GPU 视频显存，防止后台常驻占用与误点格子。
   Future<void> pauseForNavigationExit() async {
     _pausedByExit = true;
     if (state.isPreparing) {
@@ -519,18 +637,99 @@ class PlayerController extends Notifier<PlayerViewState> {
     if (_engine.isPlaying) {
       await _engine.pause();
     }
+    await ref.read(playbackWakelockProvider).setPlaying(false);
     await saveCurrentPlaybackPosition();
+    try {
+      await _engine.hibernate();
+    } on UnimplementedError catch (_) {
+      // 兼容单元测试中的轻量 FakeEngine 替身
+    }
     await exitFullscreen();
   }
 
-  Future<void> setShaderPreset(ShaderPreset preset) async {
-    state = state.copyWith(shaderPreset: preset);
-    await _engine.applyShaderPreset(preset);
+  VideoEnhancementConfig _currentEnhancementConfig() {
+    return VideoEnhancementConfig(
+      shaderPreset: state.shaderPreset,
+      interpolationMode: state.interpolationMode,
+      hardwareDecodeMode: state.hardwareDecodeMode,
+      vapourSynthScriptPath: state.vapourSynthScriptPath,
+    );
   }
 
-  Future<void> setInterpolationMode(InterpolationMode mode) async {
+  Future<void> setShaderPreset(
+    ShaderPreset preset, {
+    bool persist = true,
+  }) async {
+    _enhancementPrefsLoaded = true;
+    state = state.copyWith(shaderPreset: preset);
+    try {
+      await _engine.applyShaderPreset(preset);
+    } catch (_) {}
+    if (persist) {
+      try {
+        await ref
+            .read(videoEnhancementConfigProvider.notifier)
+            .save(_currentEnhancementConfig());
+      } catch (_) {}
+    }
+  }
+
+  Future<void> setInterpolationMode(
+    InterpolationMode mode, {
+    bool persist = true,
+  }) async {
+    _enhancementPrefsLoaded = true;
     state = state.copyWith(interpolationMode: mode);
-    await _engine.applyInterpolation(mode);
+    try {
+      await _engine.applyInterpolation(
+        mode,
+        customVfScript: state.vapourSynthScriptPath.trim().isEmpty
+            ? null
+            : state.vapourSynthScriptPath.trim(),
+      );
+    } catch (_) {}
+    if (persist) {
+      try {
+        await ref
+            .read(videoEnhancementConfigProvider.notifier)
+            .save(_currentEnhancementConfig());
+      } catch (_) {}
+    }
+  }
+
+  Future<void> applyVideoEnhancementConfig(
+    VideoEnhancementConfig config,
+  ) async {
+    _enhancementPrefsLoaded = true;
+    final prevHwdec = state.hardwareDecodeMode;
+    final prevShader = state.shaderPreset;
+    final prevInterp = state.interpolationMode;
+    final prevVpy = state.vapourSynthScriptPath;
+
+    state = state.copyWith(
+      shaderPreset: config.shaderPreset,
+      interpolationMode: config.interpolationMode,
+      hardwareDecodeMode: config.hardwareDecodeMode,
+      vapourSynthScriptPath: config.vapourSynthScriptPath,
+    );
+
+    try {
+      if (prevHwdec != config.hardwareDecodeMode) {
+        await _engine.applyHardwareDecode(config.hardwareDecodeMode);
+      }
+      if (prevShader != config.shaderPreset) {
+        await _engine.applyShaderPreset(config.shaderPreset);
+      }
+      if (prevInterp != config.interpolationMode ||
+          prevVpy != config.vapourSynthScriptPath) {
+        await _engine.applyInterpolation(
+          config.interpolationMode,
+          customVfScript: config.vapourSynthScriptPath.trim().isEmpty
+              ? null
+              : config.vapourSynthScriptPath.trim(),
+        );
+      }
+    } catch (_) {}
   }
 
   Future<void> playPreviousEpisode() async {

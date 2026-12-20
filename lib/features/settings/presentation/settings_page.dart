@@ -2,15 +2,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/dandan_auth_interceptor.dart';
+import '../../../core/player/mpv_player_engine.dart';
+import '../../../core/player/player_engine.dart';
+import '../../../core/player/vapoursynth_manager.dart';
 import '../../../core/utils/external_url_launcher.dart';
 import '../../bangumi/data/bangumi_api_service.dart';
 import '../../bangumi/data/bangumi_repository.dart';
 import '../../bangumi/data/bangumi_subject_detail_service.dart';
 import '../../danmaku/data/dandan_api_service.dart';
+import '../../player/presentation/player_controller.dart';
 import '../data/settings_repository.dart';
 import 'settings_controller.dart';
 
@@ -26,18 +31,40 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _appSecretController = TextEditingController();
   final _proxyUrlController = TextEditingController();
   final _bangumiPatController = TextEditingController();
+  final _vapourSynthPathController = TextEditingController();
 
   bool _skipSignatureOnProxy = true;
   bool _obscureSecret = true;
   bool _obscurePat = true;
   bool _dandanInitialized = false;
   bool _bangumiInitialized = false;
+  bool _enhancementInitialized = false;
   double _syncThreshold = AppConstants.defaultSyncThreshold;
+
+  ShaderPreset _shaderPreset = ShaderPreset.off;
+  InterpolationMode _interpolationMode = InterpolationMode.off;
+  HardwareDecodeMode _hardwareDecodeMode = HardwareDecodeMode.autoSafe;
 
   bool _isTestingBangumi = false;
   String? _bangumiTestResult;
   bool _isTestingDandan = false;
   String? _dandanTestResult;
+  VapourSynthEnvironment? _vsEnv;
+
+  @override
+  void initState() {
+    super.initState();
+    _probeVapourSynthEnv();
+  }
+
+  Future<void> _probeVapourSynthEnv() async {
+    try {
+      final env = await VapourSynthManager.detectEnvironment();
+      if (mounted) {
+        setState(() => _vsEnv = env);
+      }
+    } catch (_) {}
+  }
 
   @override
   void reassemble() {
@@ -86,6 +113,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _appSecretController.dispose();
     _proxyUrlController.dispose();
     _bangumiPatController.dispose();
+    _vapourSynthPathController.dispose();
     super.dispose();
   }
 
@@ -103,6 +131,50 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _bangumiPatController.text = config.personalAccessToken;
     _syncThreshold = config.syncThreshold;
     _bangumiInitialized = true;
+  }
+
+  void _syncEnhancementConfig(VideoEnhancementConfig config) {
+    if (_enhancementInitialized) return;
+    _shaderPreset = config.shaderPreset;
+    _interpolationMode = config.interpolationMode;
+    _hardwareDecodeMode = config.hardwareDecodeMode;
+    _vapourSynthPathController.text = config.vapourSynthScriptPath;
+    _enhancementInitialized = true;
+  }
+
+  Future<void> _saveEnhancementConfig({bool resetToDefault = false}) async {
+    if (resetToDefault) {
+      setState(() {
+        _shaderPreset = ShaderPreset.off;
+        _interpolationMode = InterpolationMode.off;
+        _hardwareDecodeMode = HardwareDecodeMode.autoSafe;
+        _vapourSynthPathController.clear();
+      });
+    }
+    final config = VideoEnhancementConfig(
+      shaderPreset: _shaderPreset,
+      interpolationMode: _interpolationMode,
+      hardwareDecodeMode: _hardwareDecodeMode,
+      vapourSynthScriptPath: _vapourSynthPathController.text.trim(),
+    );
+    try {
+      await ref.read(videoEnhancementConfigProvider.notifier).save(config);
+      await ref
+          .read(playerControllerProvider.notifier)
+          .applyVideoEnhancementConfig(config);
+      if (mounted) {
+        _showToast(
+          resetToDefault
+              ? '画质增强已恢复默认（超分与补帧均关闭）'
+              : '画质增强与解码配置已保存生效',
+          type: BangumiToastType.success,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        _showToast('保存画质增强配置失败：$e', type: BangumiToastType.error);
+      }
+    }
   }
 
   Future<bool> _saveDandanConfig({bool showSuccessSnackBar = true}) async {
@@ -216,8 +288,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Widget build(BuildContext context) {
     final dandanAsync = ref.watch(dandanAuthConfigProvider);
     final bangumiAsync = ref.watch(bangumiSettingsProvider);
+    final enhancementAsync = ref.watch(videoEnhancementConfigProvider);
     dandanAsync.whenData(_syncDandanConfig);
     bangumiAsync.whenData(_syncBangumiConfig);
+    enhancementAsync.whenData(_syncEnhancementConfig);
+    final detectedRefreshRate = MpvPlayerEngine.resolveDisplayRefreshRate();
+    final targetInterpFps =
+        MpvPlayerEngine.computeEffectiveInterpolationFps(detectedRefreshRate);
 
     return Scaffold(
       appBar: AppBar(
@@ -521,11 +598,257 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
           const SizedBox(height: 16),
-          const ListTile(
-            leading: Icon(Icons.auto_fix_high_outlined),
-            title: Text('画质增强（Anime4K / 补帧）'),
-            subtitle: Text('将在 M4 接入 GLSL 超分预设与 mpv 平滑模式'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.auto_fix_high_rounded),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '画质增强与解码（Anime4K / 平滑补帧）',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      if (detectedRefreshRate > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: BangumiTheme.sakuraSoft,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: BangumiTheme.sakuraBorder,
+                            ),
+                          ),
+                          child: Text(
+                            (detectedRefreshRate - targetInterpFps).abs() >= 1.0
+                                ? '屏幕 ${detectedRefreshRate.toStringAsFixed(0)}Hz · 补帧 ${targetInterpFps.toStringAsFixed(0)}fps'
+                                : '当前屏幕 ${detectedRefreshRate.toStringAsFixed(0)}Hz',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: BangumiTheme.onSakuraDark,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '默认均保持关闭，按需手动开启；播放过程中也可随时点击播放器底部控制栏的「画质」胶囊零中断实时热切换。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Anime4K 实时超分预设（内置 v4.0.1 GLSL）',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _shaderPreset.subtitle,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      PopupMenuButton<ShaderPreset>(
+                        tooltip: '选择默认 Anime4K 超分预设',
+                        onSelected: (value) {
+                          setState(() => _shaderPreset = value);
+                        },
+                        itemBuilder: (context) => [
+                          for (final preset in ShaderPreset.values)
+                            BangumiPopupItem<ShaderPreset>(
+                              value: preset,
+                              label: preset.label,
+                              checked: _shaderPreset == preset,
+                              leadingIcon: preset == ShaderPreset.off
+                                  ? Icons.auto_fix_off_rounded
+                                  : Icons.hd_rounded,
+                            ),
+                        ],
+                        child: BangumiDropdownPill(
+                          label: _shaderPreset.label,
+                          icon: _shaderPreset == ShaderPreset.off
+                              ? Icons.auto_fix_off_rounded
+                              : Icons.hd_rounded,
+                          highlighted: _shaderPreset != ShaderPreset.off,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 28),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '跨平台真运动补帧（VapourSynth MVTools / RIFE · 锁死音频主时钟）',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _interpolationMode.subtitle,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            if (_vsEnv != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                _vsEnv!.hasMvtools
+                                    ? '本机补帧运行时：MVTools 动漫光流已就绪${_vsEnv!.hasRife ? ' · RIFE Vulkan 已就绪' : ''}'
+                                    : '本机补帧运行时未就绪：${_vsEnv!.setupHint}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: _vsEnv!.hasMvtools
+                                      ? BangumiTheme.successText
+                                      : Colors.orange.shade800,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      PopupMenuButton<InterpolationMode>(
+                        tooltip: '选择默认帧率补帧模式',
+                        onSelected: (value) {
+                          setState(() => _interpolationMode = value);
+                        },
+                        itemBuilder: (context) => [
+                          for (final mode in InterpolationMode.values)
+                            BangumiPopupItem<InterpolationMode>(
+                              value: mode,
+                              label: mode.label,
+                              checked: _interpolationMode == mode,
+                              leadingIcon: mode == InterpolationMode.off
+                                  ? Icons.motion_photos_off_outlined
+                                  : Icons.motion_photos_on_rounded,
+                            ),
+                        ],
+                        child: BangumiDropdownPill(
+                          label: _interpolationMode.label,
+                          icon: _interpolationMode == InterpolationMode.off
+                              ? Icons.motion_photos_off_outlined
+                              : Icons.motion_photos_on_rounded,
+                          highlighted:
+                              _interpolationMode != InterpolationMode.off,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_interpolationMode ==
+                      InterpolationMode.vapourSynthRife) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _vapourSynthPathController,
+                      decoration: const InputDecoration(
+                        labelText: 'VapourSynth RIFE 脚本路径（.vpy）',
+                        hintText: '/path/to/rife_2x.vpy（需本地编译带 vapoursynth 的 libmpv）',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const Divider(height: 28),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '视频硬件解码策略（hwdec）',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _hardwareDecodeMode.subtitle,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      PopupMenuButton<HardwareDecodeMode>(
+                        tooltip: '选择硬件解码策略',
+                        onSelected: (value) {
+                          setState(() => _hardwareDecodeMode = value);
+                        },
+                        itemBuilder: (context) => [
+                          for (final mode in HardwareDecodeMode.values)
+                            BangumiPopupItem<HardwareDecodeMode>(
+                              value: mode,
+                              label: mode.label,
+                              checked: _hardwareDecodeMode == mode,
+                              leadingIcon: Icons.memory_rounded,
+                            ),
+                        ],
+                        child: BangumiDropdownPill(
+                          label: _hardwareDecodeMode.label,
+                          icon: Icons.memory_rounded,
+                          highlighted:
+                              _hardwareDecodeMode != HardwareDecodeMode.autoSafe,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: enhancementAsync.isLoading
+                            ? null
+                            : () => _saveEnhancementConfig(
+                                  resetToDefault: true,
+                                ),
+                        icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                        label: const Text('恢复默认（全部关闭）'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: enhancementAsync.isLoading
+                            ? null
+                            : _saveEnhancementConfig,
+                        icon: const Icon(Icons.save_outlined),
+                        label: const Text('保存画质配置'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
+          const SizedBox(height: 12),
           const ListTile(
             leading: Icon(Icons.info_outline_rounded),
             title: Text('${AppConstants.appName} v${AppConstants.appVersion}'),

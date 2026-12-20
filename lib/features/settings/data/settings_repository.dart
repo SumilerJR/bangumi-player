@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/dandan_auth_interceptor.dart';
+import '../../../core/player/player_engine.dart';
 
 class SettingsKeys {
   const SettingsKeys._();
@@ -20,6 +21,40 @@ class SettingsKeys {
 
   static const bangumiPat = 'bangumi_pat';
   static const syncThreshold = 'bangumi_sync_threshold';
+
+  static const videoShaderPreset = 'video_shader_preset';
+  static const videoInterpolationMode = 'video_interpolation_mode';
+  static const videoHwdecMode = 'video_hwdec_mode';
+  static const videoVapourSynthPath = 'video_vapoursynth_path';
+}
+
+class VideoEnhancementConfig {
+  const VideoEnhancementConfig({
+    this.shaderPreset = ShaderPreset.off,
+    this.interpolationMode = InterpolationMode.off,
+    this.hardwareDecodeMode = HardwareDecodeMode.autoSafe,
+    this.vapourSynthScriptPath = '',
+  });
+
+  final ShaderPreset shaderPreset;
+  final InterpolationMode interpolationMode;
+  final HardwareDecodeMode hardwareDecodeMode;
+  final String vapourSynthScriptPath;
+
+  VideoEnhancementConfig copyWith({
+    ShaderPreset? shaderPreset,
+    InterpolationMode? interpolationMode,
+    HardwareDecodeMode? hardwareDecodeMode,
+    String? vapourSynthScriptPath,
+  }) {
+    return VideoEnhancementConfig(
+      shaderPreset: shaderPreset ?? this.shaderPreset,
+      interpolationMode: interpolationMode ?? this.interpolationMode,
+      hardwareDecodeMode: hardwareDecodeMode ?? this.hardwareDecodeMode,
+      vapourSynthScriptPath:
+          vapourSynthScriptPath ?? this.vapourSynthScriptPath,
+    );
+  }
 }
 
 class BangumiSettingsConfig {
@@ -184,6 +219,68 @@ class SettingsRepository {
       SettingsKeys.syncThreshold,
       config.syncThreshold.clamp(0.5, 0.98).toStringAsFixed(2),
     );
+  }
+
+  Future<File> _videoEnhancementFile() async {
+    final dir = await _supportDirProvider();
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return File(p.join(dir.path, 'video_enhancement.json'));
+  }
+
+  /// 画质增强偏好属于非敏感 UI 配置，直接异步读写独立 JSON 文件：
+  /// 彻底避免播放中点击热切换时触发 macOS 钥匙串 `SecItemCopyMatching` IPC 与 `chmod` 子进程阻塞主线程。
+  Future<VideoEnhancementConfig> loadVideoEnhancementConfig() async {
+    String? shaderRaw;
+    String? interpRaw;
+    String? hwdecRaw;
+    String vpyPath = '';
+
+    try {
+      final file = await _videoEnhancementFile();
+      if (file.existsSync()) {
+        final raw = await file.readAsString();
+        if (raw.trim().isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            shaderRaw = decoded[SettingsKeys.videoShaderPreset] as String?;
+            interpRaw =
+                decoded[SettingsKeys.videoInterpolationMode] as String?;
+            hwdecRaw = decoded[SettingsKeys.videoHwdecMode] as String?;
+            vpyPath =
+                (decoded[SettingsKeys.videoVapourSynthPath] as String?) ?? '';
+          }
+        }
+      } else {
+        // 兼容迁移旧版曾写入 local_credentials.json 的画质字段（不触发钥匙串 IPC）
+        final legacy = await _readFallbackMap();
+        shaderRaw = legacy[SettingsKeys.videoShaderPreset];
+        interpRaw = legacy[SettingsKeys.videoInterpolationMode];
+        hwdecRaw = legacy[SettingsKeys.videoHwdecMode];
+        vpyPath = legacy[SettingsKeys.videoVapourSynthPath] ?? '';
+      }
+    } catch (_) {}
+
+    return VideoEnhancementConfig(
+      shaderPreset: ShaderPreset.fromName(shaderRaw),
+      interpolationMode: InterpolationMode.fromName(interpRaw),
+      hardwareDecodeMode: HardwareDecodeMode.fromName(hwdecRaw),
+      vapourSynthScriptPath: vpyPath,
+    );
+  }
+
+  Future<void> saveVideoEnhancementConfig(VideoEnhancementConfig config) async {
+    try {
+      final file = await _videoEnhancementFile();
+      final payload = <String, String>{
+        SettingsKeys.videoShaderPreset: config.shaderPreset.name,
+        SettingsKeys.videoInterpolationMode: config.interpolationMode.name,
+        SettingsKeys.videoHwdecMode: config.hardwareDecodeMode.name,
+        SettingsKeys.videoVapourSynthPath: config.vapourSynthScriptPath.trim(),
+      };
+      await file.writeAsString(jsonEncode(payload), flush: true);
+    } catch (_) {}
   }
 }
 

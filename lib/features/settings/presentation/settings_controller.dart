@@ -48,3 +48,28 @@ class BangumiSettingsNotifier extends AsyncNotifier<BangumiSettingsConfig> {
     }
   }
 }
+
+final videoEnhancementConfigProvider =
+    AsyncNotifierProvider<VideoEnhancementNotifier, VideoEnhancementConfig>(
+  VideoEnhancementNotifier.new,
+);
+
+class VideoEnhancementNotifier extends AsyncNotifier<VideoEnhancementConfig> {
+  @override
+  Future<VideoEnhancementConfig> build() {
+    return ref.read(settingsRepositoryProvider).loadVideoEnhancementConfig();
+  }
+
+  Future<void> save(VideoEnhancementConfig config) async {
+    state = const AsyncLoading();
+    try {
+      await ref
+          .read(settingsRepositoryProvider)
+          .saveVideoEnhancementConfig(config);
+      state = AsyncData(config);
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      rethrow;
+    }
+  }
+}
