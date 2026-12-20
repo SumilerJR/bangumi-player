@@ -27,16 +27,19 @@ class BangumiUser {
   }
 }
 
-/// Bangumi (`lain.bgm.tv`) 封面地址安全清洗与全局统一高清（`large`）解析工具。
+/// Bangumi (`lain.bgm.tv`) 封面地址安全清洗与全局统一 `medium`（800 宽高清）解析工具。
 ///
-/// 统一所有列表页（我的追番、每日放送、季度索引、本地媒体库）与番剧详情页共用
-/// 同一套高清 `large` 图源（`https://lain.bgm.tv/pic/cover/l/...`）：
-/// 1. 消除旧版 `/calendar` 中 `common` 仅 150px 导致的模糊发虚；
-/// 2. 列表页与详情页命中完全一致的 `NetworkImage` 缓存键，点进详情页零闪烁秒开。
+/// 设计取舍：
+/// - `v0` 接口的 `medium`（`https://lain.bgm.tv/r/800/pic/cover/l/...`，约 `800×1130`、150~220 KB）
+///   在桌面端 2x Retina 屏幕上已具备 2 倍以上超采样清晰度，同时网络体积仅为 `large` 原图的 1/5，
+///   解码后单张位图约 3.4 MiB，无需客户端二次 `ResizeImage` 降采样即可在内存缓存近百张；
+/// - 针对旧版 `/calendar` 接口返回的旧缩略图路径（`/pic/cover/m/...` 仅 100px、`/c/...` 仅 150px）
+///   以及 `large` 原图路径（`/pic/cover/l/...`），统一规范化为 `/r/800/pic/cover/l/...`，
+///   确保每日放送、季度索引、我的追番、本地媒体库与番剧详情页命中完全一致的 URL 与内存缓存键。
 abstract final class BangumiCoverUrl {
-  static const List<String> hdSizeOrder = [
-    'large',
+  static const List<String> mediumSizeOrder = [
     'medium',
+    'large',
     'common',
     'small',
     'grid',
@@ -45,15 +48,20 @@ abstract final class BangumiCoverUrl {
   static String? fromImages(
     Object? images, {
     Object? fallbackSingleUrl,
-    List<String> order = hdSizeOrder,
+    List<String> order = mediumSizeOrder,
+    bool normalizeCoverToMedium = true,
   }) {
     if (images is Map) {
       for (final key in order) {
         final resolved = sanitizeSingle(images[key]);
-        if (resolved != null) return resolved;
+        if (resolved != null) {
+          return normalizeCoverToMedium ? upgradeToMedium(resolved) : resolved;
+        }
       }
     }
-    return sanitizeSingle(fallbackSingleUrl);
+    final fallback = sanitizeSingle(fallbackSingleUrl);
+    if (fallback == null) return null;
+    return normalizeCoverToMedium ? upgradeToMedium(fallback) : fallback;
   }
 
   static String? sanitizeSingle(Object? rawUrl) {
@@ -72,24 +80,16 @@ abstract final class BangumiCoverUrl {
     return uri.replace(scheme: 'https').toString();
   }
 
-  /// 将本地数据库历史入库时可能缓存的缩略图（`/r/400/pic/cover/l/...` 或 `/pic/cover/c/...`）
-  /// 无损升级为官方原图高清路径 `/pic/cover/l/...`。
-  static String? upgradeCachedToHd(String? rawUrl) {
+  /// 将任意合法的 Bangumi 番剧封面路径（`/pic/cover/{l|c|m|s|g}/...` 或 `/r/{w}/pic/cover/l/...`）
+  /// 统一规范化为 CDN `800` 宽 `medium` 路径 `/r/800/pic/cover/l/...`；非封面路径（如角色头像 `/pic/crt/`）原样保留。
+  static String? upgradeToMedium(String? rawUrl) {
     final valid = sanitizeSingle(rawUrl);
     if (valid == null) return null;
     final uri = Uri.parse(valid);
-    var path = uri.path;
-    final resizedPrefix = RegExp(r'^/r/\d+(/pic/cover/l/.+)$').firstMatch(path);
-    if (resizedPrefix != null) {
-      path = resizedPrefix.group(1)!;
-    } else {
-      final legacyThumb =
-          RegExp(r'^/pic/cover/[cmsg](/[^/]+/.+)$').firstMatch(path);
-      if (legacyThumb != null) {
-        path = '/pic/cover/l${legacyThumb.group(1)!}';
-      }
-    }
-    return uri.replace(path: path).toString();
+    final match =
+        RegExp(r'^(?:/r/\d+)?/pic/cover/[lcmsg](/.*)$').firstMatch(uri.path);
+    if (match == null) return valid;
+    return uri.replace(path: '/r/800/pic/cover/l${match.group(1)!}').toString();
   }
 }
 

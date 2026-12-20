@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/bangumi_theme.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/network/bangumi_image_cache.dart';
 import '../../bangumi/data/bangumi_collection_service.dart';
 import '../../bangumi/domain/bangumi_models.dart';
 import '../../bangumi/presentation/subject_detail_page.dart';
@@ -58,7 +59,7 @@ class SeasonalAnimeCard extends StatelessWidget {
       subjectId: item.subjectId,
       title: item.title,
       originalTitle: item.originalTitle,
-      coverUrl: BangumiCoverUrl.upgradeCachedToHd(item.coverUrl),
+      coverUrl: BangumiCoverUrl.upgradeToMedium(item.coverUrl),
       summary: item.summary,
       watched: watched,
       total: item.totalEpisodes,
@@ -73,7 +74,7 @@ class SeasonalAnimeCard extends StatelessWidget {
     final linkedCount = localFiles?.length ?? 0;
     final hasLocal = linkedCount > 0;
     final statusBadge = BangumiTheme.collectionBadgeOf(collectionType);
-    final hdCoverUrl = BangumiCoverUrl.upgradeCachedToHd(item.coverUrl);
+    final hdCoverUrl = BangumiCoverUrl.upgradeToMedium(item.coverUrl);
 
     final topBadge = (item.rank != null && item.rank! <= 3000)
         ? '#${item.rank}'
@@ -337,19 +338,12 @@ class _SeasonCover extends StatelessWidget {
         ),
       ),
     );
-    final url = coverUrl;
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
-      child: url == null
-          ? fallback
-          : Image.network(
-              url,
-              fit: BoxFit.cover,
-              excludeFromSemantics: true,
-              frameBuilder: (_, child, frame, _) =>
-                  frame == null ? fallback : child,
-              errorBuilder: (_, _, _) => fallback,
-            ),
+      child: BangumiCachedImage(
+        url: coverUrl,
+        fallback: fallback,
+      ),
     );
   }
 }

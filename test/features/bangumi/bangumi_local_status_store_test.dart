@@ -19,21 +19,21 @@ void main() {
     await db.close();
   });
 
-  test('BangumiCoverUrl.upgradeCachedToHd 将历史缩略图统一无损升级为 large 高清地址', () {
+  test('BangumiCoverUrl.upgradeToMedium 将原图与历史缩略图统一规范化为 r/800 medium 地址', () {
     expect(
-      BangumiCoverUrl.upgradeCachedToHd(
+      BangumiCoverUrl.upgradeToMedium(
         'http://lain.bgm.tv/r/400/pic/cover/l/75/c1/431767_bX7FZ.jpg',
       ),
-      'https://lain.bgm.tv/pic/cover/l/75/c1/431767_bX7FZ.jpg',
+      'https://lain.bgm.tv/r/800/pic/cover/l/75/c1/431767_bX7FZ.jpg',
     );
     expect(
-      BangumiCoverUrl.upgradeCachedToHd(
+      BangumiCoverUrl.upgradeToMedium(
         'http://lain.bgm.tv/pic/cover/c/1c/b4/390200_Z9jPp.jpg',
       ),
-      'https://lain.bgm.tv/pic/cover/l/1c/b4/390200_Z9jPp.jpg',
+      'https://lain.bgm.tv/r/800/pic/cover/l/1c/b4/390200_Z9jPp.jpg',
     );
     expect(
-      BangumiCoverUrl.upgradeCachedToHd('https://evil.example.com/pic/1.jpg'),
+      BangumiCoverUrl.upgradeToMedium('https://evil.example.com/pic/1.jpg'),
       isNull,
     );
   });
@@ -98,7 +98,10 @@ void main() {
         .getSingle();
     expect(updatedLocal.dandanAnimeId, 8888);
     expect(updatedLocal.collectionType, BangumiCollectionType.collect);
-    expect(updatedLocal.coverUrl, 'https://lain.bgm.tv/pic/cover/l/aa/bb/100.jpg');
+    expect(
+      updatedLocal.coverUrl,
+      'https://lain.bgm.tv/r/800/pic/cover/l/aa/bb/100.jpg',
+    );
 
     final clearedRow = await (db.select(db.animeSubjects)
           ..where((t) => t.bgmSubjectId.equals(999)))

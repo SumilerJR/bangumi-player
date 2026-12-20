@@ -20,9 +20,14 @@ abstract final class BangumiEpisodeStatus {
 
 String? sanitizeBangumiImageUrl(
   Object? images, {
-  List<String> order = BangumiCoverUrl.hdSizeOrder,
+  List<String> order = BangumiCoverUrl.mediumSizeOrder,
+  bool normalizeCoverToMedium = true,
 }) {
-  return BangumiCoverUrl.fromImages(images, order: order);
+  return BangumiCoverUrl.fromImages(
+    images,
+    order: order,
+    normalizeCoverToMedium: normalizeCoverToMedium,
+  );
 }
 
 class BangumiRatingInfo {
@@ -137,6 +142,7 @@ class BangumiCharacterItem {
       avatarUrl: sanitizeBangumiImageUrl(
         json['images'],
         order: const ['medium', 'grid', 'small', 'large'],
+        normalizeCoverToMedium: false,
       ),
       cvNames: List.unmodifiable(cvs),
     );
@@ -181,10 +187,7 @@ class BangumiRelatedSubject {
       relation: ((json['relation'] as String?) ?? '').trim(),
       name: ((json['name'] as String?) ?? '').trim(),
       nameCn: (json['name_cn'] as String?)?.trim(),
-      coverUrl: sanitizeBangumiImageUrl(
-        json['images'],
-        order: const ['common', 'medium', 'large', 'small', 'grid'],
-      ),
+      coverUrl: sanitizeBangumiImageUrl(json['images']),
     );
   }
 }

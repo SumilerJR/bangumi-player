@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/bangumi_theme.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/network/bangumi_image_cache.dart';
 import '../data/bangumi_collection_service.dart';
 import '../domain/bangumi_models.dart';
 import 'subject_detail_page.dart';
@@ -212,19 +213,13 @@ class _Cover extends StatelessWidget {
         ),
       ),
     );
-    final url = BangumiCoverUrl.upgradeCachedToHd(item.coverUrl);
+    final url = BangumiCoverUrl.upgradeToMedium(item.coverUrl);
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
-      child: url == null
-          ? fallback
-          : Image.network(
-              url,
-              fit: BoxFit.cover,
-              excludeFromSemantics: true,
-              frameBuilder: (_, child, frame, _) =>
-                  frame == null ? fallback : child,
-              errorBuilder: (_, _, _) => fallback,
-            ),
+      child: BangumiCachedImage(
+        url: url,
+        fallback: fallback,
+      ),
     );
   }
 }

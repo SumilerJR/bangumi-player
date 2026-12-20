@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
+import '../../../core/network/bangumi_image_cache.dart';
 import '../../bangumi/data/bangumi_collection_service.dart';
 import '../../bangumi/domain/bangumi_models.dart';
 import '../../bangumi/presentation/collection_providers.dart';
@@ -139,7 +140,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 subjectId: subjectId,
                                 title: group.displayTitle,
                                 originalTitle: group.subject.title,
-                                coverUrl: BangumiCoverUrl.upgradeCachedToHd(
+                                coverUrl: BangumiCoverUrl.upgradeToMedium(
                                   group.subject.coverUrl,
                                 ),
                                 watched: effectiveStatus ==
@@ -355,6 +356,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                                 .toList();
 
                             return CustomScrollView(
+                              scrollCacheExtent:
+                                  const ScrollCacheExtent.pixels(500),
                               slivers: [
                                 if (snapshot.animeGroups.isNotEmpty) ...[
                                   SliverPadding(
@@ -613,7 +616,7 @@ class _AnimePosterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cover = BangumiCoverUrl.upgradeCachedToHd(group.subject.coverUrl);
+    final cover = BangumiCoverUrl.upgradeToMedium(group.subject.coverUrl);
     final badge = BangumiTheme.collectionBadgeOf(effectiveCollectionType);
     final statusLabel = badge?.$3 ?? '已关联';
     final badgeColor = badge?.$1 ?? const Color(0xCC24181B);
@@ -652,16 +655,10 @@ class _AnimePosterCard extends StatelessWidget {
                     borderRadius: const BorderRadius.vertical(
                       top: Radius.circular(15),
                     ),
-                    child: (cover != null && cover.isNotEmpty)
-                        ? Image.network(
-                            cover,
-                            fit: BoxFit.cover,
-                            excludeFromSemantics: true,
-                            frameBuilder: (_, child, frame, _) =>
-                                frame == null ? fallback : child,
-                            errorBuilder: (_, _, _) => fallback,
-                          )
-                        : fallback,
+                    child: BangumiCachedImage(
+                      url: cover,
+                      fallback: fallback,
+                    ),
                   ),
                   Positioned(
                     top: 8,

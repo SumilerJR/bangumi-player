@@ -173,7 +173,7 @@ void main() {
       expect(monday.items.first.title, '少女乐队的呐喊');
       expect(
         monday.items.first.coverUrl,
-        'https://lain.bgm.tv/pic/cover/c/75/c1/431767_bX7FZ.jpg',
+        'https://lain.bgm.tv/r/800/pic/cover/l/75/c1/431767_bX7FZ.jpg',
       );
       expect(monday.items.first.doingCount, 5372);
 

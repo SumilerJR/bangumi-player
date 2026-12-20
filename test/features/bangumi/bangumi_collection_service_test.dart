@@ -129,7 +129,7 @@ void main() {
       expect(item.title, '中文标题');
       expect(item.originalTitle, '原名7');
       expect(item.summary, '简介');
-      expect(item.coverUrl, 'https://lain.bgm.tv/pic/cover/l/7.jpg');
+      expect(item.coverUrl, 'https://lain.bgm.tv/r/800/pic/cover/l/7.jpg');
       expect(item.score, 7.1);
       expect(item.date, '2026-10-09');
       expect(item.watched, 4);
@@ -189,7 +189,7 @@ void main() {
         ],
       });
       final item = (await service.fetch('viewer', 3)).single;
-      expect(item.coverUrl, 'https://lain.bgm.tv/pic/cover/m/8.jpg');
+      expect(item.coverUrl, 'https://lain.bgm.tv/r/800/pic/cover/l/8.jpg');
       expect(item.score, isNull);
     });
 

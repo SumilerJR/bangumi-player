@@ -90,7 +90,7 @@ class BangumiLocalStatusStore {
           for (final item in entry.value) {
             if (item.subjectId <= 0) continue;
             activeIds.add(item.subjectId);
-            final hdCover = BangumiCoverUrl.upgradeCachedToHd(item.coverUrl);
+            final hdCover = BangumiCoverUrl.upgradeToMedium(item.coverUrl);
             final rawTitle =
                 item.originalTitle.isNotEmpty ? item.originalTitle : item.title;
             final companion = AnimeSubjectsCompanion.insert(
@@ -170,7 +170,7 @@ class BangumiLocalStatusStore {
 
     try {
       final now = DateTime.now();
-      final hdCover = BangumiCoverUrl.upgradeCachedToHd(coverUrl);
+      final hdCover = BangumiCoverUrl.upgradeToMedium(coverUrl);
       final existing = await (db.select(db.animeSubjects)
             ..where((t) => t.bgmSubjectId.equals(subjectId)))
           .getSingleOrNull();
