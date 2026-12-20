@@ -1,6 +1,10 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../features/player/presentation/player_controller.dart';
 import 'bangumi_theme.dart';
@@ -8,10 +12,19 @@ import 'bangumi_toast.dart';
 
 /// 追番、媒体库、播放与设置共享左侧常驻导航（方案 B）；进入全屏播放时自动隐藏导航栏。
 class BrowseShell extends ConsumerWidget {
-  const BrowseShell({super.key, required this.location, required this.child});
+  const BrowseShell({
+    super.key,
+    required this.location,
+    required this.child,
+    this.immersiveMacTitleBar,
+  });
 
   final String location;
   final Widget child;
+
+  /// 是否启用 macOS 沉浸式无标题栏安全区（红黄绿交通灯内嵌在左侧樱花粉导航栏顶部 + 顶边拖拽条）。
+  /// 默认在 macOS 桌面运行时自动开启，测试环境可通过参数显式覆盖验证。
+  final bool? immersiveMacTitleBar;
 
   static const _items = [
     ('/', '追番', Icons.favorite_border_rounded, Icons.favorite_rounded),
@@ -31,7 +44,8 @@ class BrowseShell extends ConsumerWidget {
     ('/settings', '设置', Icons.settings_outlined, Icons.settings_rounded),
   ];
 
-  static final _theme = BangumiTheme.light();
+  // 使用 getter 而非 static final 缓存，确保热重载（r）修改主题色值后立即生效。
+  static ThemeData get _theme => BangumiTheme.light();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -42,6 +56,11 @@ class BrowseShell extends ConsumerWidget {
 
     final size = MediaQuery.sizeOf(context);
     final wide = size.width >= 760 && size.height >= 440;
+    final useMacImmersive = !isPlayerFullscreen &&
+        (immersiveMacTitleBar ??
+            (!kIsWeb &&
+                Platform.isMacOS &&
+                !Platform.environment.containsKey('FLUTTER_TEST')));
 
     Future<void> navigate(int target) async {
       final path = _items[target].$1;
@@ -82,33 +101,38 @@ class BrowseShell extends ConsumerWidget {
                   labelType: NavigationRailLabelType.all,
                   selectedIndex: index,
                   onDestinationSelected: navigate,
-                  leading: Padding(
-                    padding: const EdgeInsets.only(top: 16, bottom: 26),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color(0xFFF59AA2),
-                            BangumiTheme.primaryPink,
+                  leading: DragToMoveArea(
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        top: useMacImmersive ? 42 : 16,
+                        bottom: useMacImmersive ? 20 : 26,
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              Color(0xFFF59AA2),
+                              BangumiTheme.primaryPink,
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x36E0707D),
+                              blurRadius: 12,
+                              offset: Offset(0, 4),
+                            ),
                           ],
                         ),
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x36E0707D),
-                            blurRadius: 12,
-                            offset: Offset(0, 4),
+                        child: const SizedBox.square(
+                          dimension: 44,
+                          child: Icon(
+                            Icons.live_tv_rounded,
+                            color: Colors.white,
+                            size: 25,
                           ),
-                        ],
-                      ),
-                      child: const SizedBox.square(
-                        dimension: 44,
-                        child: Icon(
-                          Icons.live_tv_rounded,
-                          color: Colors.white,
-                          size: 25,
                         ),
                       ),
                     ),
@@ -123,7 +147,25 @@ class BrowseShell extends ConsumerWidget {
                   ],
                 ),
               ),
-            Expanded(child: child),
+            Expanded(
+              child: useMacImmersive
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          height: wide ? 12 : 28,
+                          child: DragToMoveArea(
+                            child: const ColoredBox(
+                              color: BangumiTheme.canvasBg,
+                              child: SizedBox.expand(),
+                            ),
+                          ),
+                        ),
+                        Expanded(child: child),
+                      ],
+                    )
+                  : child,
+            ),
           ],
         ),
         bottomNavigationBar: (wide || isPlayerFullscreen)
