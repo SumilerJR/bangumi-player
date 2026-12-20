@@ -110,7 +110,7 @@ void main() {
       );
     });
 
-    test('60fps 高帧协同模式下 Mode A/B 收敛至 2K 单级超分，HQ 保持 4K 单级超分', () async {
+    test('60fps 高帧协同模式下保留核心 Restore_CNN 线条重塑并搭配轻量 Upscale_CNN_x2_S', () async {
       final tempDir = await Directory.systemTemp.createTemp('anime4k_60fps_');
       addTearDown(() async {
         if (tempDir.existsSync()) {
@@ -118,7 +118,7 @@ void main() {
         }
       });
 
-      // 60fps 下 Mode A / Mode B 对 1080p 封顶 2560x1440，仍满足 >1.2x 触发 Upscale_CNN_x2
+      // 60fps 下 Mode A / Mode B 对 1080p 封顶 2560x1440，仍满足 >1.2x 触发 Upscale_CNN_x2_S
       expect(
         ShaderPresetManager.computeTargetFboSize(
           preset: ShaderPreset.anime4kFast,
@@ -137,7 +137,7 @@ void main() {
         ),
         (2560, 1440),
       );
-      // 60fps 下 HQ 保留真 4K FBO，但着色器栈切换为单级 Medium CNN（避免双 VL 62ms 超时）
+      // 60fps 下 HQ 保留真 4K FBO，且完整保留 Restore_CNN_M + Upscale_CNN_x2_S
       expect(
         ShaderPresetManager.computeTargetFboSize(
           preset: ShaderPreset.anime4kQuality,
@@ -152,20 +152,22 @@ void main() {
         ShaderPreset.anime4kFast,
         highFrameRateActive: true,
       );
-      expect(fast60, contains('assets/shaders/Anime4K_Upscale_CNN_x2_M.glsl'));
-      expect(fast60, isNot(contains('assets/shaders/Anime4K_Restore_CNN_M.glsl')));
+      expect(fast60, contains('assets/shaders/Anime4K_Restore_CNN_M.glsl'));
+      expect(fast60, contains('assets/shaders/Anime4K_Upscale_CNN_x2_S.glsl'));
 
       final soft60 = ShaderPresetManager.assetListFor(
         ShaderPreset.anime4kSoft,
         highFrameRateActive: true,
       );
+      expect(soft60, contains('assets/shaders/Anime4K_Restore_CNN_Soft_M.glsl'));
       expect(soft60, contains('assets/shaders/Anime4K_Upscale_CNN_x2_S.glsl'));
 
       final hq60 = ShaderPresetManager.assetListFor(
         ShaderPreset.anime4kQuality,
         highFrameRateActive: true,
       );
-      expect(hq60, contains('assets/shaders/Anime4K_Upscale_CNN_x2_M.glsl'));
+      expect(hq60, contains('assets/shaders/Anime4K_Restore_CNN_M.glsl'));
+      expect(hq60, contains('assets/shaders/Anime4K_Upscale_CNN_x2_S.glsl'));
       expect(hq60, isNot(contains('assets/shaders/Anime4K_Restore_CNN_VL.glsl')));
 
       final resolved = await ShaderPresetManager.resolveShaderPaths(

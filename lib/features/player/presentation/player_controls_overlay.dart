@@ -830,8 +830,8 @@ class _VideoEnhancementPopoverState
                     const SizedBox(height: 3),
                     Text(
                       viewState.shaderPreset == ShaderPreset.anime4kQuality
-                          ? '60fps 协同：单级 CNN · 真 4K 输出'
-                          : '60fps 协同：单级 CNN · 2K 高帧低耗输出',
+                          ? '60fps 协同：线条复原 + 轻量超分 · 真 4K'
+                          : '60fps 协同：线条复原 + 轻量超分 · 2K',
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.42),
                         fontSize: 10,
