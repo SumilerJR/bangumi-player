@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
 import '../../bangumi/domain/bangumi_models.dart';
 import '../data/library_repository.dart';
@@ -247,24 +248,48 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
                         ],
                         if (_groups.isNotEmpty) ...[
                           const SizedBox(height: 12),
-                          DropdownButton<VideoGroup>(
-                            isExpanded: true,
-                            value: _group,
-                            hint: const Text('从本地库选择要关联的文件组'),
-                            onChanged: busy
-                                ? null
-                                : (g) => _load(() => _select(g!)),
-                            items: [
-                              for (final group in _groups)
-                                DropdownMenuItem(
-                                  value: group,
-                                  child: Text(
-                                    '${group.files.length} 个 · ${p.basename(group.key.directory)} / ${group.files.first.fileName}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFDFAFA),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: BangumiTheme.divider),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<VideoGroup>(
+                                  isExpanded: true,
+                                  value: _group,
+                                  dropdownColor: const Color(0xFFFFFCFD),
+                                  borderRadius: BorderRadius.circular(14),
+                                  icon: const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    color: BangumiTheme.primaryPink,
                                   ),
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    color: Color(0xFF2B2023),
+                                  ),
+                                  hint: const Text('从本地库选择要关联的文件组'),
+                                  onChanged: busy
+                                      ? null
+                                      : (g) => _load(() => _select(g!)),
+                                  items: [
+                                    for (final group in _groups)
+                                      DropdownMenuItem(
+                                        value: group,
+                                        child: Text(
+                                          '${group.files.length} 个 · ${p.basename(group.key.directory)} / ${group.files.first.fileName}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                  ],
                                 ),
-                            ],
+                              ),
+                            ),
                           ),
                         ],
                         if (_group != null) ...[
@@ -293,25 +318,53 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
                                 ),
                               ),
                             ),
-                            if (_choices.isNotEmpty)
-                              DropdownButton<BangumiSubject>(
-                                isExpanded: true,
-                                value: _subject,
-                                onChanged: busy
-                                    ? null
-                                    : (s) => _load(() => _preview(s!)),
-                                items: [
-                                  for (final s in _choices)
-                                    DropdownMenuItem(
-                                      value: s,
-                                      child: Text(
-                                        _title(s),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                            if (_choices.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFDFAFA),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: BangumiTheme.divider,
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<BangumiSubject>(
+                                      isExpanded: true,
+                                      value: _subject,
+                                      dropdownColor: const Color(0xFFFFFCFD),
+                                      borderRadius: BorderRadius.circular(14),
+                                      icon: const Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                        color: BangumiTheme.primaryPink,
                                       ),
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        color: Color(0xFF2B2023),
+                                      ),
+                                      onChanged: busy
+                                          ? null
+                                          : (s) => _load(() => _preview(s!)),
+                                      items: [
+                                        for (final s in _choices)
+                                          DropdownMenuItem(
+                                            value: s,
+                                            child: Text(
+                                              _title(s),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                      ],
                                     ),
-                                ],
+                                  ),
+                                ),
                               ),
+                            ],
                           ],
                         ],
                         if (_error != null)

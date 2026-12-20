@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
 import '../../../core/database/app_database.dart';
 import '../../bangumi/presentation/collection_providers.dart';
@@ -31,6 +32,23 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
     _archiveSearchCtrl.dispose();
     super.dispose();
   }
+
+  static IconData _collectionFilterIcon(SeasonCollectionFilter option) =>
+      switch (option) {
+        SeasonCollectionFilter.all => Icons.apps_rounded,
+        SeasonCollectionFilter.doing => Icons.play_circle_outline_rounded,
+        SeasonCollectionFilter.wish => Icons.favorite_border_rounded,
+        SeasonCollectionFilter.collect => Icons.check_circle_outline_rounded,
+        SeasonCollectionFilter.onHold => Icons.pause_circle_outline_rounded,
+        SeasonCollectionFilter.dropped => Icons.remove_circle_outline_rounded,
+        SeasonCollectionFilter.uncollected => Icons.bookmark_border_rounded,
+      };
+
+  static IconData _sortOrderIcon(SeasonSortOrder option) => switch (option) {
+        SeasonSortOrder.heat => Icons.local_fire_department_outlined,
+        SeasonSortOrder.rank => Icons.emoji_events_outlined,
+        SeasonSortOrder.score => Icons.star_border_rounded,
+      };
 
   void _refreshActiveView(SeasonBrowseMode mode) {
     ref.invalidate(accountAllCollectionsSyncProvider);
@@ -235,64 +253,22 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
               PopupMenuButton<SeasonCollectionFilter>(
                 key: const ValueKey('season_collection_filter_button'),
                 tooltip: '按我的收藏状态筛选',
-                initialValue: filter.collectionFilter,
+                offset: const Offset(0, 6),
                 onSelected: filterCtrl.setCollectionFilter,
                 itemBuilder: (_) => [
                   for (final option in SeasonCollectionFilter.values)
-                    CheckedPopupMenuItem(
+                    BangumiPopupItem<SeasonCollectionFilter>(
                       value: option,
+                      label: option.label,
                       checked: filter.collectionFilter == option,
-                      child: Text(option.label),
+                      leadingIcon: _collectionFilterIcon(option),
                     ),
                 ],
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: filter.collectionFilter == SeasonCollectionFilter.all
-                        ? BangumiTheme.cardBg
-                        : BangumiTheme.sakuraContainer,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color:
-                          filter.collectionFilter == SeasonCollectionFilter.all
-                              ? BangumiTheme.divider
-                              : BangumiTheme.sakuraBorder,
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.bookmarks_outlined,
-                          size: 16,
-                          color: filter.collectionFilter ==
-                                  SeasonCollectionFilter.all
-                              ? Theme.of(context).colorScheme.onSurfaceVariant
-                              : BangumiTheme.primaryPink,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          filter.collectionFilter.label,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: filter.collectionFilter ==
-                                    SeasonCollectionFilter.all
-                                ? FontWeight.w500
-                                : FontWeight.w700,
-                            color: filter.collectionFilter ==
-                                    SeasonCollectionFilter.all
-                                ? null
-                                : BangumiTheme.onSakuraDark,
-                          ),
-                        ),
-                        const Icon(Icons.expand_more_rounded, size: 16),
-                      ],
-                    ),
-                  ),
+                child: BangumiDropdownPill(
+                  label: filter.collectionFilter.label,
+                  icon: Icons.bookmarks_outlined,
+                  highlighted:
+                      filter.collectionFilter != SeasonCollectionFilter.all,
                 ),
               ),
               const SizedBox(width: 8),
@@ -515,47 +491,21 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
                   PopupMenuButton<SeasonSortOrder>(
                     key: const ValueKey('season_sort_button'),
                     tooltip: '切换排序方式',
-                    initialValue: filter.sort,
+                    offset: const Offset(0, 6),
                     onSelected: filterCtrl.setSort,
                     itemBuilder: (_) => [
                       for (final option in SeasonSortOrder.values)
-                        CheckedPopupMenuItem(
+                        BangumiPopupItem<SeasonSortOrder>(
                           value: option,
+                          label: option.label,
                           checked: filter.sort == option,
-                          child: Text(option.label),
+                          leadingIcon: _sortOrderIcon(option),
                         ),
                     ],
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: BangumiTheme.cardBg,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: BangumiTheme.sakuraBorder),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.sort_rounded,
-                              size: 16,
-                              color: BangumiTheme.primaryPink,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              filter.sort.label,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const Icon(Icons.expand_more_rounded, size: 16),
-                          ],
-                        ),
-                      ),
+                    child: BangumiDropdownPill(
+                      label: filter.sort.label,
+                      icon: Icons.sort_rounded,
+                      iconColor: BangumiTheme.primaryPink,
                     ),
                   ),
                   Tooltip(
@@ -711,6 +661,7 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
           builder: (context, constraints) {
             final metrics = _GridMetrics.compute(constraints.maxWidth, inset);
             return CustomScrollView(
+              scrollCacheExtent: const ScrollCacheExtent.pixels(500),
               slivers: [
                 for (final group in nonEmptyGroups) ...[
                   SliverPadding(
@@ -837,6 +788,7 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
                   filter.localOnly,
                   filter.collectionFilter,
                 )),
+                scrollCacheExtent: const ScrollCacheExtent.pixels(500),
                 slivers: [
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(inset, 14, inset, 6),
@@ -975,6 +927,7 @@ class _ResponsivePosterGrid extends StatelessWidget {
         final gap = (constraints.maxWidth - inset * 2) < 600 ? 12.0 : 20.0;
         return GridView.builder(
           key: gridKey,
+          scrollCacheExtent: const ScrollCacheExtent.pixels(500),
           padding: EdgeInsets.fromLTRB(inset, gap, inset, 28),
           gridDelegate: metrics.delegate,
           itemCount: items.length,

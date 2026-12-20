@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
 import '../../library/data/local_anime_index.dart';
@@ -239,33 +240,35 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
               const SizedBox(width: 8),
               PopupMenuButton<_Availability>(
                 tooltip: '筛选本地关联',
-                initialValue: _filter,
+                offset: const Offset(0, 6),
                 onSelected: (value) => setState(() => _filter = value),
                 itemBuilder: (_) => [
                   for (final option in _Availability.values)
-                    CheckedPopupMenuItem(
+                    BangumiPopupItem<_Availability>(
                       value: option,
+                      label: option.label,
                       checked: _filter == option,
-                      child: Text(option.label),
+                      leadingIcon: switch (option) {
+                        _Availability.all => Icons.apps_rounded,
+                        _Availability.local => Icons.folder_special_outlined,
+                        _Availability.missing => Icons.folder_off_outlined,
+                      },
                     ),
                 ],
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.tune_rounded,
-                        size: 19,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                      if (!compact || _filter != _Availability.all)
-                        Text(
-                          ' ${_filter.label}',
-                          style: const TextStyle(fontWeight: FontWeight.w500),
+                child: compact && _filter == _Availability.all
+                    ? const Padding(
+                        padding: EdgeInsets.all(8),
+                        child: Icon(
+                          Icons.tune_rounded,
+                          size: 19,
+                          color: Color(0xFFD96472),
                         ),
-                    ],
-                  ),
-                ),
+                      )
+                    : BangumiDropdownPill(
+                        label: _filter.label,
+                        icon: Icons.tune_rounded,
+                        highlighted: _filter != _Availability.all,
+                      ),
               ),
             ],
           ),
@@ -319,6 +322,7 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
         final tileWidth = (width - gap * (columns - 1)) / columns;
         return GridView.builder(
           key: ValueKey((_type, _filter)),
+          scrollCacheExtent: const ScrollCacheExtent.pixels(500),
           padding: EdgeInsets.fromLTRB(inset, gap, inset, 28),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,

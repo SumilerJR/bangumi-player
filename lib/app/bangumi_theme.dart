@@ -96,6 +96,76 @@ abstract final class BangumiTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: canvasBg,
       dividerColor: divider,
+      // 注意：hoverColor / highlightColor 会由 InkWell 作为前景叠加层绘制在海报卡片与按钮上方，
+      // 必须使用低透明度樱花粉（切勿使用 0xFF 不透明色，否则悬停海报卡片时会遮盖封面导致“白屏”）。
+      hoverColor: const Color(0x12F09199),
+      highlightColor: const Color(0x1AF09199),
+      splashColor: const Color(0x22F09199),
+      canvasColor: const Color(0xFFFFFCFD),
+      popupMenuTheme: PopupMenuThemeData(
+        color: const Color(0xFFFFFCFD),
+        surfaceTintColor: Colors.transparent,
+        elevation: 10,
+        shadowColor: const Color(0x2AE0707D),
+        position: PopupMenuPosition.under,
+        menuPadding: const EdgeInsets.symmetric(vertical: 6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: sakuraBorder, width: 1.15),
+        ),
+        iconColor: primaryPink,
+        iconSize: 17,
+        textStyle: const TextStyle(
+          color: Color(0xFF2E2225),
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return const TextStyle(
+              color: onSakuraDark,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            );
+          }
+          return const TextStyle(
+            color: Color(0xFF2E2225),
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          );
+        }),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: const WidgetStatePropertyAll(Color(0xFFFFFCFD)),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shadowColor: const WidgetStatePropertyAll(Color(0x2AE0707D)),
+          elevation: const WidgetStatePropertyAll(10),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: sakuraBorder, width: 1.15),
+            ),
+          ),
+        ),
+      ),
+      dropdownMenuTheme: DropdownMenuThemeData(
+        menuStyle: MenuStyle(
+          backgroundColor: const WidgetStatePropertyAll(Color(0xFFFFFCFD)),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shadowColor: const WidgetStatePropertyAll(Color(0x2AE0707D)),
+          elevation: const WidgetStatePropertyAll(10),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: sakuraBorder, width: 1.15),
+            ),
+          ),
+        ),
+      ),
       appBarTheme: const AppBarTheme(
         backgroundColor: canvasBg,
         surfaceTintColor: Colors.transparent,
