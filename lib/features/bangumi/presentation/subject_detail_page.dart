@@ -8,13 +8,18 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/network/bangumi_image_cache.dart';
+import '../../../core/utils/external_url_launcher.dart';
 import '../../library/data/local_anime_index.dart';
 import '../../library/presentation/binding_dialog.dart';
 import '../../player/presentation/player_controller.dart';
 import '../data/bangumi_collection_service.dart';
+import '../data/bangumi_comments_repository.dart';
 import '../data/bangumi_subject_detail_service.dart';
+import '../domain/bangumi_comment_models.dart';
 import '../domain/bangumi_models.dart';
 import '../domain/bangumi_subject_detail.dart';
+import 'bangumi_comment_widgets.dart';
 
 /// 番剧完整详情视图：
 /// 以 Bangumi (`bgm.tv/subject/{id}`) 全维度资讯与章节「点格子」进度管理为主交互，
@@ -35,10 +40,21 @@ class SubjectDetailPage extends ConsumerStatefulWidget {
   ConsumerState<SubjectDetailPage> createState() => _SubjectDetailPageState();
 }
 
+enum _CommunityTab {
+  comments('吐槽箱', Icons.chat_bubble_outline_rounded),
+  reviews('长评日志', Icons.rate_review_outlined),
+  topics('讨论版', Icons.forum_outlined);
+
+  const _CommunityTab(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
 class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
   bool _showAllCharacters = false;
   bool _showAllInfobox = false;
   bool _isMutatingProgress = false;
+  _CommunityTab _communityTab = _CommunityTab.comments;
 
   static const List<int> _collectionTypes = [
     BangumiCollectionType.wish,
@@ -170,6 +186,72 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     );
   }
 
+  Future<void> _openCollectionReviewDialog(
+    BangumiSubjectDetailBundle bundle,
+  ) async {
+    if (!bundle.hasWriteToken) {
+      _promptConfigureToken();
+      return;
+    }
+    final prevStatus = bundle.userStatus;
+    final initialType = prevStatus?.collectionType ??
+        widget.initialCollectionType ??
+        BangumiCollectionType.doing;
+    final initialRate = prevStatus?.rate ?? 0;
+    final initialComment = prevStatus?.comment ?? '';
+
+    final result = await showDialog<_CollectionReviewDraft>(
+      context: context,
+      builder: (_) => _CollectionReviewDialog(
+        initialCollectionType: initialType,
+        initialRate: initialRate,
+        initialComment: initialComment,
+      ),
+    );
+    if (result == null) return;
+
+    final typeChanged = result.collectionType != prevStatus?.collectionType;
+    final rateChanged = result.rate != initialRate;
+    final commentChanged = result.comment != initialComment;
+    if (!typeChanged && !rateChanged && !commentChanged) return;
+
+    await _runMutation(
+      (ctrl) async {
+        await ctrl.changeCollectionStatus(
+          collectionType: typeChanged ? result.collectionType : null,
+          rate: rateChanged ? result.rate : null,
+          comment: commentChanged ? result.comment : null,
+        );
+        if (rateChanged || commentChanged || typeChanged) {
+          ref.invalidate(subjectCommentsProvider(widget.subjectId));
+        }
+      },
+      successToast: _buildReviewSavedToast(
+        result: result,
+        typeChanged: typeChanged,
+        rateChanged: rateChanged,
+        commentChanged: commentChanged,
+      ),
+    );
+  }
+
+  String _buildReviewSavedToast({
+    required _CollectionReviewDraft result,
+    required bool typeChanged,
+    required bool rateChanged,
+    required bool commentChanged,
+  }) {
+    final parts = <String>[
+      if (typeChanged) BangumiCollectionType.labelOf(result.collectionType),
+      if (rateChanged)
+        result.rate > 0
+            ? '${result.rate} ★ ${_ratingWord(result.rate)}'
+            : '已清除评分',
+      if (commentChanged) result.comment.isEmpty ? '已清空吐槽' : '已同步吐槽',
+    ];
+    return '已保存收藏评价（${parts.join(' · ')}）';
+  }
+
   Future<void> _openEpisodeActionDialog({
     required BangumiDetailedEpisode episode,
     required BangumiSubjectDetailBundle? bundle,
@@ -189,7 +271,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         return Dialog(
           insetPadding: const EdgeInsets.all(20),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
+            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 680),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
               child: Column(
@@ -436,6 +518,25 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                       ),
                     ),
                   ],
+
+                  // 3. Bangumi 单集讨论与楼中楼吐槽
+                  if (episode.id > 0) ...[
+                    const SizedBox(height: 14),
+                    const Divider(height: 1),
+                    const SizedBox(height: 10),
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minHeight: 160,
+                          maxHeight: 300,
+                        ),
+                        child: BangumiEpisodeCommentsPanel(
+                          episodeId: episode.id,
+                          headerTitle: 'EP ${episode.formattedSort} 吐槽与讨论',
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -484,7 +585,9 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
 
     final title = bundle?.subject.displayTitle ?? init?.title ?? '番剧详情';
     final originalTitle = bundle?.subject.name ?? init?.originalTitle ?? '';
-    final coverUrl = bundle?.subject.coverUrl ?? init?.coverUrl;
+    final coverUrl = BangumiCoverUrl.upgradeToMedium(
+      bundle?.subject.coverUrl ?? init?.coverUrl,
+    );
     final summary =
         (bundle != null && bundle.subject.summary.isNotEmpty)
             ? bundle.subject.summary
@@ -563,7 +666,12 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             tooltip: '刷新番剧详情',
             onPressed: detailAsync.isLoading
                 ? null
-                : () => ref.invalidate(subjectDetailProvider(widget.subjectId)),
+                : () {
+                    ref.invalidate(subjectDetailProvider(widget.subjectId));
+                    ref.invalidate(subjectCommentsProvider(widget.subjectId));
+                    ref.invalidate(subjectReviewsProvider(widget.subjectId));
+                    ref.invalidate(subjectTopicsProvider(widget.subjectId));
+                  },
             icon: const Icon(Icons.refresh_rounded),
           ),
           const SizedBox(width: 10),
@@ -637,6 +745,10 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             const SizedBox(height: 20),
             _buildRelatedSubjectsSection(context, bundle.relatedSubjects),
           ],
+
+          // ==================== 7. Bangumi 社区吐槽箱 / 长评日志 / 讨论版 ====================
+          const SizedBox(height: 20),
+          _buildCommunitySection(context, isWide, bundle),
         ],
       ),
     );
@@ -690,32 +802,19 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(14),
-          child: coverUrl == null
-              ? const ColoredBox(
-                  color: BangumiTheme.posterFallbackBg,
-                  child: Center(
-                    child: Icon(
-                      Icons.movie_outlined,
-                      size: 42,
-                      color: BangumiTheme.posterFallbackIcon,
-                    ),
-                  ),
-                )
-              : Image.network(
-                  coverUrl,
-                  fit: BoxFit.cover,
-                  excludeFromSemantics: true,
-                  errorBuilder: (_, _, _) => const ColoredBox(
-                    color: BangumiTheme.posterFallbackBg,
-                    child: Center(
-                      child: Icon(
-                        Icons.movie_outlined,
-                        size: 42,
-                        color: BangumiTheme.posterFallbackIcon,
-                      ),
-                    ),
-                  ),
+          child: BangumiCachedImage(
+            url: coverUrl,
+            fallback: const ColoredBox(
+              color: BangumiTheme.posterFallbackBg,
+              child: Center(
+                child: Icon(
+                  Icons.movie_outlined,
+                  size: 42,
+                  color: BangumiTheme.posterFallbackIcon,
                 ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -785,57 +884,94 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                         ),
               ),
             if (bundle != null)
-              PopupMenuButton<int>(
-                tooltip: '修改我的评分',
-                onSelected: (rate) => _runMutation(
-                  (ctrl) => ctrl.changeCollectionStatus(rate: rate),
-                  successToast:
-                      rate == 0 ? '已清除我的评分' : '已评分：$rate ★',
-                ),
-                itemBuilder: (_) => [
-                  const PopupMenuItem(value: 0, child: Text('未评分（清除）')),
-                  for (var r = 10; r >= 1; r--)
-                    PopupMenuItem(
-                      value: r,
-                      child: Text('$r ★  ${_ratingWord(r)}'),
-                    ),
-                ],
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: userRate > 0
-                        ? BangumiTheme.sakuraSoft
-                        : BangumiTheme.cardBg,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: BangumiTheme.sakuraBorder),
+              FilledButton.tonalIcon(
+                key: const ValueKey('open_review_dialog_button'),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: (userRate > 0 ||
+                          (bundle.userStatus?.comment.isNotEmpty ?? false))
+                      ? BangumiTheme.sakuraContainer
+                      : BangumiTheme.sakuraSoft,
+                  foregroundColor: BangumiTheme.onSakuraDark,
+                  side: const BorderSide(color: BangumiTheme.sakuraBorder),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 6,
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.star_rounded,
-                          size: 16,
-                          color: Color(0xFFF5A623),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          userRate > 0 ? '我的评分 $userRate' : '打分',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
+                ),
+                onPressed: () => _openCollectionReviewDialog(bundle),
+                icon: Icon(
+                  userRate > 0
+                      ? Icons.star_rounded
+                      : Icons.rate_review_outlined,
+                  size: 16,
+                  color: userRate > 0
+                      ? const Color(0xFFE69917)
+                      : BangumiTheme.primaryPink,
+                ),
+                label: Text(
+                  userRate > 0
+                      ? '我的评分 $userRate ★ · ${(bundle.userStatus?.comment.isNotEmpty ?? false) ? '编辑吐槽' : '写吐槽'}'
+                      : ((bundle.userStatus?.comment.isNotEmpty ?? false)
+                          ? '编辑评分与吐槽'
+                          : '评分与吐槽'),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
           ],
         ),
+
+        if (bundle != null &&
+            (bundle.userStatus?.comment.trim().isNotEmpty ?? false)) ...[
+          const SizedBox(height: 10),
+          Material(
+            color: BangumiTheme.sakuraSoft,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: const BorderSide(color: BangumiTheme.sakuraBorder),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => _openCollectionReviewDialog(bundle),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.format_quote_rounded,
+                      size: 17,
+                      color: BangumiTheme.primaryPink,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '我的吐槽：${bundle.userStatus!.comment}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          height: 1.45,
+                          color: BangumiTheme.onSakuraDark,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Icon(
+                      Icons.edit_outlined,
+                      size: 14,
+                      color: BangumiTheme.primaryPink,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
 
         const SizedBox(height: 14),
 
@@ -1271,27 +1407,17 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                         child: SizedBox(
                           width: 48,
                           height: 48,
-                          child: c.avatarUrl == null
-                              ? const ColoredBox(
-                                  color: BangumiTheme.posterFallbackBg,
-                                  child: Icon(
-                                    Icons.person_outline_rounded,
-                                    color: BangumiTheme.posterFallbackIcon,
-                                  ),
-                                )
-                              : Image.network(
-                                  c.avatarUrl!,
-                                  fit: BoxFit.cover,
-                                  alignment: Alignment.topCenter,
-                                  excludeFromSemantics: true,
-                                  errorBuilder: (_, _, _) => const ColoredBox(
-                                    color: BangumiTheme.posterFallbackBg,
-                                    child: Icon(
-                                      Icons.person_outline_rounded,
-                                      color: BangumiTheme.posterFallbackIcon,
-                                    ),
-                                  ),
-                                ),
+                          child: BangumiCachedImage(
+                            url: c.avatarUrl,
+                            alignment: Alignment.topCenter,
+                            fallback: const ColoredBox(
+                              color: BangumiTheme.posterFallbackBg,
+                              child: Icon(
+                                Icons.person_outline_rounded,
+                                color: BangumiTheme.posterFallbackIcon,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -1475,27 +1601,18 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            if (item.coverUrl != null)
-                              Image.network(
-                                item.coverUrl!,
-                                fit: BoxFit.cover,
-                                excludeFromSemantics: true,
-                                errorBuilder: (_, _, _) => const ColoredBox(
-                                  color: BangumiTheme.posterFallbackBg,
-                                  child: Icon(
-                                    Icons.movie_outlined,
-                                    color: BangumiTheme.posterFallbackIcon,
-                                  ),
-                                ),
-                              )
-                            else
-                              const ColoredBox(
+                            BangumiCachedImage(
+                              url: BangumiCoverUrl.upgradeToMedium(
+                                item.coverUrl,
+                              ),
+                              fallback: const ColoredBox(
                                 color: BangumiTheme.posterFallbackBg,
                                 child: Icon(
                                   Icons.movie_outlined,
                                   color: BangumiTheme.posterFallbackIcon,
                                 ),
                               ),
+                            ),
                             Positioned(
                               left: 6,
                               top: 6,
@@ -1563,6 +1680,855 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         2 => '很差',
         _ => '不忍直视',
       };
+
+  Widget _buildCommunitySection(
+    BuildContext context,
+    bool isWide,
+    BangumiSubjectDetailBundle? bundle,
+  ) {
+    final commentsAsync = ref.watch(subjectCommentsProvider(widget.subjectId));
+    final reviewsAsync = ref.watch(subjectReviewsProvider(widget.subjectId));
+    final topicsAsync = ref.watch(subjectTopicsProvider(widget.subjectId));
+
+    final commentsTotal = commentsAsync.asData?.value.total;
+    final reviewsTotal = reviewsAsync.asData?.value.total;
+    final topicsTotal = topicsAsync.asData?.value.total;
+
+    String countSuffix(int? n) => (n != null && n > 0) ? ' ($n)' : '';
+
+    return _SectionCard(
+      title: '社区评价与讨论',
+      icon: Icons.chat_bubble_outline_rounded,
+      trailing: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (bundle != null)
+            TextButton.icon(
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              onPressed: () => _openCollectionReviewDialog(bundle),
+              icon: const Icon(Icons.rate_review_outlined, size: 15.5),
+              label: Text(
+                ((bundle.userStatus?.rate ?? 0) > 0 ||
+                        (bundle.userStatus?.comment.isNotEmpty ?? false))
+                    ? '修改评分与吐槽'
+                    : '评分与吐槽',
+              ),
+            ),
+          TextButton.icon(
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            onPressed: () => ExternalUrlLauncher.openUrl(
+              'https://bgm.tv/subject/${widget.subjectId}/comments',
+            ),
+            icon: const Icon(Icons.open_in_new_rounded, size: 15),
+            label: const Text('网页端查看'),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<_CommunityTab>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(
+                  value: _CommunityTab.comments,
+                  icon: Icon(_CommunityTab.comments.icon, size: 16),
+                  label: Text(
+                    '${_CommunityTab.comments.label}${countSuffix(commentsTotal)}',
+                  ),
+                ),
+                ButtonSegment(
+                  value: _CommunityTab.reviews,
+                  icon: Icon(_CommunityTab.reviews.icon, size: 16),
+                  label: Text(
+                    '${_CommunityTab.reviews.label}${countSuffix(reviewsTotal)}',
+                  ),
+                ),
+                ButtonSegment(
+                  value: _CommunityTab.topics,
+                  icon: Icon(_CommunityTab.topics.icon, size: 16),
+                  label: Text(
+                    '${_CommunityTab.topics.label}${countSuffix(topicsTotal)}',
+                  ),
+                ),
+              ],
+              selected: {_communityTab},
+              onSelectionChanged: (sel) =>
+                  setState(() => _communityTab = sel.first),
+            ),
+          ),
+          const SizedBox(height: 16),
+          switch (_communityTab) {
+            _CommunityTab.comments =>
+              _buildSubjectCommentsTab(context, commentsAsync, isWide),
+            _CommunityTab.reviews =>
+              _buildSubjectReviewsTab(context, reviewsAsync),
+            _CommunityTab.topics =>
+              _buildSubjectTopicsTab(context, topicsAsync),
+          },
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubjectCommentsTab(
+    BuildContext context,
+    AsyncValue<BangumiPagedList<BangumiSubjectComment>> commentsAsync,
+    bool isWide,
+  ) {
+    return commentsAsync.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 28),
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      error: (_, _) => _buildCommunityRetryBox(
+        message: '暂时无法读取 Bangumi 吐槽箱',
+        onRetry: () => ref.invalidate(subjectCommentsProvider(widget.subjectId)),
+      ),
+      data: (paged) {
+        if (paged.items.isEmpty) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: Text(
+                '暂无用户吐槽短评',
+                style: TextStyle(color: Color(0xFF7B676B)),
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final twoCols = isWide && constraints.maxWidth >= 680;
+                final cardWidth = twoCols
+                    ? (constraints.maxWidth - 14) / 2
+                    : constraints.maxWidth;
+
+                return Wrap(
+                  spacing: 14,
+                  runSpacing: 12,
+                  children: [
+                    for (final item in paged.items)
+                      SizedBox(
+                        width: cardWidth,
+                        child: _SubjectCommentCard(comment: item),
+                      ),
+                  ],
+                );
+              },
+            ),
+            if (paged.hasMore) ...[
+              const SizedBox(height: 16),
+              Center(
+                child: OutlinedButton.icon(
+                  onPressed: paged.isLoadingMore
+                      ? null
+                      : () => ref
+                          .read(
+                            subjectCommentsProvider(widget.subjectId).notifier,
+                          )
+                          .loadMore(),
+                  icon: paged.isLoadingMore
+                      ? const SizedBox.square(
+                          dimension: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.expand_more_rounded, size: 18),
+                  label: Text(
+                    paged.isLoadingMore
+                        ? '加载中…'
+                        : '加载更多吐槽（已显示 ${paged.items.length}${paged.total > 0 ? ' / ${paged.total}' : ''}）',
+                  ),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildSubjectReviewsTab(
+    BuildContext context,
+    AsyncValue<BangumiPagedList<BangumiSubjectReview>> reviewsAsync,
+  ) {
+    return reviewsAsync.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 28),
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      error: (_, _) => _buildCommunityRetryBox(
+        message: '暂时无法读取 Bangumi 长评日志',
+        onRetry: () => ref.invalidate(subjectReviewsProvider(widget.subjectId)),
+      ),
+      data: (paged) {
+        if (paged.items.isEmpty) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: Text(
+                '暂无长评日志',
+                style: TextStyle(color: Color(0xFF7B676B)),
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          children: [
+            for (var i = 0; i < paged.items.length; i++) ...[
+              if (i > 0) const SizedBox(height: 10),
+              _SubjectReviewCard(review: paged.items[i]),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildSubjectTopicsTab(
+    BuildContext context,
+    AsyncValue<BangumiPagedList<BangumiSubjectTopic>> topicsAsync,
+  ) {
+    return topicsAsync.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 28),
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      error: (_, _) => _buildCommunityRetryBox(
+        message: '暂时无法读取 Bangumi 讨论版',
+        onRetry: () => ref.invalidate(subjectTopicsProvider(widget.subjectId)),
+      ),
+      data: (paged) {
+        if (paged.items.isEmpty) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: Text(
+                '暂无讨论版帖子',
+                style: TextStyle(color: Color(0xFF7B676B)),
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          children: [
+            for (var i = 0; i < paged.items.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              _SubjectTopicRow(topic: paged.items[i]),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildCommunityRetryBox({
+    required String message,
+    required VoidCallback onRetry,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 20),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(message, style: const TextStyle(color: Color(0xFF6E5B5F))),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('重新加载'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CollectionReviewDraft {
+  const _CollectionReviewDraft({
+    required this.collectionType,
+    required this.rate,
+    required this.comment,
+  });
+
+  final int collectionType;
+  final int rate;
+  final String comment;
+}
+
+/// 对齐 Bangumi 网页端「收藏盒」的合一评价弹窗：
+/// 在同一次请求（`POST /v0/users/-/collections/{subject_id}`）中一并完成收藏状态、1~10 星打分与吐槽简评保存。
+class _CollectionReviewDialog extends StatefulWidget {
+  const _CollectionReviewDialog({
+    required this.initialCollectionType,
+    required this.initialRate,
+    required this.initialComment,
+  });
+
+  final int initialCollectionType;
+  final int initialRate;
+  final String initialComment;
+
+  @override
+  State<_CollectionReviewDialog> createState() =>
+      _CollectionReviewDialogState();
+}
+
+class _CollectionReviewDialogState extends State<_CollectionReviewDialog> {
+  static const List<int> _types = [
+    BangumiCollectionType.wish,
+    BangumiCollectionType.doing,
+    BangumiCollectionType.collect,
+    BangumiCollectionType.onHold,
+    BangumiCollectionType.dropped,
+  ];
+
+  late int _collectionType = widget.initialCollectionType;
+  late int _rate = widget.initialRate.clamp(0, 10);
+  int? _hoverRate;
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialComment,
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  static String _wordOf(int score) => switch (score) {
+        10 => '超神作 (10)',
+        9 => '神作 (9)',
+        8 => '力荐 (8)',
+        7 => '推荐 (7)',
+        6 => '还行 (6)',
+        5 => '不过不失 (5)',
+        4 => '较差 (4)',
+        3 => '差 (3)',
+        2 => '很差 (2)',
+        1 => '不忍直视 (1)',
+        _ => '未评分',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final previewRate = _hoverRate ?? _rate;
+
+    return AlertDialog(
+      title: const Text('我的评分与吐槽'),
+      content: SizedBox(
+        width: 456,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '收藏状态',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: BangumiTheme.onSakuraDark,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in _types)
+                  ChoiceChip(
+                    label: Text(BangumiCollectionType.labelOf(t)),
+                    selected: _collectionType == t,
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    labelStyle: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: _collectionType == t
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: _collectionType == t
+                          ? BangumiTheme.onSakuraDark
+                          : null,
+                    ),
+                    onSelected: (_) => setState(() => _collectionType = t),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const Text(
+                  '我的评分',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: BangumiTheme.onSakuraDark,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: previewRate > 0
+                        ? const Color(0xFFFFF4DC)
+                        : BangumiTheme.mutedCardBg,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2.5,
+                    ),
+                    child: Text(
+                      _wordOf(previewRate),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: previewRate > 0
+                            ? const Color(0xFF8A5400)
+                            : const Color(0xFF756165),
+                      ),
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                if (_rate > 0)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: () => setState(() {
+                      _rate = 0;
+                      _hoverRate = null;
+                    }),
+                    child: const Text(
+                      '清除评分',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xFFFDFAFA),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: BangumiTheme.divider),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 6,
+                ),
+                child: MouseRegion(
+                  onExit: (_) {
+                    if (_hoverRate != null) {
+                      setState(() => _hoverRate = null);
+                    }
+                  },
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      for (var s = 1; s <= 10; s++)
+                        MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          onEnter: (_) => setState(() => _hoverRate = s),
+                          onHover: (_) {
+                            if (_hoverRate != s) {
+                              setState(() => _hoverRate = s);
+                            }
+                          },
+                          child: GestureDetector(
+                            key: ValueKey('review_star_$s'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => setState(
+                              () => _rate = (_rate == s) ? 0 : s,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                                vertical: 4,
+                              ),
+                              child: Icon(
+                                s <= previewRate
+                                    ? Icons.star_rounded
+                                    : Icons.star_outline_rounded,
+                                size: 26,
+                                color: s <= previewRate
+                                    ? const Color(0xFFF5A623)
+                                    : const Color(0xFFCBB6BA),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              '吐槽简评（可选）',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: BangumiTheme.onSakuraDark,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _ctrl,
+              maxLines: 4,
+              maxLength: 200,
+              decoration: const InputDecoration(
+                hintText: '写下你的追番感想与吐槽（最多 200 字）…',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(
+            context,
+            _CollectionReviewDraft(
+              collectionType: _collectionType,
+              rate: _rate,
+              comment: _ctrl.text.trim(),
+            ),
+          ),
+          child: const Text('保存评价'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SubjectCommentCard extends StatelessWidget {
+  const _SubjectCommentCard({required this.comment});
+
+  final BangumiSubjectComment comment;
+
+  @override
+  Widget build(BuildContext context) {
+    final statusBadge = BangumiTheme.collectionBadgeOf(comment.collectionType);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xFFFDFAFA),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: BangumiTheme.divider),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                BangumiCommentAvatar(user: comment.user, size: 32),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        comment.user.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (comment.updatedAt > 0)
+                        Text(
+                          formatBangumiUnixSeconds(comment.updatedAt),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF8C787C),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (statusBadge != null) ...[
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: BangumiTheme.sakuraSoft,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        statusBadge.$3,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: BangumiTheme.onSakuraDark,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                if (comment.rate > 0)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF4DC),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFFF5D48F)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.star_rounded,
+                            size: 13,
+                            color: Color(0xFFE69917),
+                          ),
+                          const SizedBox(width: 2),
+                          Text(
+                            '${comment.rate}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF8A5400),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            SelectionArea(
+              child: BangumiBbcodeView(
+                rawText: comment.comment,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SubjectReviewCard extends StatelessWidget {
+  const _SubjectReviewCard({required this.review});
+
+  final BangumiSubjectReview review;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFFFDFAFA),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(13),
+        side: const BorderSide(color: BangumiTheme.divider),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => ExternalUrlLauncher.openUrl(review.webUrl),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  BangumiCommentAvatar(user: review.user, size: 28),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      review.user.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF5D4A4E),
+                      ),
+                    ),
+                  ),
+                  if (review.replyCount > 0) ...[
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: BangumiTheme.sakuraSoft,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          '+${review.replyCount} 回复',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: BangumiTheme.primaryPink,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  if (review.updatedAt > 0)
+                    Text(
+                      formatBangumiUnixSeconds(review.updatedAt),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF8C787C),
+                      ),
+                    ),
+                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.open_in_new_rounded,
+                    size: 14,
+                    color: Color(0xFF9C878B),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                review.title,
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: BangumiTheme.onSakuraDark,
+                ),
+              ),
+              if (review.summary.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  review.summary,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    height: 1.55,
+                    color: Color(0xFF4A383C),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SubjectTopicRow extends StatelessWidget {
+  const _SubjectTopicRow({required this.topic});
+
+  final BangumiSubjectTopic topic;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFFFDFAFA),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(11),
+        side: const BorderSide(color: BangumiTheme.divider),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => ExternalUrlLauncher.openUrl(topic.webUrl),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+          child: Row(
+            children: [
+              BangumiCommentAvatar(user: topic.creator, size: 28),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      topic.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${topic.creator.displayName}${topic.updatedAt > 0 ? '  ·  ${formatBangumiUnixSeconds(topic.updatedAt)}' : ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF8C787C),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: topic.replyCount > 0
+                      ? BangumiTheme.sakuraSoft
+                      : BangumiTheme.mutedCardBg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    '+${topic.replyCount}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: topic.replyCount > 0
+                          ? BangumiTheme.primaryPink
+                          : const Color(0xFF8C787C),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Icon(
+                Icons.open_in_new_rounded,
+                size: 14,
+                color: Color(0xFF9C878B),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ManualProgressDialog extends StatefulWidget {

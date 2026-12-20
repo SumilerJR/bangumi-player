@@ -618,23 +618,31 @@ class SubjectDetailController
   Future<void> changeCollectionStatus({
     int? collectionType,
     int? rate,
+    String? comment,
   }) async {
     final current = state.asData?.value;
     if (current == null) return;
+    final prevUser = current.userStatus;
+    // 若条目尚未被收藏且用户直接打分或写吐槽，默认一并设为「在看」以满足 Bangumi 写入约束
+    final effectiveType = collectionType ??
+        ((prevUser == null && (rate != null || comment != null))
+            ? BangumiCollectionType.doing
+            : null);
     final service = ref.read(bangumiSubjectDetailServiceProvider);
     await service.updateSubjectCollection(
       subjectId: subjectId,
-      collectionType: collectionType,
+      collectionType: effectiveType,
       rate: rate,
+      comment: comment,
     );
-    final prevUser = current.userStatus;
     final nextUser = (prevUser ??
             BangumiUserSubjectStatus(
-              collectionType: collectionType ?? BangumiCollectionType.doing,
+              collectionType: effectiveType ?? BangumiCollectionType.doing,
             ))
         .copyWith(
-      collectionType: collectionType ?? prevUser?.collectionType,
+      collectionType: effectiveType ?? prevUser?.collectionType,
       rate: rate ?? prevUser?.rate,
+      comment: comment ?? prevUser?.comment,
     );
     var nextEpisodes = current.episodes;
     if (collectionType == BangumiCollectionType.collect) {
