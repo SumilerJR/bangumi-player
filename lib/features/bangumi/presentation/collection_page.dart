@@ -101,6 +101,11 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
                       ),
                     ),
                   ),
+                  IconButton(
+                    tooltip: '搜索全部番剧 (⌘K)',
+                    icon: const Icon(Icons.search_rounded),
+                    onPressed: () => context.go('/search'),
+                  ),
                   if (username != null) ...[
                     TextButton.icon(
                       onPressed: () => _chooseAccount(username),

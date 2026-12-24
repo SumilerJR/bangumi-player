@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,6 +35,7 @@ class BrowseShell extends ConsumerWidget {
       Icons.calendar_month_outlined,
       Icons.calendar_month_rounded,
     ),
+    ('/search', '搜索', Icons.search_rounded, Icons.saved_search_rounded),
     ('/library', '本地', Icons.folder_outlined, Icons.folder_rounded),
     (
       '/player',
@@ -44,18 +46,26 @@ class BrowseShell extends ConsumerWidget {
     ('/settings', '设置', Icons.settings_outlined, Icons.settings_rounded),
   ];
 
+  /// 桌面宽屏断点：满足条件时显示左侧纵向 `NavigationRail`，否则退回底部横向 `NavigationBar`。
+  static bool isWideLayout(Size size) =>
+      size.width >= 760 && size.height >= 440;
+
+  /// 根据路由路径查询左侧导航栏的自上而下顺序索引；未命中时回落为 `0`（追番）。
+  static int tabIndexOf(String location) {
+    final rawIndex = _items.indexWhere((item) => item.$1 == location);
+    return rawIndex >= 0 ? rawIndex : 0;
+  }
+
   // 使用 getter 而非 static final 缓存，确保热重载（r）修改主题色值后立即生效。
   static ThemeData get _theme => BangumiTheme.light();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final rawIndex = _items.indexWhere((item) => item.$1 == location);
-    final index = rawIndex >= 0 ? rawIndex : 0;
+    final index = tabIndexOf(location);
     final isPlayerFullscreen = location == '/player' &&
         ref.watch(playerControllerProvider.select((s) => s.isFullscreen));
 
-    final size = MediaQuery.sizeOf(context);
-    final wide = size.width >= 760 && size.height >= 440;
+    final wide = isWideLayout(MediaQuery.sizeOf(context));
     final useMacImmersive = !isPlayerFullscreen &&
         (immersiveMacTitleBar ??
             (!kIsWeb &&
@@ -82,7 +92,20 @@ class BrowseShell extends ConsumerWidget {
       }
     }
 
-    return Theme(
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
+          if (!isPlayerFullscreen) {
+            navigate(tabIndexOf('/search'));
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+          if (!isPlayerFullscreen) {
+            navigate(tabIndexOf('/search'));
+          }
+        },
+      },
+      child: Theme(
       data: _theme,
       child: Scaffold(
         body: Row(
@@ -192,6 +215,7 @@ class BrowseShell extends ConsumerWidget {
                 ),
               ),
       ),
+    ),
     );
   }
 }
