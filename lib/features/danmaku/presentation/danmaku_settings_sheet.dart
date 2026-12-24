@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/bangumi_theme.dart';
 import 'danmaku_controller.dart';
+import 'danmaku_filter_dialog.dart';
 
 class DanmakuSettingsSheet extends ConsumerWidget {
   const DanmakuSettingsSheet({super.key});
@@ -158,7 +159,25 @@ class DanmakuSettingsSheet extends ConsumerWidget {
                 onSelected: (v) =>
                     notifier.updateConfig(cfg.copyWith(hideScroll: v)),
               ),
+              FilterChip(
+                label: const Text('屏蔽彩色'),
+                selected: cfg.hideColor,
+                onSelected: (_) => notifier.toggleHideColor(),
+              ),
             ],
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => const DanmakuFilterDialog(),
+            ),
+            icon: const Icon(Icons.filter_alt_outlined, size: 18),
+            label: Text(
+              cfg.activeBlockRuleCount > 0
+                  ? '屏蔽词 / 正则过滤（已启用 ${cfg.activeBlockRuleCount} 条）'
+                  : '管理关键词 / 正则屏蔽规则',
+            ),
           ),
         ],
       ),
@@ -259,7 +278,9 @@ class DanmakuSettingsPopover extends ConsumerWidget {
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  '弹幕设置（${state.comments.length} 条）',
+                  state.blockedCommentCount > 0
+                      ? '弹幕设置（${state.comments.length} 条 · 已过滤 ${state.blockedCommentCount}）'
+                      : '弹幕设置（${state.comments.length} 条）',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -322,12 +343,91 @@ class DanmakuSettingsPopover extends ConsumerWidget {
                 ),
               ),
               _PopoverToggleChip(
+                label: '屏蔽彩色',
+                selected: cfg.hideColor,
+                dark: dark,
+                onTap: notifier.toggleHideColor,
+              ),
+              _PopoverToggleChip(
                 label: '来源着色',
                 selected: cfg.colorBySource,
                 dark: dark,
                 onTap: notifier.toggleColorBySource,
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                showDialog<void>(
+                  context: context,
+                  builder: (_) => const DanmakuFilterDialog(),
+                );
+              },
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: cfg.activeBlockRuleCount > 0
+                      ? (dark ? const Color(0x2EF09199) : BangumiTheme.sakuraSoft)
+                      : (dark
+                          ? Colors.white.withValues(alpha: 0.06)
+                          : BangumiTheme.mutedCardBg),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: cfg.activeBlockRuleCount > 0
+                        ? (dark
+                            ? const Color(0x66F09199)
+                            : BangumiTheme.sakuraBorder)
+                        : borderColor,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.filter_alt_outlined,
+                        size: 15,
+                        color: cfg.activeBlockRuleCount > 0
+                            ? accent
+                            : secondaryText,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          cfg.activeBlockRuleCount > 0
+                              ? '屏蔽词 / 正则规则（${cfg.activeBlockRuleCount} 条生效）'
+                              : '关键词 / 正则剧透屏蔽',
+                          style: TextStyle(
+                            color: primaryText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '管理',
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: accent,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
           const SizedBox(height: 10),
           Divider(height: 1, color: borderColor),

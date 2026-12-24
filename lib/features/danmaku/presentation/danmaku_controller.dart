@@ -1,11 +1,17 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../settings/data/settings_repository.dart';
 import '../data/danmaku_repository.dart';
+import '../domain/danmaku_filter.dart';
 import '../domain/danmaku_models.dart';
 
 class DanmakuState {
   const DanmakuState({
     this.comments = const [],
+    this.rawComments = const [],
     this.tracks = const [],
     this.dandanEpisodeId,
     this.dandanAnimeId,
@@ -19,7 +25,11 @@ class DanmakuState {
     this.config = const DanmakuDisplayConfig(),
   });
 
+  /// 经过过滤规则（彩色屏蔽 / 关键词 / 正则）后的可展示弹幕列表。
   final List<DanmakuComment> comments;
+
+  /// 已启用弹幕源合并后的未过滤原始弹幕列表（供规则弹窗实时预览命中数与撤销规则时瞬间恢复）。
+  final List<DanmakuComment> rawComments;
   final List<DanmakuSourceTrack> tracks;
   final int? dandanEpisodeId;
   final int? dandanAnimeId;
@@ -34,8 +44,15 @@ class DanmakuState {
 
   int get enabledTrackCount => tracks.where((t) => t.enabled).length;
 
+  /// 当前剧集被彩色 / 关键词 / 正则规则过滤掉的弹幕条数。
+  int get blockedCommentCount {
+    final diff = rawComments.length - comments.length;
+    return diff > 0 ? diff : 0;
+  }
+
   DanmakuState copyWith({
     List<DanmakuComment>? comments,
+    List<DanmakuComment>? rawComments,
     List<DanmakuSourceTrack>? tracks,
     int? dandanEpisodeId,
     bool clearEpisode = false,
@@ -52,6 +69,7 @@ class DanmakuState {
   }) {
     return DanmakuState(
       comments: comments ?? this.comments,
+      rawComments: rawComments ?? this.rawComments,
       tracks: tracks ?? this.tracks,
       dandanEpisodeId:
           clearEpisode ? null : (dandanEpisodeId ?? this.dandanEpisodeId),
@@ -79,9 +97,63 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
   String? _activeFileHash;
   int _activeDurationSeconds = 0;
   double? _activeParsedEpisode;
+  Timer? _persistTimer;
+  bool _configMutatedLocally = false;
+  bool _disposed = false;
+  int _ruleIdSeq = 0;
 
   @override
-  DanmakuState build() => const DanmakuState();
+  DanmakuState build() {
+    _disposed = false;
+    _configMutatedLocally = false;
+    ref.onDispose(() {
+      _disposed = true;
+      _persistTimer?.cancel();
+      _persistTimer = null;
+    });
+    unawaited(_restorePersistedConfig());
+    return const DanmakuState();
+  }
+
+  Future<void> _restorePersistedConfig() async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+    try {
+      final loaded = await ref
+          .read(settingsRepositoryProvider)
+          .loadDanmakuDisplayConfig();
+      if (_disposed || _configMutatedLocally) return;
+      final effective = loaded.copyWith(
+        timeOffsetSeconds: state.config.timeOffsetSeconds,
+      );
+      if (effective == state.config) return;
+      final filtered = _filterRawComments(state.rawComments, effective);
+      state = state.copyWith(
+        config: effective,
+        comments: filtered,
+      );
+    } catch (_) {}
+  }
+
+  List<DanmakuComment> _filterRawComments(
+    List<DanmakuComment> raw,
+    DanmakuDisplayConfig config,
+  ) {
+    final filter = CompiledDanmakuFilter.fromConfig(config);
+    return filter.filterComments(raw);
+  }
+
+  void _schedulePersistConfig(DanmakuDisplayConfig config) {
+    _configMutatedLocally = true;
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(milliseconds: 220), () {
+      if (_disposed) return;
+      unawaited(
+        ref.read(settingsRepositoryProvider).saveDanmakuDisplayConfig(config),
+      );
+    });
+  }
 
   void resetForNewFile() {
     _activeFilePath = null;
@@ -102,10 +174,12 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
         newTrack,
         ...state.tracks.where((t) => t.id != newTrack.id),
       ];
+      final raw = DanmakuLoadResult.mergeEnabledTracks(updatedTracks);
       state = state.copyWith(
         isLoading: false,
         tracks: updatedTracks,
-        comments: DanmakuLoadResult.mergeEnabledTracks(updatedTracks),
+        rawComments: raw,
+        comments: _filterRawComments(raw, state.config),
         dandanEpisodeId: state.dandanEpisodeId ?? 0,
         animeTitle: state.animeTitle ?? result.animeTitle,
         episodeTitle: state.episodeTitle ?? result.episodeTitle,
@@ -139,6 +213,7 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
       pendingTrackTotal: 0,
       clearError: true,
       comments: forceRefresh ? state.comments : const [],
+      rawComments: forceRefresh ? state.rawComments : const [],
       tracks: forceRefresh ? state.tracks : const [],
     );
 
@@ -170,11 +245,13 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
                 t,
           ];
           final primary = mergedTracks.firstOrNull;
+          final raw = DanmakuLoadResult.mergeEnabledTracks(mergedTracks);
           state = state.copyWith(
             isLoading: true,
             pendingTrackTotal: totalCandidates,
             tracks: mergedTracks,
-            comments: DanmakuLoadResult.mergeEnabledTracks(mergedTracks),
+            rawComments: raw,
+            comments: _filterRawComments(raw, state.config),
             dandanEpisodeId: primary?.episodeId,
             dandanAnimeId: primary?.animeId,
             animeTitle: animeTitle ?? state.animeTitle,
@@ -192,6 +269,7 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
           pendingTrackTotal: 0,
           clearEpisode: true,
           comments: const [],
+          rawComments: const [],
           tracks: const [],
           errorMessage: '未自动匹配到弹幕，可在右侧「+ 搜索添加源」手动添加，或拖入本地 .xml 弹幕',
         );
@@ -204,6 +282,7 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
           pendingTrackTotal: 0,
           clearEpisode: true,
           comments: const [],
+          rawComments: const [],
           tracks: const [],
           clearError: true,
         );
@@ -221,11 +300,13 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
           else
             t,
       ];
+      final raw = DanmakuLoadResult.mergeEnabledTracks(finalTracks);
 
       state = state.copyWith(
         isLoading: false,
         pendingTrackTotal: finalTracks.length,
-        comments: DanmakuLoadResult.mergeEnabledTracks(finalTracks),
+        rawComments: raw,
+        comments: _filterRawComments(raw, state.config),
         tracks: finalTracks,
         dandanEpisodeId: result.dandanEpisodeId,
         dandanAnimeId: result.dandanAnimeId,
@@ -251,18 +332,22 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
       for (final track in state.tracks)
         if (track.id == trackId) track.copyWith(enabled: enabled) else track,
     ];
+    final raw = DanmakuLoadResult.mergeEnabledTracks(updated);
     state = state.copyWith(
       tracks: updated,
-      comments: DanmakuLoadResult.mergeEnabledTracks(updated),
+      rawComments: raw,
+      comments: _filterRawComments(raw, state.config),
     );
   }
 
   /// 从当前剧集的弹幕源列表中移除指定弹幕源，并实时重算合并弹幕池。
   void removeTrack(String trackId) {
     final updated = state.tracks.where((t) => t.id != trackId).toList();
+    final raw = DanmakuLoadResult.mergeEnabledTracks(updated);
     state = state.copyWith(
       tracks: updated,
-      comments: DanmakuLoadResult.mergeEnabledTracks(updated),
+      rawComments: raw,
+      comments: _filterRawComments(raw, state.config),
     );
   }
 
@@ -276,10 +361,12 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
         ...state.tracks.where((t) => t.id != newTrack.id),
         newTrack,
       ];
+      final raw = DanmakuLoadResult.mergeEnabledTracks(updated);
       state = state.copyWith(
         isLoading: false,
         tracks: updated,
-        comments: DanmakuLoadResult.mergeEnabledTracks(updated),
+        rawComments: raw,
+        comments: _filterRawComments(raw, state.config),
         dandanEpisodeId: state.dandanEpisodeId ?? item.episodeId,
         animeTitle: state.animeTitle ?? newTrack.animeTitle,
         episodeTitle: state.episodeTitle ?? newTrack.episodeTitle,
@@ -312,7 +399,8 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
       if (_activeFilePath != filePath) return;
       state = state.copyWith(
         isLoading: false,
-        comments: result.comments,
+        rawComments: result.comments,
+        comments: _filterRawComments(result.comments, state.config),
         tracks: result.tracks,
         dandanEpisodeId: result.dandanEpisodeId,
         dandanAnimeId: result.dandanAnimeId,
@@ -353,7 +441,8 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
       );
       state = state.copyWith(
         isLoading: false,
-        comments: comments,
+        rawComments: comments,
+        comments: _filterRawComments(comments, state.config),
         fromCache: fromCache,
         clearError: true,
       );
@@ -366,18 +455,103 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
   }
 
   void toggleEnabled() {
-    state = state.copyWith(
-      config: state.config.copyWith(enabled: !state.config.enabled),
-    );
+    updateConfig(state.config.copyWith(enabled: !state.config.enabled));
   }
 
   void toggleColorBySource() {
-    state = state.copyWith(
-      config: state.config.copyWith(colorBySource: !state.config.colorBySource),
+    updateConfig(
+      state.config.copyWith(colorBySource: !state.config.colorBySource),
     );
   }
 
+  void toggleHideColor() {
+    updateConfig(state.config.copyWith(hideColor: !state.config.hideColor));
+  }
+
+  /// 添加一条关键词或正则过滤规则（若已存在相同类型与内容则自动去重并置为启用）。
+  String? addBlockRule({
+    required String pattern,
+    required bool isRegex,
+  }) {
+    final cleaned = pattern.trim();
+    if (cleaned.isEmpty) return '请输入要屏蔽的关键词或正则表达式';
+    if (isRegex) {
+      final err = CompiledDanmakuFilter.validateRegex(cleaned);
+      if (err != null) return err;
+    }
+
+    final existingIndex = state.config.blockRules.indexWhere(
+      (r) =>
+          r.isRegex == isRegex &&
+          (isRegex
+              ? r.pattern == cleaned
+              : r.pattern.toLowerCase() == cleaned.toLowerCase()),
+    );
+
+    final List<DanmakuBlockRule> nextRules;
+    if (existingIndex >= 0) {
+      nextRules = [
+        for (var i = 0; i < state.config.blockRules.length; i++)
+          if (i == existingIndex)
+            state.config.blockRules[i].copyWith(enabled: true)
+          else
+            state.config.blockRules[i],
+      ];
+    } else {
+      final id =
+          'rule_${DateTime.now().microsecondsSinceEpoch}_${++_ruleIdSeq}';
+      nextRules = [
+        DanmakuBlockRule(id: id, pattern: cleaned, isRegex: isRegex),
+        ...state.config.blockRules,
+      ];
+    }
+
+    updateConfig(
+      state.config.copyWith(
+        blockRules: List<DanmakuBlockRule>.unmodifiable(nextRules),
+      ),
+    );
+    return null;
+  }
+
+  void toggleBlockRule(String ruleId, bool enabled) {
+    final nextRules = [
+      for (final r in state.config.blockRules)
+        if (r.id == ruleId) r.copyWith(enabled: enabled) else r,
+    ];
+    updateConfig(
+      state.config.copyWith(
+        blockRules: List<DanmakuBlockRule>.unmodifiable(nextRules),
+      ),
+    );
+  }
+
+  void removeBlockRule(String ruleId) {
+    final nextRules = state.config.blockRules
+        .where((r) => r.id != ruleId)
+        .toList(growable: false);
+    updateConfig(
+      state.config.copyWith(
+        blockRules: List<DanmakuBlockRule>.unmodifiable(nextRules),
+      ),
+    );
+  }
+
+  void clearBlockRules() {
+    if (state.config.blockRules.isEmpty) return;
+    updateConfig(state.config.copyWith(blockRules: const []));
+  }
+
   void updateConfig(DanmakuDisplayConfig config) {
-    state = state.copyWith(config: config);
+    final filterChanged = state.config.hideColor != config.hideColor ||
+        state.config.blockRules != config.blockRules;
+    final nextComments = filterChanged
+        ? _filterRawComments(state.rawComments, config)
+        : state.comments;
+    state = state.copyWith(
+      config: config,
+      comments: nextComments,
+    );
+    _schedulePersistConfig(config);
   }
 }

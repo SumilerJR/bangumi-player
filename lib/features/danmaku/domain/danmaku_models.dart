@@ -1,3 +1,7 @@
+import 'package:flutter/foundation.dart';
+
+import 'danmaku_filter.dart';
+
 enum DanmakuMode {
   scroll,
   bottom,
@@ -293,8 +297,10 @@ class DanmakuDisplayConfig {
     this.hideTop = false,
     this.hideBottom = false,
     this.hideScroll = false,
+    this.hideColor = false,
     this.timeOffsetSeconds = 0.0,
     this.colorBySource = false,
+    this.blockRules = const [],
   });
 
   final bool enabled;
@@ -306,11 +312,20 @@ class DanmakuDisplayConfig {
   final bool hideBottom;
   final bool hideScroll;
 
+  /// 开启后屏蔽非白色彩色弹幕（按弹幕原始色彩判断，不受「按来源着色」影响）。
+  final bool hideColor;
+
   /// 弹幕时间轴偏移（秒）：正数表示弹幕延后出现，负数表示弹幕提前出现。
   final double timeOffsetSeconds;
 
   /// 开启后按各弹幕源的代表色渲染弹幕文字，直观区分不同平台的弹幕。
   final bool colorBySource;
+
+  /// 关键词与正则表达式屏蔽规则列表。
+  final List<DanmakuBlockRule> blockRules;
+
+  /// 当前已启用的关键词/正则屏蔽规则数量。
+  int get activeBlockRuleCount => blockRules.where((r) => r.enabled).length;
 
   DanmakuDisplayConfig copyWith({
     bool? enabled,
@@ -321,8 +336,10 @@ class DanmakuDisplayConfig {
     bool? hideTop,
     bool? hideBottom,
     bool? hideScroll,
+    bool? hideColor,
     double? timeOffsetSeconds,
     bool? colorBySource,
+    List<DanmakuBlockRule>? blockRules,
   }) {
     return DanmakuDisplayConfig(
       enabled: enabled ?? this.enabled,
@@ -333,8 +350,57 @@ class DanmakuDisplayConfig {
       hideTop: hideTop ?? this.hideTop,
       hideBottom: hideBottom ?? this.hideBottom,
       hideScroll: hideScroll ?? this.hideScroll,
+      hideColor: hideColor ?? this.hideColor,
       timeOffsetSeconds: timeOffsetSeconds ?? this.timeOffsetSeconds,
       colorBySource: colorBySource ?? this.colorBySource,
+      blockRules: blockRules ?? this.blockRules,
+    );
+  }
+
+  /// 序列化为可持久化 JSON（不保存单集临时的 `timeOffsetSeconds`，避免误套用到其它番剧）。
+  Map<String, Object?> toPersistentJson() => {
+        'enabled': enabled,
+        'opacity': opacity,
+        'durationSeconds': durationSeconds,
+        'fontSize': fontSize,
+        'area': area,
+        'hideTop': hideTop,
+        'hideBottom': hideBottom,
+        'hideScroll': hideScroll,
+        'hideColor': hideColor,
+        'colorBySource': colorBySource,
+        'blockRules': [for (final r in blockRules) r.toJson()],
+      };
+
+  factory DanmakuDisplayConfig.fromPersistentJson(Map<dynamic, dynamic> json) {
+    final rawRules = json['blockRules'];
+    final parsedRules = <DanmakuBlockRule>[];
+    if (rawRules is List) {
+      for (final item in rawRules) {
+        final rule = DanmakuBlockRule.fromJson(item);
+        if (rule != null) parsedRules.add(rule);
+      }
+    }
+    double readDouble(String key, double fallback, double min, double max) {
+      final raw = json[key];
+      if (raw is num && raw.isFinite) {
+        return raw.toDouble().clamp(min, max);
+      }
+      return fallback;
+    }
+
+    return DanmakuDisplayConfig(
+      enabled: json['enabled'] != false,
+      opacity: readDouble('opacity', 0.85, 0.1, 1.0),
+      durationSeconds: readDouble('durationSeconds', 9.0, 4.0, 16.0),
+      fontSize: readDouble('fontSize', 20.0, 12.0, 36.0),
+      area: readDouble('area', 0.75, 0.25, 1.0),
+      hideTop: json['hideTop'] == true,
+      hideBottom: json['hideBottom'] == true,
+      hideScroll: json['hideScroll'] == true,
+      hideColor: json['hideColor'] == true,
+      colorBySource: json['colorBySource'] == true,
+      blockRules: List<DanmakuBlockRule>.unmodifiable(parsedRules),
     );
   }
 
@@ -350,8 +416,10 @@ class DanmakuDisplayConfig {
           hideTop == other.hideTop &&
           hideBottom == other.hideBottom &&
           hideScroll == other.hideScroll &&
+          hideColor == other.hideColor &&
           timeOffsetSeconds == other.timeOffsetSeconds &&
-          colorBySource == other.colorBySource;
+          colorBySource == other.colorBySource &&
+          listEquals(blockRules, other.blockRules);
 
   @override
   int get hashCode => Object.hash(
@@ -363,7 +431,9 @@ class DanmakuDisplayConfig {
         hideTop,
         hideBottom,
         hideScroll,
+        hideColor,
         timeOffsetSeconds,
         colorBySource,
+        Object.hashAll(blockRules),
       );
 }

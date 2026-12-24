@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/dandan_auth_interceptor.dart';
 import '../../../core/player/player_engine.dart';
+import '../../danmaku/domain/danmaku_models.dart';
 
 class SettingsKeys {
   const SettingsKeys._();
@@ -67,6 +68,40 @@ class BangumiSettingsConfig {
   final double syncThreshold;
 
   bool get hasToken => personalAccessToken.trim().isNotEmpty;
+}
+
+/// 播放器通用体验偏好（截图保存目录与播完自动连播下一集开关），异步落盘至独立 JSON 文件。
+class PlaybackPreferencesConfig {
+  const PlaybackPreferencesConfig({
+    this.screenshotDirectory = '',
+    this.autoPlayNextEpisode = true,
+  });
+
+  /// 自定义截图保存目录；为空时自动解析系统默认图片目录（`Pictures/BangumiPlayer`）。
+  final String screenshotDirectory;
+
+  /// 当前集播放完毕后是否自动连播下一集（默认开启）。
+  final bool autoPlayNextEpisode;
+
+  PlaybackPreferencesConfig copyWith({
+    String? screenshotDirectory,
+    bool? autoPlayNextEpisode,
+  }) {
+    return PlaybackPreferencesConfig(
+      screenshotDirectory: screenshotDirectory ?? this.screenshotDirectory,
+      autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaybackPreferencesConfig &&
+          other.screenshotDirectory == screenshotDirectory &&
+          other.autoPlayNextEpisode == autoPlayNextEpisode;
+
+  @override
+  int get hashCode => Object.hash(screenshotDirectory, autoPlayNextEpisode);
 }
 
 class SettingsRepository {
@@ -278,6 +313,77 @@ class SettingsRepository {
         SettingsKeys.videoInterpolationMode: config.interpolationMode.name,
         SettingsKeys.videoHwdecMode: config.hardwareDecodeMode.name,
         SettingsKeys.videoVapourSynthPath: config.vapourSynthScriptPath.trim(),
+      };
+      await file.writeAsString(jsonEncode(payload), flush: true);
+    } catch (_) {}
+  }
+
+  Future<File> _danmakuConfigFile() async {
+    final dir = await _supportDirProvider();
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return File(p.join(dir.path, 'danmaku_settings.json'));
+  }
+
+  /// 弹幕显示样式与过滤规则持久化（独立 JSON 文件，零钥匙串 IPC，播放中热修改零卡顿）。
+  Future<DanmakuDisplayConfig> loadDanmakuDisplayConfig() async {
+    try {
+      final file = await _danmakuConfigFile();
+      if (!file.existsSync()) return const DanmakuDisplayConfig();
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return const DanmakuDisplayConfig();
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return DanmakuDisplayConfig.fromPersistentJson(decoded);
+      }
+    } catch (_) {}
+    return const DanmakuDisplayConfig();
+  }
+
+  Future<void> saveDanmakuDisplayConfig(DanmakuDisplayConfig config) async {
+    try {
+      final file = await _danmakuConfigFile();
+      await file.writeAsString(
+        jsonEncode(config.toPersistentJson()),
+        flush: true,
+      );
+    } catch (_) {}
+  }
+
+  Future<File> _playbackPreferencesFile() async {
+    final dir = await _supportDirProvider();
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return File(p.join(dir.path, 'playback_preferences.json'));
+  }
+
+  /// 截图目录与自动连播开关持久化。
+  Future<PlaybackPreferencesConfig> loadPlaybackPreferences() async {
+    try {
+      final file = await _playbackPreferencesFile();
+      if (!file.existsSync()) return const PlaybackPreferencesConfig();
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return const PlaybackPreferencesConfig();
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return PlaybackPreferencesConfig(
+          screenshotDirectory:
+              (decoded['screenshotDirectory'] as String?)?.trim() ?? '',
+          autoPlayNextEpisode: decoded['autoPlayNextEpisode'] != false,
+        );
+      }
+    } catch (_) {}
+    return const PlaybackPreferencesConfig();
+  }
+
+  Future<void> savePlaybackPreferences(PlaybackPreferencesConfig config) async {
+    try {
+      final file = await _playbackPreferencesFile();
+      final payload = <String, Object>{
+        'screenshotDirectory': config.screenshotDirectory.trim(),
+        'autoPlayNextEpisode': config.autoPlayNextEpisode,
       };
       await file.writeAsString(jsonEncode(payload), flush: true);
     } catch (_) {}

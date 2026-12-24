@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../player/presentation/player_controller.dart';
+import '../domain/danmaku_filter.dart';
 import '../domain/danmaku_models.dart';
 import 'danmaku_controller.dart';
 
@@ -202,10 +203,18 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
     _stashedScrollItems.removeWhere((e) => purgeDeleted(e.item));
     _stashedStaticItems.removeWhere((e) => purgeDeleted(e.item));
 
-    // 2. 将刚刚取消勾选的弹幕源从在屏画布移入暂存池（立即从画面消失，其余源继续平滑滚动）
+    // 2. 将刚刚取消勾选的弹幕源或新命中过滤规则的在屏弹幕移入暂存池（立即从画面消失，其余源继续平滑滚动）
+    final filter = CompiledDanmakuFilter.fromConfig(next.config);
+    bool shouldHide(DanmakuItem<DanmakuComment> item) {
+      final meta = item.content.extra;
+      if (meta == null) return false;
+      final sid = meta.sourceId;
+      if (sid != null && !enabledTrackIds.contains(sid)) return true;
+      return filter.isBlocked(meta);
+    }
+
     ctrl.scrollDanmaku.removeWhere((item) {
-      final sid = item.content.extra?.sourceId;
-      if (sid != null && !enabledTrackIds.contains(sid)) {
+      if (shouldHide(item)) {
         _stashedScrollItems.add(
           _StashedDanmaku(item: item, stashedAtMs: nowMs),
         );
@@ -215,8 +224,7 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
       return false;
     });
     ctrl.staticDanmaku.removeWhere((item) {
-      final sid = item.content.extra?.sourceId;
-      if (sid != null && !enabledTrackIds.contains(sid)) {
+      if (shouldHide(item)) {
         _stashedStaticItems.add(
           _StashedDanmaku(item: item, stashedAtMs: nowMs),
         );
@@ -226,10 +234,9 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
       return false;
     });
 
-    // 3. 若用户重新勾选了刚刚隐藏的弹幕源，将尚未过期的在屏弹幕原位恢复回滚动列表
+    // 3. 若用户重新勾选了弹幕源或取消了过滤规则，将尚未过期的在屏弹幕原位恢复回滚动列表
     _stashedScrollItems.removeWhere((entry) {
-      final sid = entry.item.content.extra?.sourceId;
-      if (sid != null && enabledTrackIds.contains(sid)) {
+      if (!shouldHide(entry.item)) {
         ctrl.scrollDanmaku.add(entry.item);
         mutated = true;
         return true;
@@ -237,8 +244,7 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
       return false;
     });
     _stashedStaticItems.removeWhere((entry) {
-      final sid = entry.item.content.extra?.sourceId;
-      if (sid != null && enabledTrackIds.contains(sid)) {
+      if (!shouldHide(entry.item)) {
         ctrl.staticDanmaku.add(entry.item);
         mutated = true;
         return true;
@@ -317,11 +323,13 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
 
     // 即使当前处于全局隐藏态（enabled == false），仍保持发射与游标同步（画布 opacity 为 0 零绘制开销），
     // 这样用户再次点开弹幕开关时屏幕上立刻呈现当前时间窗口正在流动的弹幕，无需从右侧边缘重新起步。
+    final filter = CompiledDanmakuFilter.fromConfig(danmakuState.config);
     var emitted = 0;
     while (_nextIndex < _comments.length &&
         _comments[_nextIndex].timeSeconds <= posSec) {
       final item = _comments[_nextIndex];
       _nextIndex++;
+      if (filter.isBlocked(item)) continue;
       if (emitted < 40) {
         final effectiveColor = _resolveItemColor(item, danmakuState.config);
         ctrl.addDanmaku(
@@ -365,12 +373,16 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
       // 2. 调整时间偏移时需按新时间轴重定位
       final offsetChanged =
           prev?.config.timeOffsetSeconds != next.config.timeOffsetSeconds;
+      final filterRuleChanged =
+          prev?.config.hideColor != next.config.hideColor ||
+          prev?.config.blockRules != next.config.blockRules;
       if (offsetChanged) {
         _comments = next.comments;
         _hardResetForPosition(posSec);
       } else if (!identical(prev?.tracks, next.tracks) ||
-          !identical(prev?.comments, next.comments)) {
-        // 3. 单源勾选/取消勾选、删除单源、或增量新源到达：原位过滤在屏弹幕 + 无损更新游标，绝不 clear()
+          !identical(prev?.comments, next.comments) ||
+          filterRuleChanged) {
+        // 3. 单源勾选/取消勾选、删除单源、过滤规则变更或增量新源到达：原位过滤在屏弹幕 + 无损更新游标，绝不 clear()
         _comments = next.comments;
         _syncInFlightTrackVisibility(next);
         _alignCursorWithoutClear(posSec);
