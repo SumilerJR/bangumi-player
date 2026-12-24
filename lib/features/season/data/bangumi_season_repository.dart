@@ -122,7 +122,7 @@ class BangumiSeasonRepository implements SeasonRepository {
 
     final parsedItems = <int, SeasonalAnimeItem>{};
     for (final row in rows) {
-      final item = _parseSearchItem(row);
+      final item = parseSearchSubjectItem(row);
       if (item != null) {
         parsedItems.putIfAbsent(item.subjectId, () => item);
       }
@@ -204,7 +204,8 @@ class BangumiSeasonRepository implements SeasonRepository {
     );
   }
 
-  static SeasonalAnimeItem? _parseSearchItem(Object? raw) {
+  /// 将 Bangumi `/v0/search/subjects` 或 `/v0/subjects/{id}` 动画条目解析为统一海报卡片实体。
+  static SeasonalAnimeItem? parseSearchSubjectItem(Object? raw) {
     if (raw is! Map) return null;
     final type = raw['type'];
     if (type != null && type != 2) return null;
