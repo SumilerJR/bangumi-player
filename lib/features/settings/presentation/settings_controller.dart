@@ -73,3 +73,21 @@ class VideoEnhancementNotifier extends AsyncNotifier<VideoEnhancementConfig> {
     }
   }
 }
+
+final playbackPreferencesProvider = AsyncNotifierProvider<
+    PlaybackPreferencesNotifier, PlaybackPreferencesConfig>(
+  PlaybackPreferencesNotifier.new,
+);
+
+class PlaybackPreferencesNotifier
+    extends AsyncNotifier<PlaybackPreferencesConfig> {
+  @override
+  Future<PlaybackPreferencesConfig> build() {
+    return ref.read(settingsRepositoryProvider).loadPlaybackPreferences();
+  }
+
+  Future<void> save(PlaybackPreferencesConfig config) async {
+    state = AsyncData(config);
+    await ref.read(settingsRepositoryProvider).savePlaybackPreferences(config);
+  }
+}

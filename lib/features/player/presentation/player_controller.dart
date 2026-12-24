@@ -21,6 +21,29 @@ import '../../danmaku/presentation/danmaku_controller.dart';
 import '../../settings/data/settings_repository.dart';
 import '../../settings/presentation/settings_controller.dart';
 
+/// 切换到下一集后的顶部播报事件（通过递增 `seq` 保证每次切集精准触发一次 Toast）。
+class EpisodeSwitchNotice {
+  const EpisodeSwitchNotice({
+    required this.seq,
+    required this.fileName,
+    required this.isAutoNext,
+    this.episodeLabel,
+  });
+
+  final int seq;
+  final String fileName;
+  final bool isAutoNext;
+  final String? episodeLabel;
+
+  String get toastMessage {
+    final prefix = isAutoNext ? '已自动切换到下一集' : '已切换到下一集';
+    if (episodeLabel != null && episodeLabel!.trim().isNotEmpty) {
+      return '$prefix · 当前是$episodeLabel';
+    }
+    return '$prefix · $fileName';
+  }
+}
+
 class PlayerViewState {
   const PlayerViewState({
     this.filePath,
@@ -44,6 +67,11 @@ class PlayerViewState {
     this.subtitleTracks = const [PlayerSubtitleOption.off],
     this.activeSubtitleId = 'auto',
     this.isFullscreen = false,
+    this.autoPlayNextEpisode = true,
+    this.showUpNextPrompt = false,
+    this.upNextRemainingSeconds,
+    this.autoNextCanceledForCurrent = false,
+    this.episodeSwitchNotice,
     this.syncStatusMessage,
     this.errorMessage,
   });
@@ -73,6 +101,11 @@ class PlayerViewState {
   final String activeSubtitleId;
 
   final bool isFullscreen;
+  final bool autoPlayNextEpisode;
+  final bool showUpNextPrompt;
+  final int? upNextRemainingSeconds;
+  final bool autoNextCanceledForCurrent;
+  final EpisodeSwitchNotice? episodeSwitchNotice;
   final String? syncStatusMessage;
   final String? errorMessage;
 
@@ -98,13 +131,25 @@ class PlayerViewState {
     return idx >= 0 && idx < playlist.length - 1;
   }
 
-  String? get formattedEpisodeLabel {
-    final ep = parsedEpisode;
+  LocalMediaFile? get nextEpisode =>
+      hasNextEpisode ? playlist[currentPlaylistIndex + 1] : null;
+
+  static String? formatEpisodeSort(double? ep) {
     if (ep == null || !ep.isFinite || ep <= 0) return null;
     final text = ep.truncateToDouble() == ep
         ? ep.toInt().toString().padLeft(2, '0')
         : ep.toString();
     return '第 $text 话';
+  }
+
+  String? get formattedEpisodeLabel => formatEpisodeSort(parsedEpisode);
+
+  String? get nextEpisodeLabel {
+    final next = nextEpisode;
+    if (next == null) return null;
+    return formatEpisodeSort(
+      next.episodeSort ?? EpisodeParser.parse(next.fileName),
+    );
   }
 
   PlayerViewState copyWith({
@@ -135,6 +180,12 @@ class PlayerViewState {
     List<PlayerSubtitleOption>? subtitleTracks,
     String? activeSubtitleId,
     bool? isFullscreen,
+    bool? autoPlayNextEpisode,
+    bool? showUpNextPrompt,
+    int? upNextRemainingSeconds,
+    bool clearUpNextRemaining = false,
+    bool? autoNextCanceledForCurrent,
+    EpisodeSwitchNotice? episodeSwitchNotice,
     String? syncStatusMessage,
     bool clearSyncStatus = false,
     String? errorMessage,
@@ -169,6 +220,14 @@ class PlayerViewState {
       subtitleTracks: subtitleTracks ?? this.subtitleTracks,
       activeSubtitleId: activeSubtitleId ?? this.activeSubtitleId,
       isFullscreen: isFullscreen ?? this.isFullscreen,
+      autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
+      showUpNextPrompt: showUpNextPrompt ?? this.showUpNextPrompt,
+      upNextRemainingSeconds: clearUpNextRemaining
+          ? null
+          : (upNextRemainingSeconds ?? this.upNextRemainingSeconds),
+      autoNextCanceledForCurrent:
+          autoNextCanceledForCurrent ?? this.autoNextCanceledForCurrent,
+      episodeSwitchNotice: episodeSwitchNotice ?? this.episodeSwitchNotice,
       syncStatusMessage: clearSyncStatus
           ? null
           : (syncStatusMessage ?? this.syncStatusMessage),
@@ -191,16 +250,30 @@ class PlayerController extends Notifier<PlayerViewState> {
 
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<bool>? _playingSub;
+  StreamSubscription<bool>? _completedSub;
   StreamSubscription<List<PlayerSubtitleOption>>? _subtitleTracksSub;
   StreamSubscription<String>? _activeSubtitleSub;
   ListenerId? _windowFullscreenListenerId;
   DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
   bool _syncAttemptedForCurrentFile = false;
+  bool _autoNextTriggeredForCurrentFile = false;
   int _openSessionId = 0;
+  int _episodeSwitchSeq = 0;
   bool _userSkippedPrep = false;
   bool _pausedByExit = false;
   bool _enhancementPrefsLoaded = false;
+  bool _playbackPrefsLoaded = false;
   bool _disposed = false;
+
+  /// 计算临近播完弹出「下一集提示」的提前量窗口（标准番剧为最后 15 秒，极短视频自适应为 20% 时长）。
+  static Duration computeUpNextLeadWindow(Duration duration) {
+    if (duration <= Duration.zero) return Duration.zero;
+    if (duration >= const Duration(seconds: 60)) {
+      return const Duration(seconds: 15);
+    }
+    final ms = (duration.inMilliseconds * 0.2).round().clamp(3000, 15000);
+    return Duration(milliseconds: ms);
+  }
 
   @override
   PlayerViewState build() {
@@ -212,12 +285,14 @@ class PlayerController extends Notifier<PlayerViewState> {
       _disposed = true;
       _positionSub?.cancel();
       _playingSub?.cancel();
+      _completedSub?.cancel();
       _subtitleTracksSub?.cancel();
       _activeSubtitleSub?.cancel();
       _detachNativeFullscreenWatcher();
       unawaited(wakelock.setPlaying(false));
     });
     unawaited(_ensureEnhancementPrefsLoaded());
+    unawaited(_ensurePlaybackPrefsLoaded());
     return const PlayerViewState();
   }
 
@@ -286,6 +361,37 @@ class PlayerController extends Notifier<PlayerViewState> {
     } catch (_) {
       _enhancementPrefsLoaded = true;
     }
+  }
+
+  Future<void> _ensurePlaybackPrefsLoaded() async {
+    if (_playbackPrefsLoaded || _disposed) return;
+    try {
+      final prefs = await ref
+          .read(settingsRepositoryProvider)
+          .loadPlaybackPreferences();
+      if (_disposed || _playbackPrefsLoaded) return;
+      _playbackPrefsLoaded = true;
+      if (prefs.autoPlayNextEpisode != state.autoPlayNextEpisode) {
+        state = state.copyWith(autoPlayNextEpisode: prefs.autoPlayNextEpisode);
+      }
+    } catch (_) {
+      _playbackPrefsLoaded = true;
+    }
+  }
+
+  void setAutoPlayNextEpisode(bool enabled) {
+    _playbackPrefsLoaded = true;
+    if (state.autoPlayNextEpisode == enabled) return;
+    state = state.copyWith(autoPlayNextEpisode: enabled);
+  }
+
+  /// 取消当前集的自动连播下一集并隐藏临近提示浮层。
+  void cancelAutoNextForCurrentEpisode() {
+    state = state.copyWith(
+      autoNextCanceledForCurrent: true,
+      showUpNextPrompt: false,
+      clearUpNextRemaining: true,
+    );
   }
 
   static bool isSupportedVideoFile(String filePath) {
@@ -428,15 +534,22 @@ class PlayerController extends Notifier<PlayerViewState> {
     }
   }
 
-  Future<void> openFile(String filePath, {Duration? startPosition}) async {
+  Future<void> openFile(
+    String filePath, {
+    Duration? startPosition,
+    bool notifyNextEpisodeSwitch = false,
+    bool switchedByAutoNext = false,
+  }) async {
     final session = ++_openSessionId;
     _userSkippedPrep = false;
     _pausedByExit = false;
+    _autoNextTriggeredForCurrentFile = false;
 
     await saveCurrentPlaybackPosition();
     if (session != _openSessionId) return;
 
     await _ensureEnhancementPrefsLoaded();
+    await _ensurePlaybackPrefsLoaded();
     if (session != _openSessionId) return;
 
     final fileName = p.basename(filePath);
@@ -467,6 +580,14 @@ class PlayerController extends Notifier<PlayerViewState> {
     if (session != _openSessionId) return;
 
     final effectiveEpisode = contextInfo.episodeSort;
+    final switchNotice = notifyNextEpisodeSwitch
+        ? EpisodeSwitchNotice(
+            seq: ++_episodeSwitchSeq,
+            fileName: fileName,
+            isAutoNext: switchedByAutoNext,
+            episodeLabel: PlayerViewState.formatEpisodeSort(effectiveEpisode),
+          )
+        : null;
 
     state = state.copyWith(
       filePath: filePath,
@@ -487,6 +608,10 @@ class PlayerController extends Notifier<PlayerViewState> {
       enhancementReady: false,
       danmakuReady: false,
       prepStatusText: '正在加载本地视频流与定位续播进度…',
+      showUpNextPrompt: false,
+      clearUpNextRemaining: true,
+      autoNextCanceledForCurrent: false,
+      episodeSwitchNotice: switchNotice,
       clearSyncStatus: true,
       clearError: true,
     );
@@ -534,6 +659,7 @@ class PlayerController extends Notifier<PlayerViewState> {
     }
 
     _attachProgressWatcher(filePath);
+    _attachCompletedWatcher(filePath);
     _attachSubtitleWatcher();
     final resolvedDuration = await _waitForKnownDuration(
       cachedDurationMs: cachedDurationMs,
@@ -739,11 +865,25 @@ class PlayerController extends Notifier<PlayerViewState> {
     }
   }
 
-  Future<void> playNextEpisode() async {
+  Future<void> playNextEpisode({bool isAutoNext = false}) async {
     final idx = state.currentPlaylistIndex;
     if (idx >= 0 && idx < state.playlist.length - 1) {
-      await openFile(state.playlist[idx + 1].filePath);
+      await openFile(
+        state.playlist[idx + 1].filePath,
+        notifyNextEpisodeSwitch: true,
+        switchedByAutoNext: isAutoNext,
+      );
     }
+  }
+
+  /// 从右侧「选集」列表点击切换剧集；若恰好点击紧邻的下一集，同样触发「已切换到下一集」播报。
+  Future<void> openEpisodeFromPlaylist(LocalMediaFile target) async {
+    final isImmediateNext = state.nextEpisode?.filePath == target.filePath;
+    await openFile(
+      target.filePath,
+      notifyNextEpisodeSwitch: isImmediateNext,
+      switchedByAutoNext: false,
+    );
   }
 
   Future<void> skipIntro85s() => seekRelative(const Duration(seconds: 85));
@@ -786,12 +926,76 @@ class PlayerController extends Notifier<PlayerViewState> {
     return added;
   }
 
+  void _attachCompletedWatcher(String filePath) {
+    _completedSub?.cancel();
+    try {
+      _completedSub = _engine.completedStream.listen((completed) {
+        if (!completed || _disposed) return;
+        unawaited(_handlePlaybackCompleted(filePath));
+      });
+    } catch (_) {
+      // 兼容单元测试中未实现 completedStream 的轻量 FakeEngine
+    }
+  }
+
+  Future<void> _handlePlaybackCompleted(String filePath) async {
+    if (state.filePath != filePath ||
+        _pausedByExit ||
+        _autoNextTriggeredForCurrentFile) {
+      return;
+    }
+    final duration = _engine.currentDuration;
+    if (duration > Duration.zero) {
+      await _persistPosition(filePath, duration, duration);
+      if (!_syncAttemptedForCurrentFile) {
+        _syncAttemptedForCurrentFile = true;
+        try {
+          await ref.read(bangumiRepositoryProvider).trySyncEpisodeWatched(
+                filePath: filePath,
+                progressRatio: 1.0,
+              );
+        } catch (_) {}
+      }
+    }
+    if (state.filePath != filePath || _pausedByExit) return;
+    if (state.hasNextEpisode &&
+        state.autoPlayNextEpisode &&
+        !state.autoNextCanceledForCurrent) {
+      _autoNextTriggeredForCurrentFile = true;
+      await playNextEpisode(isAutoNext: true);
+    }
+  }
+
   void _attachProgressWatcher(String filePath) {
     _positionSub?.cancel();
     _positionSub = _engine.positionStream.listen((position) async {
       if (state.filePath != filePath) return;
       final duration = _engine.currentDuration;
       if (duration <= Duration.zero) return;
+
+      // 临近当前集结尾时展示「即将播放下一集」提示卡片（往回 Seek 离开窗口后自动收起）
+      if (state.hasNextEpisode && !state.isPreparing) {
+        final remaining = duration - position;
+        final leadWindow = computeUpNextLeadWindow(duration);
+        final inWindow = remaining > Duration.zero &&
+            remaining <= leadWindow &&
+            position.inMilliseconds >= (duration.inMilliseconds * 0.5);
+        if (inWindow && !state.autoNextCanceledForCurrent) {
+          final remSec = (remaining.inMilliseconds / 1000.0).ceil().clamp(1, 99);
+          if (!state.showUpNextPrompt || state.upNextRemainingSeconds != remSec) {
+            state = state.copyWith(
+              showUpNextPrompt: true,
+              upNextRemainingSeconds: remSec,
+            );
+          }
+        } else if (state.showUpNextPrompt &&
+            remaining > leadWindow + const Duration(seconds: 3)) {
+          state = state.copyWith(
+            showUpNextPrompt: false,
+            clearUpNextRemaining: true,
+          );
+        }
+      }
 
       final now = DateTime.now();
       if (now.difference(_lastProgressSave) >= const Duration(seconds: 5)) {

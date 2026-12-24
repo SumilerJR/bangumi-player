@@ -10,11 +10,14 @@ import '../../../core/network/dandan_auth_interceptor.dart';
 import '../../../core/player/mpv_player_engine.dart';
 import '../../../core/player/player_engine.dart';
 import '../../../core/player/vapoursynth_manager.dart';
+import '../../../core/player/video_screenshot_service.dart';
 import '../../../core/utils/external_url_launcher.dart';
 import '../../bangumi/data/bangumi_api_service.dart';
 import '../../bangumi/data/bangumi_repository.dart';
 import '../../bangumi/data/bangumi_subject_detail_service.dart';
 import '../../danmaku/data/dandan_api_service.dart';
+import '../../danmaku/presentation/danmaku_controller.dart';
+import '../../danmaku/presentation/danmaku_filter_dialog.dart';
 import '../../player/presentation/player_controller.dart';
 import '../data/settings_repository.dart';
 import 'settings_controller.dart';
@@ -32,6 +35,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _proxyUrlController = TextEditingController();
   final _bangumiPatController = TextEditingController();
   final _vapourSynthPathController = TextEditingController();
+  final _screenshotDirController = TextEditingController();
 
   bool _skipSignatureOnProxy = true;
   bool _obscureSecret = true;
@@ -39,6 +43,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _dandanInitialized = false;
   bool _bangumiInitialized = false;
   bool _enhancementInitialized = false;
+  bool _playbackPrefsInitialized = false;
+  bool _autoPlayNextEpisode = true;
   double _syncThreshold = AppConstants.defaultSyncThreshold;
 
   ShaderPreset _shaderPreset = ShaderPreset.off;
@@ -114,6 +120,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _proxyUrlController.dispose();
     _bangumiPatController.dispose();
     _vapourSynthPathController.dispose();
+    _screenshotDirController.dispose();
     super.dispose();
   }
 
@@ -140,6 +147,51 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _hardwareDecodeMode = config.hardwareDecodeMode;
     _vapourSynthPathController.text = config.vapourSynthScriptPath;
     _enhancementInitialized = true;
+  }
+
+  void _syncPlaybackPreferences(PlaybackPreferencesConfig config) {
+    if (_playbackPrefsInitialized) return;
+    _screenshotDirController.text = config.screenshotDirectory;
+    _autoPlayNextEpisode = config.autoPlayNextEpisode;
+    _playbackPrefsInitialized = true;
+  }
+
+  Future<void> _savePlaybackPreferences({bool resetScreenshotDir = false}) async {
+    final nextDir =
+        resetScreenshotDir ? '' : _screenshotDirController.text.trim();
+    if (resetScreenshotDir) {
+      _screenshotDirController.clear();
+    }
+    final config = PlaybackPreferencesConfig(
+      screenshotDirectory: nextDir,
+      autoPlayNextEpisode: _autoPlayNextEpisode,
+    );
+    await ref.read(playbackPreferencesProvider.notifier).save(config);
+    ref
+        .read(playerControllerProvider.notifier)
+        .setAutoPlayNextEpisode(_autoPlayNextEpisode);
+    if (mounted) {
+      _showToast(
+        resetScreenshotDir ? '已恢复默认截图保存目录' : '已保存截图与连播偏好',
+        type: BangumiToastType.success,
+      );
+    }
+  }
+
+  Future<void> _openScreenshotDir() async {
+    try {
+      final dir = await VideoScreenshotService.resolveSaveDirectory(
+        customDirectory: _screenshotDirController.text.trim(),
+      );
+      final ok = await ExternalUrlLauncher.openLocalDirectory(dir.path);
+      if (mounted && !ok) {
+        _showToast('截图目录：${dir.path}', type: BangumiToastType.info);
+      }
+    } catch (e) {
+      if (mounted) {
+        _showToast('无法打开截图目录：$e', type: BangumiToastType.error);
+      }
+    }
   }
 
   Future<void> _saveEnhancementConfig({bool resetToDefault = false}) async {
@@ -289,9 +341,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final dandanAsync = ref.watch(dandanAuthConfigProvider);
     final bangumiAsync = ref.watch(bangumiSettingsProvider);
     final enhancementAsync = ref.watch(videoEnhancementConfigProvider);
+    final playbackPrefsAsync = ref.watch(playbackPreferencesProvider);
+    final danmakuCfg = ref.watch(
+      danmakuControllerProvider.select((s) => s.config),
+    );
     dandanAsync.whenData(_syncDandanConfig);
     bangumiAsync.whenData(_syncBangumiConfig);
     enhancementAsync.whenData(_syncEnhancementConfig);
+    playbackPrefsAsync.whenData(_syncPlaybackPreferences);
     final detectedRefreshRate = MpvPlayerEngine.resolveDisplayRefreshRate();
     final targetInterpFps =
         MpvPlayerEngine.computeEffectiveInterpolationFps(detectedRefreshRate);
@@ -841,6 +898,112 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             : _saveEnhancementConfig,
                         icon: const Icon(Icons.save_outlined),
                         label: const Text('保存画质配置'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.photo_camera_outlined),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '截图、连播与弹幕过滤',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('播完自动连播下一集'),
+                    subtitle: const Text(
+                      '临近当前集结尾时弹出切集卡片，播完后自动进入下一集并顶部播报当前集数',
+                    ),
+                    value: _autoPlayNextEpisode,
+                    onChanged: (v) {
+                      setState(() => _autoPlayNextEpisode = v);
+                      _savePlaybackPreferences();
+                    },
+                  ),
+                  const Divider(height: 24),
+                  TextField(
+                    controller: _screenshotDirController,
+                    decoration: const InputDecoration(
+                      labelText: '截图保存目录（留空则默认存入系统图片目录 Pictures/BangumiPlayer）',
+                      hintText: '支持自定义绝对路径；快捷键 S 纯净无弹幕 / Shift+S 完整含弹幕',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _savePlaybackPreferences,
+                        icon: const Icon(Icons.save_outlined, size: 18),
+                        label: const Text('保存截图目录'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _openScreenshotDir,
+                        icon: const Icon(Icons.folder_open_rounded, size: 18),
+                        label: const Text('打开截图目录'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () =>
+                            _savePlaybackPreferences(resetScreenshotDir: true),
+                        child: const Text('恢复默认目录'),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 28),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '弹幕过滤与剧透屏蔽规则',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              [
+                                '已启用 ${danmakuCfg.activeBlockRuleCount} 条关键词/正则规则',
+                                if (danmakuCfg.hideColor) '已屏蔽彩色弹幕',
+                                if (danmakuCfg.hideTop) '已屏蔽顶部',
+                                if (danmakuCfg.hideBottom) '已屏蔽底部',
+                                if (danmakuCfg.hideScroll) '已屏蔽滚动',
+                              ].join(' · '),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      FilledButton.tonalIcon(
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (_) => const DanmakuFilterDialog(),
+                        ),
+                        icon: const Icon(Icons.filter_alt_outlined, size: 18),
+                        label: const Text('管理过滤规则'),
                       ),
                     ],
                   ),

@@ -13,15 +13,18 @@ import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/player/video_screenshot_service.dart';
 import '../../../core/utils/external_url_launcher.dart';
 import '../../bangumi/data/bangumi_comments_repository.dart';
 import '../../bangumi/domain/bangumi_comment_models.dart';
 import '../../bangumi/presentation/bangumi_comment_widgets.dart';
 import '../../danmaku/data/danmaku_repository.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
+import '../../danmaku/presentation/danmaku_filter_dialog.dart';
 import '../../danmaku/presentation/danmaku_overlay.dart';
 import '../../danmaku/presentation/danmaku_search_dialog.dart';
 import '../../danmaku/presentation/danmaku_settings_sheet.dart';
+import '../../settings/presentation/settings_controller.dart';
 import 'player_controller.dart';
 import 'player_controls_overlay.dart';
 
@@ -67,14 +70,18 @@ class PlayerPage extends ConsumerStatefulWidget {
 
 class _PlayerPageState extends ConsumerState<PlayerPage> {
   final FocusNode _focusNode = FocusNode();
+  final GlobalKey _videoCaptureKey = GlobalKey();
+  final GlobalKey _danmakuCaptureKey = GlobalKey();
   Timer? _hideTimer;
   bool _controlsVisible = false;
   bool _isPointerInsideStage = false;
   bool _isDragging = false;
+  bool _isCapturingScreenshot = false;
   bool _showSideWorkbench = true;
   _SideTab _activeTab = _SideTab.danmaku;
   int _centerFeedbackSeq = 0;
   IconData? _centerFeedbackIcon;
+  int _shutterFlashSeq = 0;
 
   @override
   void initState() {
@@ -276,6 +283,103 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     );
   }
 
+  bool get _isEditingTextInput =>
+      FocusManager.instance.primaryFocus?.context?.widget is EditableText;
+
+  Future<void> _openScreenshotDirectory() async {
+    try {
+      final prefs = ref.read(playbackPreferencesProvider).asData?.value;
+      final dir = await VideoScreenshotService.resolveSaveDirectory(
+        customDirectory: prefs?.screenshotDirectory,
+      );
+      final opened = await ExternalUrlLauncher.openLocalDirectory(dir.path);
+      if (mounted && !opened) {
+        BangumiToast.show(
+          context,
+          '截图目录：${dir.path}',
+          type: BangumiToastType.info,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        BangumiToast.show(
+          context,
+          '无法打开截图目录：$e',
+          type: BangumiToastType.error,
+        );
+      }
+    }
+  }
+
+  Future<void> _captureScreenshot(VideoScreenshotMode mode) async {
+    if (_isCapturingScreenshot) return;
+    final viewState = ref.read(playerControllerProvider);
+    if (viewState.filePath == null || viewState.isPreparing) {
+      if (mounted) {
+        BangumiToast.show(
+          context,
+          '请先播放视频后再执行截图',
+          type: BangumiToastType.warning,
+        );
+      }
+      return;
+    }
+
+    _isCapturingScreenshot = true;
+    setState(() => _shutterFlashSeq++);
+    try {
+      final engine = ref.read(playerEngineProvider);
+      final danmakuState = ref.read(danmakuControllerProvider);
+      final prefs = ref.read(playbackPreferencesProvider).asData?.value;
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final baseTitle = viewState.subjectTitle ??
+          danmakuState.animeTitle ??
+          p.basenameWithoutExtension(viewState.fileName ?? 'Bangumi');
+
+      final result = await VideoScreenshotService.captureAndSave(
+        mode: mode,
+        videoBoundaryKey: _videoCaptureKey,
+        danmakuBoundaryKey: _danmakuCaptureKey,
+        engine: engine,
+        devicePixelRatio: dpr,
+        baseTitle: baseTitle,
+        episodeLabel: viewState.formattedEpisodeLabel,
+        position: engine.currentPosition,
+        customSaveDirectory: prefs?.screenshotDirectory,
+        danmakuEnabled: danmakuState.config.enabled,
+      );
+
+      if (!mounted) return;
+      final tags = <String>[
+        result.resolutionLabel,
+        if (result.capturedWithEnhancement)
+          '含 ${result.enhancementLabel ?? 'Anime4K'} 超分'
+        else if (result.usedNativeFallback)
+          '已回退原画帧',
+      ];
+      BangumiToast.show(
+        context,
+        '已保存${mode.shortTag}（${tags.join(' · ')}）',
+        type: BangumiToastType.success,
+        duration: const Duration(seconds: 3),
+        actionLabel: '打开目录',
+        onAction: () => unawaited(
+          ExternalUrlLauncher.openLocalDirectory(result.directoryPath),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        BangumiToast.show(
+          context,
+          '截图失败：$e',
+          type: BangumiToastType.error,
+        );
+      }
+    } finally {
+      _isCapturingScreenshot = false;
+    }
+  }
+
   Future<void> _handleBack() async {
     final controller = ref.read(playerControllerProvider.notifier);
     await controller.pauseForNavigationExit();
@@ -334,68 +438,75 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (viewState.filePath != null)
-                  ValueListenableBuilder<VideoController?>(
-                    valueListenable: engine.videoControllerListenable,
-                    builder: (context, vc, _) {
-                      if (vc != null) {
-                        return Video(
-                          key: ObjectKey(vc),
-                          controller: vc,
-                          controls: NoVideoControls,
-                        );
-                      }
-                      return const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.play_circle_outline_rounded,
-                                size: 54,
-                                color: BangumiTheme.stageSoftPink,
-                              ),
-                              SizedBox(height: 12),
-                              Text(
-                                '已自动休眠并释放视频显存 · 点击画面或按空格键继续播放',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 14,
+                RepaintBoundary(
+                  key: _videoCaptureKey,
+                  child: viewState.filePath != null
+                      ? ValueListenableBuilder<VideoController?>(
+                          valueListenable: engine.videoControllerListenable,
+                          builder: (context, vc, _) {
+                            if (vc != null) {
+                              return Video(
+                                key: ObjectKey(vc),
+                                controller: vc,
+                                controls: NoVideoControls,
+                              );
+                            }
+                            return const Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.play_circle_outline_rounded,
+                                      size: 54,
+                                      color: BangumiTheme.stageSoftPink,
+                                    ),
+                                    SizedBox(height: 12),
+                                    Text(
+                                      '已自动休眠并释放视频显存 · 点击画面或按空格键继续播放',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
+                            );
+                          },
+                        )
+                      : const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.movie_creation_outlined,
+                                  size: 52,
+                                  color: Colors.white54,
+                                ),
+                                SizedBox(height: 12),
+                                Text(
+                                  '从「追番」或「本地」点选剧集，或直接将 MKV/MP4 视频拖入此处播放',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      );
-                    },
-                  )
-                else
-                  const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.movie_creation_outlined,
-                            size: 52,
-                            color: Colors.white54,
-                          ),
-                          SizedBox(height: 12),
-                          Text(
-                            '从「追番」或「本地」点选剧集，或直接将 MKV/MP4 视频拖入此处播放',
-                            textAlign: TextAlign.center,
-                            style:
-                                TextStyle(color: Colors.white70, fontSize: 14),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                ),
                 if (viewState.filePath != null)
-                  const ExcludeSemantics(child: DanmakuOverlay()),
+                  RepaintBoundary(
+                    key: _danmakuCaptureKey,
+                    child: const ExcludeSemantics(child: DanmakuOverlay()),
+                  ),
               ],
             ),
           ),
@@ -495,14 +606,51 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
               ),
 
+            if (_shutterFlashSeq > 0)
+              IgnorePointer(
+                child: ExcludeSemantics(
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey<int>(_shutterFlashSeq),
+                    tween: Tween<double>(begin: 0.34, end: 0.0),
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, alpha, _) => alpha <= 0.005
+                        ? const SizedBox.shrink()
+                        : ColoredBox(
+                            color: Colors.white.withValues(alpha: alpha),
+                          ),
+                  ),
+                ),
+              ),
+
             PlayerControlsOverlay(
               visible: _controlsVisible && !viewState.isPreparing,
               showTopBar: isFullscreen,
               onUserInteraction: _showControlsTemporarily,
               onOpenDanmakuSearch: _openDanmakuSearch,
+              onCaptureScreenshot: _captureScreenshot,
+              onOpenScreenshotDirectory: _openScreenshotDirectory,
               onPopoverClosed: _onOverlayPopoverClosed,
               onBack: _handleBack,
             ),
+
+            if (viewState.showUpNextPrompt &&
+                viewState.hasNextEpisode &&
+                !viewState.isPreparing)
+              Positioned(
+                right: 18,
+                bottom: _controlsVisible ? 104 : 24,
+                child: _UpNextPromptCard(
+                  nextEpisodeLabel:
+                      viewState.nextEpisodeLabel ?? viewState.nextEpisode!.fileName,
+                  nextFileName: viewState.nextEpisode!.fileName,
+                  remainingSeconds: viewState.upNextRemainingSeconds,
+                  autoPlayEnabled: viewState.autoPlayNextEpisode,
+                  onPlayNow: () =>
+                      unawaited(controller.playNextEpisode(isAutoNext: false)),
+                  onDismiss: controller.cancelAutoNextForCurrentEpisode,
+                ),
+              ),
         ],
       ),
     );
@@ -532,6 +680,22 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<EpisodeSwitchNotice?>(
+      playerControllerProvider.select((s) => s.episodeSwitchNotice),
+      (prev, next) {
+        if (next == null || next.seq == prev?.seq) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          BangumiToast.show(
+            context,
+            next.toastMessage,
+            type: BangumiToastType.info,
+            duration: const Duration(seconds: 3),
+          );
+        });
+      },
+    );
+
     final viewState = ref.watch(playerControllerProvider);
     final danmakuState = ref.watch(danmakuControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
@@ -596,8 +760,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           controller.exitFullscreen();
         },
         const SingleActivator(LogicalKeyboardKey.keyF): () {
+          if (_isEditingTextInput) return;
           _showControlsTemporarily();
           controller.toggleFullscreen();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyS): () {
+          if (_isEditingTextInput) return;
+          unawaited(_captureScreenshot(VideoScreenshotMode.cleanVideo));
+        },
+        const SingleActivator(LogicalKeyboardKey.keyS, shift: true): () {
+          if (_isEditingTextInput) return;
+          unawaited(_captureScreenshot(VideoScreenshotMode.withDanmaku));
         },
       },
       child: Focus(
@@ -1144,6 +1317,22 @@ class _DanmakuSourcesTab extends ConsumerWidget {
                   icon: const Icon(Icons.tune_rounded, size: 20),
                 ),
               ),
+              IconButton(
+                tooltip: cfg.activeBlockRuleCount > 0 || cfg.hideColor
+                    ? '弹幕过滤规则（已启用过滤）'
+                    : '关键词 / 正则剧透屏蔽',
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => const DanmakuFilterDialog(),
+                ),
+                icon: Icon(
+                  Icons.filter_alt_outlined,
+                  size: 20,
+                  color: (cfg.activeBlockRuleCount > 0 || cfg.hideColor)
+                      ? BangumiTheme.primaryPink
+                      : null,
+                ),
+              ),
             ],
           ),
         ),
@@ -1438,7 +1627,7 @@ class _PlaylistEpisodesTab extends ConsumerWidget {
           ),
           child: InkWell(
             borderRadius: BorderRadius.circular(12),
-            onTap: active ? null : () => controller.openFile(item.filePath),
+            onTap: active ? null : () => controller.openEpisodeFromPlaylist(item),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
@@ -1856,6 +2045,166 @@ class _PlayerCommentFloorTileState extends State<_PlayerCommentFloorTile> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 临近当前集播完时在视频舞台右下角弹出的切集悬浮卡片：
+/// - 显示下一集话数与自动连播倒计时；
+/// - 点击「立即播放下一集」立刻切集，点击右上角「×」取消本集自动连播。
+class _UpNextPromptCard extends StatelessWidget {
+  const _UpNextPromptCard({
+    required this.nextEpisodeLabel,
+    required this.nextFileName,
+    required this.remainingSeconds,
+    required this.autoPlayEnabled,
+    required this.onPlayNow,
+    required this.onDismiss,
+  });
+
+  final String nextEpisodeLabel;
+  final String nextFileName;
+  final int? remainingSeconds;
+  final bool autoPlayEnabled;
+  final VoidCallback onPlayNow;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = autoPlayEnabled
+        ? (remainingSeconds != null
+            ? '剩余 ${remainingSeconds}s 后自动连播'
+            : '播完后自动连播下一集')
+        : '点击立即切换至下一集';
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 300),
+      child: Material(
+        color: Colors.transparent,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: BangumiTheme.stageOverlayCard,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: BangumiTheme.stageAccentPink.withValues(alpha: 0.55),
+              width: 1.15,
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x66000000),
+                blurRadius: 18,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.skip_next_rounded,
+                      size: 17,
+                      color: BangumiTheme.stageAccentPink,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '即将播放 · $nextEpisodeLabel',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 24,
+                        height: 24,
+                      ),
+                      tooltip: '取消本集自动连播',
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: 16,
+                        color: Colors.white60,
+                      ),
+                      onPressed: onDismiss,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: BangumiTheme.stageSoftPink,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                if (nextFileName != nextEpisodeLabel) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    nextFileName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white54,
+                      fontSize: 10.5,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: onDismiss,
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white70,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                      ),
+                      child: const Text(
+                        '暂不切换',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    FilledButton.icon(
+                      onPressed: onPlayNow,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: BangumiTheme.primaryPink,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        minimumSize: Size.zero,
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                      label: const Text(
+                        '立即播放下一集',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
