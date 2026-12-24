@@ -48,4 +48,36 @@ abstract final class ExternalUrlLauncher {
       return false;
     }
   }
+
+  /// 在系统文件管理器（macOS Finder / Windows 资源管理器 / Linux 文件管理器）中打开指定本地目录。
+  static Future<bool> openLocalDirectory(
+    String directoryPath, {
+    String? platformOverride,
+    Future<ProcessResult> Function(String executable, List<String> arguments)?
+        processRunner,
+  }) async {
+    final trimmed = directoryPath.trim();
+    if (trimmed.isEmpty) return false;
+
+    final runner = processRunner ?? Process.run;
+    final os = platformOverride ?? Platform.operatingSystem;
+
+    try {
+      final ProcessResult result;
+      switch (os) {
+        case 'macos':
+          result = await runner('/usr/bin/open', [trimmed]);
+        case 'windows':
+          result = await runner('explorer', [trimmed]);
+        case 'linux':
+          result = await runner('xdg-open', [trimmed]);
+        default:
+          return false;
+      }
+      // Windows explorer 在成功唤起窗口时有时返回退出码 1，允许 0 或 Windows 下的 1。
+      return result.exitCode == 0 || (os == 'windows' && result.exitCode == 1);
+    } catch (_) {
+      return false;
+    }
+  }
 }

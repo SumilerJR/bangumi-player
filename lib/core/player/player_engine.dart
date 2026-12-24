@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+import 'dart:ui' show Size;
+
 /// Anime4K v4.0.1 GLSL 实时超分与线条复原预设（默认关闭，由用户按需开启）。
 enum ShaderPreset {
   off(
@@ -206,6 +209,7 @@ abstract class PlayerEngine {
   Stream<Duration> get positionStream;
   Stream<Duration> get durationStream;
   Stream<bool> get playingStream;
+  Stream<bool> get completedStream;
   Stream<double> get rateStream;
   Stream<double> get volumeStream;
   Stream<List<PlayerSubtitleOption>> get subtitleTracksStream;
@@ -218,6 +222,18 @@ abstract class PlayerEngine {
   double get currentRate;
   List<PlayerSubtitleOption> get currentSubtitleTracks;
   String get activeSubtitleId;
+
+  /// 当前已解复用出的片源原始画面尺寸（考虑旋转元数据），未知时返回 `null`。
+  Size? get sourceVideoSize;
+
+  /// 当前 GPU 渲染目标 FBO 输出尺寸（开启 Anime4K 2x 时为 4K/2K，关闭时回落为片源原始尺寸）。
+  Size? get currentRenderOutputSize;
+
+  /// 当前生效的 Anime4K 超分预设。
+  ShaderPreset get activeShaderPreset;
+
+  /// 通过 `libmpv` 原生 `screenshot-raw` 抓取未经过 GLSL 着色器的解码帧 PNG（供原画或驱动兜底使用）。
+  Future<Uint8List?> captureNativeRawScreenshot({bool includeSubtitles = true});
 
   Future<void> open(
     String filePath, {

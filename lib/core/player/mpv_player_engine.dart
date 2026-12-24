@@ -38,6 +38,7 @@ class MpvPlayerEngine implements PlayerEngine {
   StreamSubscription<Duration>? _posForwardSub;
   StreamSubscription<Duration>? _durForwardSub;
   StreamSubscription<bool>? _playingForwardSub;
+  StreamSubscription<bool>? _completedForwardSub;
   StreamSubscription<double>? _rateForwardSub;
   StreamSubscription<double>? _volForwardSub;
   StreamSubscription<Tracks>? _tracksSub;
@@ -56,6 +57,8 @@ class MpvPlayerEngine implements PlayerEngine {
   final StreamController<Duration> _durationController =
       StreamController<Duration>.broadcast();
   final StreamController<bool> _playingController =
+      StreamController<bool>.broadcast();
+  final StreamController<bool> _completedController =
       StreamController<bool>.broadcast();
   final StreamController<double> _rateController =
       StreamController<double>.broadcast();
@@ -115,6 +118,9 @@ class MpvPlayerEngine implements PlayerEngine {
   Stream<bool> get playingStream => _playingController.stream;
 
   @override
+  Stream<bool> get completedStream => _completedController.stream;
+
+  @override
   Stream<double> get rateStream => _rateController.stream;
 
   @override
@@ -147,6 +153,42 @@ class MpvPlayerEngine implements PlayerEngine {
 
   @override
   String get activeSubtitleId => _activeSubtitleId;
+
+  @override
+  Size? get sourceVideoSize {
+    final w = _sourceVideoWidth;
+    final h = _sourceVideoHeight;
+    if (w == null || h == null || w <= 0 || h <= 0) return null;
+    return Size(w.toDouble(), h.toDouble());
+  }
+
+  @override
+  Size? get currentRenderOutputSize {
+    final fbo = _appliedFboSize;
+    if (fbo != null && fbo.$1 > 0 && fbo.$2 > 0) {
+      return Size(fbo.$1.toDouble(), fbo.$2.toDouble());
+    }
+    return sourceVideoSize;
+  }
+
+  @override
+  ShaderPreset get activeShaderPreset => _activeShaderPreset;
+
+  @override
+  Future<Uint8List?> captureNativeRawScreenshot({
+    bool includeSubtitles = true,
+  }) async {
+    final player = _player;
+    if (player == null || _isDisposed) return null;
+    try {
+      return await player.screenshot(
+        format: 'image/png',
+        includeLibassSubtitles: includeSubtitles,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   Player _ensureActivePlayer() {
     final existing = _player;
@@ -185,6 +227,13 @@ class MpvPlayerEngine implements PlayerEngine {
       _cachedPlaying = playing;
       if (!_playingController.isClosed) _playingController.add(playing);
     });
+    try {
+      _completedForwardSub = created.stream.completed.listen((completed) {
+        if (!_completedController.isClosed) {
+          _completedController.add(completed);
+        }
+      });
+    } catch (_) {}
     _rateForwardSub = created.stream.rate.listen((rate) {
       _cachedRate = rate;
       if (!_rateController.isClosed) _rateController.add(rate);
@@ -222,6 +271,7 @@ class MpvPlayerEngine implements PlayerEngine {
     await _posForwardSub?.cancel();
     await _durForwardSub?.cancel();
     await _playingForwardSub?.cancel();
+    await _completedForwardSub?.cancel();
     await _rateForwardSub?.cancel();
     await _volForwardSub?.cancel();
     await _tracksSub?.cancel();
@@ -231,6 +281,7 @@ class MpvPlayerEngine implements PlayerEngine {
     _posForwardSub = null;
     _durForwardSub = null;
     _playingForwardSub = null;
+    _completedForwardSub = null;
     _rateForwardSub = null;
     _volForwardSub = null;
     _tracksSub = null;
@@ -1128,6 +1179,7 @@ class MpvPlayerEngine implements PlayerEngine {
     await _positionController.close();
     await _durationController.close();
     await _playingController.close();
+    await _completedController.close();
     await _rateController.close();
     await _volumeController.close();
     await _subtitleTracksController.close();

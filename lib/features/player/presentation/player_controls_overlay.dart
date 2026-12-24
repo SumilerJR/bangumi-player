@@ -8,6 +8,7 @@ import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
 import '../../../core/player/player_engine.dart';
 import '../../../core/player/vapoursynth_manager.dart';
+import '../../../core/player/video_screenshot_service.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
 import '../../danmaku/presentation/danmaku_settings_sheet.dart';
 import 'player_controller.dart';
@@ -21,6 +22,8 @@ class PlayerControlsOverlay extends ConsumerWidget {
     required this.onUserInteraction,
     required this.onOpenDanmakuSearch,
     this.onOpenDanmakuSettings,
+    this.onCaptureScreenshot,
+    this.onOpenScreenshotDirectory,
     this.onPopoverClosed,
   });
 
@@ -32,6 +35,8 @@ class PlayerControlsOverlay extends ConsumerWidget {
   final VoidCallback onUserInteraction;
   final VoidCallback onOpenDanmakuSearch;
   final VoidCallback? onOpenDanmakuSettings;
+  final ValueChanged<VideoScreenshotMode>? onCaptureScreenshot;
+  final VoidCallback? onOpenScreenshotDirectory;
   final VoidCallback? onPopoverClosed;
 
   static const List<double> _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -432,6 +437,37 @@ class PlayerControlsOverlay extends ConsumerWidget {
                           ),
                         ),
                       ),
+                      if (viewState.filePath != null &&
+                          onCaptureScreenshot != null)
+                        Builder(
+                          builder: (btnContext) => IconButton(
+                            tooltip: '一键截图（S 纯净 / Shift+S 含弹幕）',
+                            icon: const Icon(
+                              Icons.photo_camera_outlined,
+                              size: 21,
+                            ),
+                            color: Colors.white,
+                            onPressed: () => _openAnchored(
+                              btnContext,
+                              maxWidth: 304,
+                              builder: (popoverCtx) => _ScreenshotPopover(
+                                shaderPreset: viewState.shaderPreset,
+                                interpolationMode: viewState.interpolationMode,
+                                danmakuEnabled: danmakuState.config.enabled,
+                                onSelectMode: (mode) {
+                                  Navigator.of(popoverCtx).pop();
+                                  onCaptureScreenshot!(mode);
+                                },
+                                onOpenFolder: onOpenScreenshotDirectory == null
+                                    ? null
+                                    : () {
+                                        Navigator.of(popoverCtx).pop();
+                                        onOpenScreenshotDirectory!();
+                                      },
+                              ),
+                            ),
+                          ),
+                        ),
                       if (viewState.filePath != null &&
                           viewState.subtitleTracks.length > 1)
                         Builder(
@@ -943,6 +979,95 @@ class _PlaybackRatePopoverState extends ConsumerState<_PlaybackRatePopover> {
           ),
         );
       },
+    );
+  }
+}
+
+class _ScreenshotPopover extends StatelessWidget {
+  const _ScreenshotPopover({
+    required this.shaderPreset,
+    required this.interpolationMode,
+    required this.danmakuEnabled,
+    required this.onSelectMode,
+    this.onOpenFolder,
+  });
+
+  final ShaderPreset shaderPreset;
+  final InterpolationMode interpolationMode;
+  final bool danmakuEnabled;
+  final ValueChanged<VideoScreenshotMode> onSelectMode;
+  final VoidCallback? onOpenFolder;
+
+  @override
+  Widget build(BuildContext context) {
+    final shaderActive = shaderPreset != ShaderPreset.off;
+    final interpActive = interpolationMode != InterpolationMode.off;
+    final enhancementHint = shaderActive
+        ? '将保留 ${shaderPreset.shortBadge ?? 'Anime4K'} 超分${interpActive ? ' + 补帧当前帧' : ''}与字幕'
+        : interpActive
+            ? '将截取补帧当前帧与字幕'
+            : '当前为原画直出（保留 ASS 字幕）';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '视频帧截图',
+                  style: TextStyle(
+                    color: Colors.white54,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  enhancementHint,
+                  style: TextStyle(
+                    color: shaderActive
+                        ? BangumiTheme.stageSoftPink
+                        : Colors.white60,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          BangumiSelectableRow(
+            label: '纯净截图（无弹幕）',
+            trailingText: 'S',
+            checked: false,
+            leadingIcon: Icons.crop_original_rounded,
+            dark: true,
+            onTap: () => onSelectMode(VideoScreenshotMode.cleanVideo),
+          ),
+          BangumiSelectableRow(
+            label: danmakuEnabled ? '完整截图（含弹幕）' : '完整截图（弹幕已关）',
+            trailingText: 'Shift+S',
+            checked: false,
+            leadingIcon: Icons.subtitles_rounded,
+            dark: true,
+            onTap: () => onSelectMode(VideoScreenshotMode.withDanmaku),
+          ),
+          if (onOpenFolder != null) ...[
+            const Divider(height: 12, color: Colors.white12),
+            BangumiSelectableRow(
+              label: '打开截图文件夹',
+              checked: false,
+              leadingIcon: Icons.folder_open_rounded,
+              dark: true,
+              onTap: onOpenFolder!,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
