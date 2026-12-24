@@ -81,6 +81,23 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
     final list = username == null
         ? null
         : ref.watch(collectionsProvider(_type));
+    if (username != null) {
+      ref.listen<AsyncValue<List<AnimeCollection>>>(
+        collectionsProvider(_type),
+        (prev, next) {
+          if (next.hasError &&
+              next.hasValue &&
+              !next.isLoading &&
+              (prev?.isLoading == true || prev?.hasError != true)) {
+            BangumiToast.show(
+              context,
+              '刷新失败，已保留当前缓存列表',
+              type: BangumiToastType.warning,
+            );
+          }
+        },
+      );
+    }
     final compact = MediaQuery.sizeOf(context).width < 670;
     final inset = compact ? 16.0 : 32.0;
     return Scaffold(
@@ -141,6 +158,9 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
               _toolbar(username, list!, inset, compact),
               Expanded(
                 child: list.when(
+                  // 已有缓存列表时刷新保留旧画面可继续浏览；无缓存（首次或失败后重试）时主区域直接切到居中加载态，避免报错与右上角转圈并存。
+                  skipLoadingOnRefresh: list.hasValue,
+                  skipError: list.hasValue,
                   loading: _loading,
                   error: (error, _) => _Message(
                     label:
@@ -229,7 +249,8 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
           child: Row(
             children: [
               Expanded(child: tabs),
-              if (list.isRefreshing)
+              // 仅在已有缓存列表进行后台静默刷新时在右上角展示轻量转圈；空态/失败重试时由主区域居中加载态统一承接。
+              if (list.isRefreshing && list.hasValue)
                 const SizedBox.square(
                   dimension: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),

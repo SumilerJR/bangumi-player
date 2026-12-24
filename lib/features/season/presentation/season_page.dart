@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
+import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
 import '../../bangumi/presentation/collection_providers.dart';
 import '../../library/data/local_anime_index.dart';
@@ -131,9 +132,47 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
     final statusMap = ref.watch(userSubjectStatusesProvider);
 
     final isCalendar = filter.mode == SeasonBrowseMode.calendar;
+    final activeCalendar = isCalendar ? ref.watch(dailyCalendarProvider) : null;
+    final activeArchive = !isCalendar ? ref.watch(seasonArchiveProvider) : null;
     final isLoadingActive = isCalendar
-        ? ref.watch(dailyCalendarProvider.select((v) => v.isLoading))
-        : ref.watch(seasonArchiveProvider.select((v) => v.isLoading));
+        ? activeCalendar!.isLoading
+        : activeArchive!.isLoading;
+    final isBackgroundRefreshing = isCalendar
+        ? (activeCalendar!.isRefreshing && activeCalendar.hasValue)
+        : (activeArchive!.isRefreshing && activeArchive.hasValue);
+
+    ref.listen<AsyncValue<DailyBroadcastSchedule>>(dailyCalendarProvider, (
+      prev,
+      next,
+    ) {
+      if (isCalendar &&
+          next.hasError &&
+          next.hasValue &&
+          !next.isLoading &&
+          (prev?.isLoading == true || prev?.hasError != true)) {
+        BangumiToast.show(
+          context,
+          '刷新每日放送失败，已保留当前缓存',
+          type: BangumiToastType.warning,
+        );
+      }
+    });
+    ref.listen<AsyncValue<SeasonArchiveViewState>>(seasonArchiveProvider, (
+      prev,
+      next,
+    ) {
+      if (!isCalendar &&
+          next.hasError &&
+          next.hasValue &&
+          !next.isLoading &&
+          (prev?.isLoading == true || prev?.hasError != true)) {
+        BangumiToast.show(
+          context,
+          '刷新季度索引失败，已保留当前缓存',
+          type: BangumiToastType.warning,
+        );
+      }
+    });
 
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 670;
@@ -149,6 +188,7 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
               filter: filter,
               filterCtrl: filterCtrl,
               isLoading: isLoadingActive,
+              isBackgroundRefreshing: isBackgroundRefreshing,
               compact: compact,
               inset: inset,
             ),
@@ -204,6 +244,7 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
     required SeasonFilterState filter,
     required SeasonFilterNotifier filterCtrl,
     required bool isLoading,
+    required bool isBackgroundRefreshing,
     required bool compact,
     required double inset,
   }) {
@@ -286,12 +327,21 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
                 onSelected: (_) => filterCtrl.toggleLocalOnly(),
               ),
               const SizedBox(width: 6),
-              IconButton(
-                tooltip: '刷新新番数据',
-                onPressed:
-                    isLoading ? null : () => _refreshActiveView(filter.mode),
-                icon: const Icon(Icons.refresh_rounded),
-              ),
+              if (isBackgroundRefreshing)
+                const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              else
+                IconButton(
+                  tooltip: '刷新新番数据',
+                  onPressed:
+                      isLoading ? null : () => _refreshActiveView(filter.mode),
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
             ],
           ),
         ],
@@ -574,6 +624,8 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
   }) {
     final asyncSchedule = ref.watch(dailyCalendarProvider);
     return asyncSchedule.when(
+      skipLoadingOnRefresh: asyncSchedule.hasValue,
+      skipError: asyncSchedule.hasValue,
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (_, _) => _SeasonStatePrompt(
         icon: Icons.cloud_off_rounded,
@@ -713,6 +765,8 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
   }) {
     final asyncArchive = ref.watch(seasonArchiveProvider);
     return asyncArchive.when(
+      skipLoadingOnRefresh: asyncArchive.hasValue,
+      skipError: asyncArchive.hasValue,
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (err, _) => _SeasonStatePrompt(
         icon: Icons.cloud_off_rounded,

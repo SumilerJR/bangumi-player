@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bangumi_player/app/browse_shell.dart';
@@ -28,9 +29,15 @@ class _Account extends CollectionAccount {
 
 class _Service implements BangumiCollectionService {
   bool offline = false;
+  Completer<List<AnimeCollection>>? pendingCompleter;
 
   @override
   Future<List<AnimeCollection>> fetch(String username, int type) async {
+    if (pendingCompleter != null) {
+      final completer = pendingCompleter!;
+      pendingCompleter = null;
+      return completer.future;
+    }
     if (offline) throw const SocketException('模拟断网');
     if (type != 3) return [];
     return const [
@@ -255,13 +262,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('断网时允许重试且不影响本地入口', (tester) async {
+  testWidgets('断网时允许重试且不影响本地入口，重试中主区统一显示加载而非报错与右上角转圈冲突', (
+    tester,
+  ) async {
     final service = _Service()..offline = true;
     await _mount(tester, service: service);
     expect(find.text('暂时无法读取 Bangumi 追番列表'), findsOneWidget);
     expect(find.text('本地'), findsOneWidget);
-    service.offline = false;
-    await _tap(tester, '重新加载');
+
+    // 挂起重试请求，验证主区域立即切入居中加载态，不再残留报错文案，且右上角不出现第二个冲突转圈
+    final retryCompleter = Completer<List<AnimeCollection>>();
+    service
+      ..offline = false
+      ..pendingCompleter = retryCompleter;
+    await tester.tap(find.text('重新加载'));
+    await tester.pump();
+
+    expect(find.text('暂时无法读取 Bangumi 追番列表'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    retryCompleter.complete(const [
+      AnimeCollection(subjectId: 1, title: '已入库的作品', watched: 2, total: 12),
+      AnimeCollection(subjectId: 2, title: '尚未入库的作品', summary: '作品简介'),
+    ]);
+    await tester.pumpAndSettle();
     expect(find.text('已看 2 / 12 话'), findsOneWidget);
+  });
+
+  testWidgets('已有缓存列表时刷新保留画面可继续浏览，右上角显示轻量转圈，刷新失败时保留缓存并弹提示', (
+    tester,
+  ) async {
+    final service = _Service();
+    await _mount(tester, service: service);
+    expect(find.text('已看 2 / 12 话'), findsOneWidget);
+
+    final refreshCompleter = Completer<List<AnimeCollection>>();
+    service.pendingCompleter = refreshCompleter;
+    await tester.tap(find.byTooltip('刷新追番'));
+    await tester.pump();
+
+    // 刷新期间继续展示旧缓存海报，同时右上角展示轻量转圈
+    expect(find.text('已看 2 / 12 话'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    // 刷新失败后继续保留缓存列表，不回退到报错白屏，并弹出顶部轻提示
+    refreshCompleter.completeError(const SocketException('模拟刷新超时'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('已看 2 / 12 话'), findsOneWidget);
+    expect(find.text('暂时无法读取 Bangumi 追番列表'), findsNothing);
+    expect(find.text('刷新失败，已保留当前缓存列表'), findsOneWidget);
+
+    // 排空顶部 Toast 定时器
+    await tester.pump(const Duration(seconds: 4));
   });
 }

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
+import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
 import '../../bangumi/presentation/collection_providers.dart';
 import '../../library/data/local_anime_index.dart';
@@ -166,6 +167,21 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final filter = ref.watch(searchFilterProvider);
     final filterCtrl = ref.read(searchFilterProvider.notifier);
     final resultsAsync = ref.watch(animeSearchResultsProvider);
+    ref.listen<AsyncValue<AnimeSearchViewState>>(animeSearchResultsProvider, (
+      prev,
+      next,
+    ) {
+      if (next.hasError &&
+          next.hasValue &&
+          !next.isLoading &&
+          (prev?.isLoading == true || prev?.hasError != true)) {
+        BangumiToast.show(
+          context,
+          '刷新搜索结果失败，已保留当前缓存',
+          type: BangumiToastType.warning,
+        );
+      }
+    });
     final historyAsync = ref.watch(searchHistoryProvider);
     final now = ref.watch(seasonClockProvider)();
     final maxYear = AnimeSeason.maxYearFor(now);
@@ -214,13 +230,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       else
                         const Spacer(),
                       if (filter.submittedKeyword.isNotEmpty)
-                        IconButton(
-                          tooltip: '重新检索',
-                          icon: const Icon(Icons.refresh_rounded),
-                          onPressed: resultsAsync.isLoading
-                              ? null
-                              : () => ref.invalidate(animeSearchResultsProvider),
-                        ),
+                        resultsAsync.isRefreshing && resultsAsync.hasValue
+                            ? const Padding(
+                                padding: EdgeInsets.all(10),
+                                child: SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : IconButton(
+                                tooltip: '重新检索',
+                                icon: const Icon(Icons.refresh_rounded),
+                                onPressed: resultsAsync.isLoading
+                                    ? null
+                                    : () => ref.invalidate(
+                                          animeSearchResultsProvider,
+                                        ),
+                              ),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -407,6 +435,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       inset: inset,
                     )
                   : resultsAsync.when(
+                      skipLoadingOnRefresh: resultsAsync.hasValue,
+                      skipError: resultsAsync.hasValue,
                       loading: () => const Center(
                         child: CircularProgressIndicator(),
                       ),
