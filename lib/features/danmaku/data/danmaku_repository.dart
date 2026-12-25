@@ -404,8 +404,9 @@ class DanmakuRepository {
     final useCustomProxy = authConfig?.hasCustomProxy ?? false;
     final bgmSubjectId = existing?.bgmSubjectId;
     final targetEp = existing?.episodeSort ?? parsedEpisode;
-    final hasValidEpisode =
-        targetEp != null && targetEp.isFinite && targetEp > 0;
+    final hasValidEpisode = targetEp != null &&
+        targetEp.isFinite &&
+        (bgmSubjectId != null ? targetEp >= 0 : targetEp > 0);
     final hasConfirmedBangumiEpisode = bgmSubjectId != null && hasValidEpisode;
     // 未关联 Bangumi 的独立本地视频（直接拖入播放或在本地页点播），只要配置了远程弹幕源且能解析集号，也支持自动多源挂载
     final canAutoSearchUnboundVideo = bgmSubjectId == null &&
@@ -445,7 +446,9 @@ class DanmakuRepository {
       await tryMatchVideo();
     }
 
-    // 3b. 对已关联 Bangumi 条目的视频（或配置了弹幕源的独立本地视频），拉取各平台同季同集弹幕源
+    // 3b. 第二层检索：已关联 Bangumi 条目的视频优先以 Bangumi 元数据（ID / 标题 / 话数）驱动多平台弹幕匹配，
+    // 未入库的独立本地视频走只读标题提示旁路兜底。
+    var allowMovieOrOva = _movieOrOvaMarker.hasMatch(fileName);
     if (hasConfirmedBangumiEpisode ||
         (canAutoSearchUnboundVideo && (useCustomProxy || candidates.isEmpty))) {
       List<String> keywords = const [];
@@ -457,6 +460,12 @@ class DanmakuRepository {
             (subject?.titleCn != null && subject!.titleCn!.trim().isNotEmpty)
                 ? subject.titleCn!.trim()
                 : subject?.title;
+        allowMovieOrOva = allowMovieOrOva ||
+            subject?.totalEpisodes == 1 ||
+            _movieOrOvaMarker.hasMatch(subject?.titleCn ?? '') ||
+            _movieOrOvaMarker.hasMatch(subject?.title ?? '') ||
+            _specialTitleMarker.hasMatch(subject?.titleCn ?? '') ||
+            _specialTitleMarker.hasMatch(subject?.title ?? '');
         keywords = await _collectBangumiSubjectKeywords(bgmSubjectId);
       } else {
         keywords = await _collectUnboundVideoSearchKeywords(
@@ -484,6 +493,8 @@ class DanmakuRepository {
             items: items,
             queryKeyword: keyword,
             targetEpisode: targetEp,
+            bgmSubjectId: bgmSubjectId,
+            allowMovieOrOva: allowMovieOrOva,
           );
           if (filtered.isNotEmpty) {
             matchedItems = filtered;
@@ -574,6 +585,8 @@ class DanmakuRepository {
           items: items,
           queryKeyword: keyword,
           targetEpisode: targetEp,
+          bgmSubjectId: bgmSubjectId,
+          allowMovieOrOva: allowMovieOrOva,
         );
         if (refreshed.isNotEmpty) {
           _sessionMultiSourceCache[filePath] = refreshed;
@@ -771,7 +784,7 @@ class DanmakuRepository {
       keyword: keywords.isNotEmpty
           ? keywords.first
           : p.basenameWithoutExtension(fileName),
-      episode: (ep != null && ep.isFinite && ep > 0)
+      episode: (ep != null && ep.isFinite && ep >= 0)
           ? _formatEpisodeQuery(ep)
           : null,
       bangumiTitle: bangumiTitle,
@@ -910,6 +923,15 @@ class DanmakuRepository {
     r'(?:剧场版|劇場版|\bmovie\b|\bova\b|\boad\b)',
     caseSensitive: false,
   );
+  static final RegExp _specialTitleMarker = RegExp(
+    r'(?:^|[\s:：·\-_])(?:EX|SP|OVA|OAD)(?:$|[\s:：·\-_\d])',
+    caseSensitive: false,
+  );
+  static final RegExp _sequelTagNoise = RegExp(r'\s*[（(]续篇[)）]');
+  static final RegExp _sequelHint = RegExp(
+    r'(?:lv\.?\s*[2-9]|2nd|3rd|4th|\b(?:ii|iii|iv)\b|\bex\b|续篇|续集|第二|第三|第四)',
+    caseSensitive: false,
+  );
   static final RegExp _dubVariantMarker = RegExp(
     r'(?:粤语|中配|国语|台配|英语版|动态漫)',
     caseSensitive: false,
@@ -941,10 +963,17 @@ class DanmakuRepository {
   }
 
   /// 将「作品原名」与「作品 第一季 / 第1季 / Season 1（仅限港澳台地区）」统一归一化为可比基准名。
-  static String _normalizeSeasonBaseTitle(String raw, {required int season}) {
+  static String _normalizeSeasonBaseTitle(
+    String raw, {
+    required int season,
+    bool stripSequelTag = false,
+  }) {
     var s = raw
         .replaceAll(_regionTag, '')
         .replaceAll(_titleMetaNoise, '');
+    if (stripSequelTag) {
+      s = s.replaceAll(_sequelTagNoise, '');
+    }
     if (season == 1) {
       s = s.replaceAll(_seasonOneSuffix, '');
     }
@@ -953,49 +982,47 @@ class DanmakuRepository {
         .toLowerCase();
   }
 
-  /// 多阶段筛选并按平台分组返回同季同集的所有优质弹幕源（每个平台选出最精准的 1 条）。
+  /// 多阶段筛选并按平台分组返回同季同集的所有优质弹幕源（每个平台选出最精准的 1 条）：
+  /// - 优先支持 Bangumi Subject ID 精确锁定（如 `animeko` 源直接使用 `bgmSubjectId` 作为 `animeId`）；
+  /// - 当目标作品或文件属于 OVA / 剧场版 / EX 续篇时，不再误杀 `【OVA】` 与 `(续篇)` 标签候选。
   static List<DandanSearchEpisodeItem> selectMultiPlatformEpisodes({
     required List<DandanSearchEpisodeItem> items,
     required String queryKeyword,
     required double targetEpisode,
+    int? bgmSubjectId,
+    bool allowMovieOrOva = false,
   }) {
     if (items.isEmpty) return const [];
 
     final querySeason = _extractSeasonNumber(queryKeyword) ?? 1;
-    final queryIsMovie = _movieOrOvaMarker.hasMatch(queryKeyword);
+    final effectiveAllowMovieOrOva = allowMovieOrOva ||
+        _movieOrOvaMarker.hasMatch(queryKeyword) ||
+        _specialTitleMarker.hasMatch(queryKeyword);
+    final queryAllowsSequel = querySeason > 1 ||
+        effectiveAllowMovieOrOva ||
+        _sequelHint.hasMatch(queryKeyword);
     final queryIsDub = _dubVariantMarker.hasMatch(queryKeyword);
     final cleanQueryBase = _normalizeSeasonBaseTitle(
       queryKeyword,
       season: querySeason,
+      stripSequelTag: true,
     );
 
     final bestPerPlatform =
         <String, ({DandanSearchEpisodeItem item, int score})>{};
 
     for (final item in items) {
+      final platform = DanmakuPlatformMeta.detect(
+        animeTitle: item.animeTitle,
+        episodeTitle: item.episodeTitle,
+      );
       final rawTitleNoMeta = item.animeTitle
           .replaceAll(_regionTag, '')
           .replaceAll(_titleMetaNoise, '')
           .trim();
       final combined = '$rawTitleNoMeta ${item.episodeTitle}';
 
-      // Stage 1: 严格排除 PV/预告/总集篇、未请求的剧场版/OVA 与配音方言变体
-      if (_pvOrExtraMarker.hasMatch(combined)) continue;
-      if (!queryIsMovie &&
-          (_movieOrOvaMarker.hasMatch(item.animeTitle) ||
-              _movieOrOvaMarker.hasMatch(item.episodeTitle))) {
-        continue;
-      }
-      if (!queryIsDub && _dubVariantMarker.hasMatch(combined)) continue;
-
-      // Stage 2: 严格季度一致性（"第一季/第1季" 与无季号原名等价为 Season 1；严禁串入第二季或 0 剧场版）
-      final candSeason = _extractSeasonNumber(rawTitleNoMeta) ??
-          _extractSeasonNumber(item.episodeTitle) ??
-          1;
-      if (candSeason != querySeason) continue;
-      if (rawTitleNoMeta.contains('(续篇)') && querySeason == 1) continue;
-
-      // Stage 3: 分集号核验（若分集标题明确带有集号，必须与目标集号一致，排除如 第25话/第48话）
+      // Stage 3（前置分集核验）：若分集标题明确带有集号，必须与目标集号一致，排除如 第25话/第48话
       final epTitleClean = _cleanDisplayEpisodeTitle(item.episodeTitle)
           .replaceAll(RegExp(r'第\s*\d+\s*[季期部]'), '');
       final epMatch = _epNumInTitle.firstMatch(epTitleClean);
@@ -1011,29 +1038,57 @@ class DanmakuRepository {
         }
       }
 
-      // Stage 4: 基准标题相似度打分（杜绝 `咒术回战 0` 或 `咒术回战 死灭回游` 混入 `咒术回战` 第一季）
-      final candBase = _normalizeSeasonBaseTitle(
-        item.animeTitle,
-        season: querySeason,
-      );
-      var score = 0;
-      if (candBase == cleanQueryBase) {
-        score += 120;
-      } else if (querySeason > 1 && candBase.contains(cleanQueryBase)) {
-        score += 70;
+      // 精确 Bangumi Subject ID 直配通道（animeko 源的 animeId 与 Bangumi Subject ID 一一对应），
+      // 绕开中译差异、`【OVA】` 与 `(续篇)` 标签引起的标题误杀。
+      final isExactBangumiIdMatch = bgmSubjectId != null &&
+          item.animeId == bgmSubjectId &&
+          platform.key == 'animeko';
+
+      int score;
+      if (isExactBangumiIdMatch) {
+        if (_pvOrExtraMarker.hasMatch(item.episodeTitle)) continue;
+        if (!queryIsDub && _dubVariantMarker.hasMatch(combined)) continue;
+        score = 300 + (epExact ? 40 : 0);
       } else {
-        // 第一季要求去掉 "第一季/年份/地区" 后基准名严格相等，防止续作副标题或剧场版 0 串番
-        continue;
+        // Stage 1: 严格排除 PV/预告/总集篇、未请求的剧场版/OVA 与配音方言变体
+        if (_pvOrExtraMarker.hasMatch(combined)) continue;
+        if (!effectiveAllowMovieOrOva &&
+            (_movieOrOvaMarker.hasMatch(item.animeTitle) ||
+                _movieOrOvaMarker.hasMatch(item.episodeTitle))) {
+          continue;
+        }
+        if (!queryIsDub && _dubVariantMarker.hasMatch(combined)) continue;
+
+        // Stage 2: 严格季度一致性（"第一季/第1季" 与无季号原名等价为 Season 1；严禁串入第二季或 0 剧场版）
+        final candSeason = _extractSeasonNumber(rawTitleNoMeta) ??
+            _extractSeasonNumber(item.episodeTitle) ??
+            1;
+        if (candSeason != querySeason) continue;
+        if (!queryAllowsSequel && _sequelTagNoise.hasMatch(rawTitleNoMeta)) {
+          continue;
+        }
+
+        // Stage 4: 基准标题相似度打分（杜绝 `咒术回战 0` 或 `咒术回战 死灭回游` 混入 `咒术回战` 第一季）
+        final candBase = _normalizeSeasonBaseTitle(
+          item.animeTitle,
+          season: querySeason,
+          stripSequelTag: queryAllowsSequel,
+        );
+        score = 0;
+        if (candBase == cleanQueryBase) {
+          score += 120;
+        } else if (querySeason > 1 && candBase.contains(cleanQueryBase)) {
+          score += 70;
+        } else {
+          // 第一季要求去掉 "第一季/年份/地区" 后基准名严格相等，防止续作副标题或剧场版 0 串番
+          continue;
+        }
+
+        if (epExact) score += 40;
+        // 同平台内略微优先非地区受限条目（若港澳台与大陆同在，优先正片主条目）
+        if (!_regionTag.hasMatch(item.animeTitle)) score += 5;
       }
 
-      if (epExact) score += 40;
-      // 同平台内略微优先非地区受限条目（若港澳台与大陆同在，优先正片主条目）
-      if (!_regionTag.hasMatch(item.animeTitle)) score += 5;
-
-      final platform = DanmakuPlatformMeta.detect(
-        animeTitle: item.animeTitle,
-        episodeTitle: item.episodeTitle,
-      );
       final mapKey = platform.key == 'other'
           ? 'other:${item.episodeId}'
           : platform.key;

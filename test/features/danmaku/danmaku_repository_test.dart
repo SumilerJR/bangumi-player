@@ -456,4 +456,150 @@ void main() {
     expect(mediaRow.bgmSubjectId, isNull);
     expect(mediaRow.dandanAnimeId, isNull);
   });
+
+  test('两层搜刮：已手动关联 Bangumi #77756 的 OVA.mp4 绕过文件名，凭 bgmSubjectId 与 OVA/续篇放行精准拉取弹幕',
+      () async {
+    final ovaFile = File(p.join(tempDir.path, 'OVA.mp4'));
+    await ovaFile.writeAsBytes([7, 7, 7]);
+
+    await db.into(db.animeSubjects).insert(
+          AnimeSubjectsCompanion.insert(
+            bgmSubjectId: const Value(77756),
+            title: '生徒会の一存 Lv.2 EX',
+            titleCn: const Value('学生会的一己之见 Lv.2 EX'),
+            totalEpisodes: const Value(1),
+          ),
+        );
+    await db.into(db.localMediaFiles).insert(
+          LocalMediaFilesCompanion.insert(
+            filePath: ovaFile.path,
+            fileName: 'OVA.mp4',
+            fileSize: 3,
+            fileHash16mb: 'ova_hash',
+            bgmSubjectId: const Value(77756),
+            bgmEpisodeId: const Value(294007),
+            episodeSort: const Value(1.0),
+            matchSource: const Value('manual'),
+          ),
+        );
+
+    fakeApi.nextSearchItems = const [
+      // 同系列正片干扰项（不同 subjectId、不同标题）
+      DandanSearchEpisodeItem(
+        episodeId: 10002,
+        animeId: 48289,
+        animeTitle: '学生会的一己之见 Lv.2(2013)【TV动画】from animeko',
+        episodeTitle: '【animeko】 第1话 杉崎纯爱手札',
+      ),
+      // 真实命中的 OVA 条目（animeId == bgmSubjectId，带 (续篇) 与 【OVA】）
+      DandanSearchEpisodeItem(
+        episodeId: 10012,
+        animeId: 77756,
+        animeTitle: '学生会的一己之见 Lv.2 EX (续篇)(2013)【OVA】from animeko',
+        episodeTitle: '【animeko】 第1话 送礼的学生会',
+      ),
+      // 非 animeko 来源且带 (续篇) 与 【OVA】 的同名条目也应放行保留
+      DandanSearchEpisodeItem(
+        episodeId: 10099,
+        animeId: 999999,
+        animeTitle: '学生会的一己之见 Lv.2 EX (续篇)(2013)【OVA】from bilibili',
+        episodeTitle: '【bilibili1】 第1话 送礼的学生会',
+      ),
+    ];
+
+    fakeApi.commentPools[10012] = jsonEncode({
+      'comments': [
+        {'p': '989.85,1,16777215,u1', 'm': '什么时候能有第三季呀'},
+      ],
+    });
+    fakeApi.commentPools[10099] = jsonEncode({
+      'comments': [
+        {'p': '12.0,1,16777215,u2', 'm': 'B站OVA弹幕'},
+      ],
+    });
+
+    final repo = DanmakuRepository(
+      db: db,
+      apiService: fakeApi,
+      authConfigLoader: () async => const DandanAuthConfig(
+        customProxyUrl: 'https://demo.vercel.app/secretToken',
+      ),
+    );
+
+    final result = await repo.loadForLocalFile(
+      filePath: ovaFile.path,
+      fileHash16mb: 'ova_hash',
+      durationSeconds: 1500,
+      parsedEpisode: null,
+    );
+
+    expect(result, isNotNull);
+    expect(fakeApi.matchCalls, equals(0));
+    expect(fakeApi.searchCalls.first, equals(('学生会的一己之见 Lv.2 EX', '1')));
+    expect(
+      result!.tracks.map((t) => t.episodeId).toList(),
+      equals([10099, 10012]),
+    );
+    expect(
+      result.comments.map((c) => c.text).toList(),
+      equals(['B站OVA弹幕', '什么时候能有第三季呀']),
+    );
+  });
+
+  test('已关联 Bangumi 第 0 话（episodeSort == 0）时允许检索第 0 话弹幕', () async {
+    final ep0File = File(p.join(tempDir.path, 'SP0.mp4'));
+    await ep0File.writeAsBytes([1, 2]);
+
+    await db.into(db.animeSubjects).insert(
+          AnimeSubjectsCompanion.insert(
+            bgmSubjectId: const Value(48289),
+            title: '生徒会の一存 Lv.2',
+            titleCn: const Value('学生会的一己之见 Lv.2'),
+            totalEpisodes: const Value(10),
+          ),
+        );
+    await db.into(db.localMediaFiles).insert(
+          LocalMediaFilesCompanion.insert(
+            filePath: ep0File.path,
+            fileName: 'SP0.mp4',
+            fileSize: 2,
+            fileHash16mb: 'ep0_hash',
+            bgmSubjectId: const Value(48289),
+            bgmEpisodeId: const Value(200000),
+            episodeSort: const Value(0.0),
+          ),
+        );
+
+    fakeApi.nextSearchItems = const [
+      DandanSearchEpisodeItem(
+        episodeId: 10013,
+        animeId: 5151909,
+        animeTitle: '学生会的一己之见 Lv.2(2012)【WEB动画】from bilibili',
+        episodeTitle: '【bilibili1】 第0话 杉崎纯爱手札',
+      ),
+    ];
+    fakeApi.commentPools[10013] = jsonEncode({
+      'comments': [
+        {'p': '5.0,1,16777215,u_bili', 'm': '第0话弹幕'},
+      ],
+    });
+
+    final repo = DanmakuRepository(
+      db: db,
+      apiService: fakeApi,
+      authConfigLoader: () async => const DandanAuthConfig(
+        customProxyUrl: 'https://demo.vercel.app/secretToken',
+      ),
+    );
+
+    final result = await repo.loadForLocalFile(
+      filePath: ep0File.path,
+      fileHash16mb: 'ep0_hash',
+      durationSeconds: 1400,
+    );
+
+    expect(result, isNotNull);
+    expect(fakeApi.searchCalls.first, equals(('学生会的一己之见 Lv.2', '0')));
+    expect(result!.comments.single.text, equals('第0话弹幕'));
+  });
 }
