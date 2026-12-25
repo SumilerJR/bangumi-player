@@ -8,11 +8,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../features/player/presentation/player_controller.dart';
+import '../features/update/presentation/app_update_controller.dart';
+import '../features/update/presentation/app_update_dialog.dart';
 import 'bangumi_theme.dart';
 import 'bangumi_toast.dart';
 
 /// 追番、媒体库、播放与设置共享左侧常驻导航（方案 B）；进入全屏播放时自动隐藏导航栏。
-class BrowseShell extends ConsumerWidget {
+class BrowseShell extends ConsumerStatefulWidget {
   const BrowseShell({
     super.key,
     required this.location,
@@ -60,20 +62,81 @@ class BrowseShell extends ConsumerWidget {
   static ThemeData get _theme => BangumiTheme.light();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final index = tabIndexOf(location);
+  ConsumerState<BrowseShell> createState() => _BrowseShellState();
+}
+
+class _BrowseShellState extends ConsumerState<BrowseShell> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(appUpdateControllerProvider.notifier).scheduleStartupCheck();
+    });
+  }
+
+  Widget _buildNavIcon(IconData icon, {required bool showUpdateDot}) {
+    if (!showUpdateDot) return Icon(icon);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Icon(icon),
+        Positioned(
+          top: -2,
+          right: -4,
+          child: Container(
+            key: const Key('settings_update_badge_dot'),
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: BangumiTheme.primaryPink,
+              shape: BoxShape.circle,
+              border: Border.all(color: BangumiTheme.railBg, width: 1.5),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final location = widget.location;
+    final index = BrowseShell.tabIndexOf(location);
     final isPlayerFullscreen = location == '/player' &&
         ref.watch(playerControllerProvider.select((s) => s.isFullscreen));
+    final hasActionableUpdate = ref.watch(
+      appUpdateControllerProvider.select((s) => s.hasActionableUpdate),
+    );
 
-    final wide = isWideLayout(MediaQuery.sizeOf(context));
+    ref.listen<int>(
+      appUpdateControllerProvider.select((s) => s.silentReadyNoticeSeq),
+      (previous, next) {
+        if (next <= 0 || next == previous) return;
+        final release = ref.read(appUpdateControllerProvider).release;
+        if (release == null || !mounted) return;
+        BangumiToast.show(
+          context,
+          '新版本 ${release.tagName} 已在后台校验就绪',
+          type: BangumiToastType.success,
+          duration: const Duration(seconds: 5),
+          actionLabel: '立即查看',
+          onAction: () {
+            if (mounted) showAppUpdateDialog(context);
+          },
+        );
+      },
+    );
+
+    final wide = BrowseShell.isWideLayout(MediaQuery.sizeOf(context));
     final useMacImmersive = !isPlayerFullscreen &&
-        (immersiveMacTitleBar ??
+        (widget.immersiveMacTitleBar ??
             (!kIsWeb &&
                 Platform.isMacOS &&
                 !Platform.environment.containsKey('FLUTTER_TEST')));
 
     Future<void> navigate(int target) async {
-      final path = _items[target].$1;
+      final path = BrowseShell._items[target].$1;
       if (path == location) return;
       // 切换顶层栏目时立即清理上一页残留的顶部 Toast / 底部提示条，避免跨页滞留。
       BangumiToast.dismiss();
@@ -96,17 +159,17 @@ class BrowseShell extends ConsumerWidget {
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
           if (!isPlayerFullscreen) {
-            navigate(tabIndexOf('/search'));
+            navigate(BrowseShell.tabIndexOf('/search'));
           }
         },
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
           if (!isPlayerFullscreen) {
-            navigate(tabIndexOf('/search'));
+            navigate(BrowseShell.tabIndexOf('/search'));
           }
         },
       },
       child: Theme(
-      data: _theme,
+      data: BrowseShell._theme,
       child: Scaffold(
         body: Row(
           children: [
@@ -161,10 +224,18 @@ class BrowseShell extends ConsumerWidget {
                     ),
                   ),
                   destinations: [
-                    for (final item in _items)
+                    for (final item in BrowseShell._items)
                       NavigationRailDestination(
-                        icon: Icon(item.$3),
-                        selectedIcon: Icon(item.$4),
+                        icon: _buildNavIcon(
+                          item.$3,
+                          showUpdateDot:
+                              item.$1 == '/settings' && hasActionableUpdate,
+                        ),
+                        selectedIcon: _buildNavIcon(
+                          item.$4,
+                          showUpdateDot:
+                              item.$1 == '/settings' && hasActionableUpdate,
+                        ),
                         label: Text(item.$2),
                       ),
                   ],
@@ -184,10 +255,10 @@ class BrowseShell extends ConsumerWidget {
                             ),
                           ),
                         ),
-                        Expanded(child: child),
+                        Expanded(child: widget.child),
                       ],
                     )
-                  : child,
+                  : widget.child,
             ),
           ],
         ),
@@ -205,10 +276,18 @@ class BrowseShell extends ConsumerWidget {
                   selectedIndex: index,
                   onDestinationSelected: navigate,
                   destinations: [
-                    for (final item in _items)
+                    for (final item in BrowseShell._items)
                       NavigationDestination(
-                        icon: Icon(item.$3),
-                        selectedIcon: Icon(item.$4),
+                        icon: _buildNavIcon(
+                          item.$3,
+                          showUpdateDot:
+                              item.$1 == '/settings' && hasActionableUpdate,
+                        ),
+                        selectedIcon: _buildNavIcon(
+                          item.$4,
+                          showUpdateDot:
+                              item.$1 == '/settings' && hasActionableUpdate,
+                        ),
                         label: item.$2,
                       ),
                   ],

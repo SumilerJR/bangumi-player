@@ -19,6 +19,9 @@ import '../../danmaku/data/dandan_api_service.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
 import '../../danmaku/presentation/danmaku_filter_dialog.dart';
 import '../../player/presentation/player_controller.dart';
+import '../../update/domain/app_update_models.dart';
+import '../../update/presentation/app_update_controller.dart';
+import '../../update/presentation/app_update_dialog.dart';
 import '../data/settings_repository.dart';
 import 'settings_controller.dart';
 
@@ -61,6 +64,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   void initState() {
     super.initState();
     _probeVapourSynthEnv();
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(appUpdateControllerProvider.notifier).ensurePreferencesLoaded();
+      }
+    });
   }
 
   Future<void> _probeVapourSynthEnv() async {
@@ -334,6 +342,268 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         type: BangumiToastType.success,
       );
     }
+  }
+
+  Future<void> _checkForUpdatesManually() async {
+    final notifier = ref.read(appUpdateControllerProvider.notifier);
+    final release = await notifier.checkForUpdate(manual: true);
+    if (!mounted) return;
+    final state = ref.read(appUpdateControllerProvider);
+    final service = ref.read(appUpdaterServiceProvider);
+    if (release != null) {
+      await showAppUpdateDialog(context);
+      return;
+    }
+    if (state.status == AppUpdateStatus.upToDate) {
+      _showToast(
+        '当前已是最新版本 v${service.currentVersion}',
+        type: BangumiToastType.success,
+      );
+    } else if (state.status == AppUpdateStatus.error &&
+        state.errorMessage != null) {
+      _showToast(state.errorMessage!, type: BangumiToastType.error);
+    }
+  }
+
+  Widget _buildAppUpdateCard(BuildContext context) {
+    final updateState = ref.watch(appUpdateControllerProvider);
+    final updateNotifier = ref.read(appUpdateControllerProvider.notifier);
+    final updaterService = ref.read(appUpdaterServiceProvider);
+    final release = updateState.release;
+
+    final (String badgeText, Color badgeBg, Color badgeBorder, Color badgeFg) =
+        switch (updateState.status) {
+      AppUpdateStatus.checking => (
+          '检查中…',
+          BangumiTheme.sakuraSoft,
+          BangumiTheme.sakuraBorder,
+          BangumiTheme.onSakuraDark,
+        ),
+      AppUpdateStatus.upToDate => (
+          '已是最新',
+          const Color(0xFFF1F9F5),
+          const Color(0xFFC5E5D7),
+          BangumiTheme.successText,
+        ),
+      AppUpdateStatus.available => (
+          '新版本 ${release?.tagName ?? ''}',
+          BangumiTheme.sakuraSoft,
+          BangumiTheme.sakuraBorder,
+          BangumiTheme.primaryPink,
+        ),
+      AppUpdateStatus.downloading => (
+          '下载中 ${(updateState.progress * 100).round()}%',
+          BangumiTheme.sakuraSoft,
+          BangumiTheme.sakuraBorder,
+          BangumiTheme.primaryPink,
+        ),
+      AppUpdateStatus.verifying => (
+          '校验 SHA-256…',
+          BangumiTheme.sakuraSoft,
+          BangumiTheme.sakuraBorder,
+          BangumiTheme.onSakuraDark,
+        ),
+      AppUpdateStatus.ready => (
+          '${release?.tagName ?? '新版'} 已就绪',
+          const Color(0xFFF1F9F5),
+          const Color(0xFFC5E5D7),
+          BangumiTheme.successText,
+        ),
+      AppUpdateStatus.installing => (
+          '准备重启安装…',
+          BangumiTheme.sakuraSoft,
+          BangumiTheme.sakuraBorder,
+          BangumiTheme.onSakuraDark,
+        ),
+      AppUpdateStatus.error => (
+          '检查/下载失败',
+          const Color(0xFFFDF2F3),
+          const Color(0xFFF0C4CA),
+          Colors.red.shade700,
+        ),
+      AppUpdateStatus.idle => (
+          'v${updaterService.currentVersion}',
+          BangumiTheme.sakuraSoft,
+          BangumiTheme.sakuraBorder,
+          BangumiTheme.onSakuraDark,
+        ),
+    };
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.system_update_alt_rounded),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '应用版本与自动更新',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: badgeBorder),
+                  ),
+                  child: Text(
+                    badgeText,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: badgeFg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${AppConstants.appName} v${updaterService.currentVersion} · ${AppConstants.githubRepoSlug}',
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '采用 GitHub Releases 重定向零限流检查，支持 HTTP 断点续传与独立线程 SHA-256 校验；macOS (.dmg) 与 Windows 便携版 (.zip) 均支持自动原地替换与失败回滚。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (updateState.status == AppUpdateStatus.downloading) ...[
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  minHeight: 6,
+                  value: updateState.progress > 0 ? updateState.progress : null,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                updateState.totalBytes > 0
+                    ? '正在下载 ${release?.tagName ?? ''}：${formatByteSize(updateState.receivedBytes)} / ${formatByteSize(updateState.totalBytes)}'
+                    : '正在连接 GitHub Releases 下载更新包…',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            if (updateState.status == AppUpdateStatus.error &&
+                updateState.errorMessage != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                updateState.errorMessage!,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.red.shade700,
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                if (updateState.status == AppUpdateStatus.ready &&
+                    release != null)
+                  FilledButton.icon(
+                    onPressed: () => showAppUpdateDialog(context),
+                    icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                    label: Text('安装 ${release.tagName} 并重启'),
+                  )
+                else if (updateState.status == AppUpdateStatus.downloading ||
+                    updateState.status == AppUpdateStatus.verifying)
+                  FilledButton.tonalIcon(
+                    onPressed: () => showAppUpdateDialog(context),
+                    icon: const Icon(Icons.downloading_rounded, size: 18),
+                    label: const Text('查看下载进度'),
+                  )
+                else if (updateState.status == AppUpdateStatus.available &&
+                    release != null)
+                  FilledButton.icon(
+                    onPressed: () => showAppUpdateDialog(context),
+                    icon: const Icon(Icons.new_releases_outlined, size: 18),
+                    label: Text('查看新版本 ${release.tagName}'),
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: updateState.status == AppUpdateStatus.checking
+                        ? null
+                        : _checkForUpdatesManually,
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(
+                      updateState.status == AppUpdateStatus.checking
+                          ? '正在检查更新…'
+                          : '检查更新',
+                    ),
+                  ),
+                if (updateState.status == AppUpdateStatus.available ||
+                    updateState.status == AppUpdateStatus.ready)
+                  OutlinedButton.icon(
+                    onPressed: _checkForUpdatesManually,
+                    icon: const Icon(Icons.sync_rounded, size: 17),
+                    label: const Text('重新检查'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: () => _openExternalUrl(
+                    updaterService.releasePageUrl(release?.tagName),
+                    label: 'GitHub Releases',
+                  ),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                  label: const Text('GitHub Releases'),
+                ),
+                if (updateState.preferences.ignoredTagName.isNotEmpty)
+                  TextButton(
+                    onPressed: () async {
+                      await updateNotifier.updatePreferences(
+                        clearIgnoredTag: true,
+                      );
+                      if (mounted) {
+                        _showToast(
+                          '已清除跳过记录，可重新检查更新',
+                          type: BangumiToastType.info,
+                        );
+                      }
+                    },
+                    child: Text(
+                      '恢复已跳过版本 (${updateState.preferences.ignoredTagName})',
+                    ),
+                  ),
+              ],
+            ),
+            const Divider(height: 26),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('启动时自动检查更新'),
+              subtitle: const Text('应用启动后在后台轻量检测 GitHub Releases 新版本'),
+              value: updateState.preferences.autoCheckOnStartup,
+              onChanged: (v) => updateNotifier.updatePreferences(
+                autoCheckOnStartup: v,
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('发现新版本时后台静默下载'),
+              subtitle: const Text(
+                '检测到新版本后自动在后台断点续传并校验 SHA-256，就绪后顶部轻提示安装',
+              ),
+              value: updateState.preferences.autoDownloadInBackground,
+              onChanged: (v) => updateNotifier.updatePreferences(
+                autoDownloadInBackground: v,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -1011,11 +1281,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+          _buildAppUpdateCard(context),
+          const SizedBox(height: 8),
           const ListTile(
-            leading: Icon(Icons.info_outline_rounded),
-            title: Text('${AppConstants.appName} v${AppConstants.appVersion}'),
-            subtitle: Text(AppConstants.bangumiUserAgent),
+            dense: true,
+            leading: Icon(Icons.info_outline_rounded, size: 18),
+            title: Text(
+              AppConstants.bangumiUserAgent,
+              style: TextStyle(fontSize: 12),
+            ),
           ),
         ],
       ),
