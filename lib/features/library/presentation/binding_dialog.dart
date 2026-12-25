@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
 import '../../bangumi/domain/bangumi_models.dart';
@@ -53,6 +54,7 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
   List<BangumiSubject> _choices = [];
   BangumiSubject? _subject;
   List<BangumiEpisode> _episodes = [];
+  final Map<String, BangumiEpisode?> _manualSelections = {};
   bool _loading = false;
   bool _saving = false;
   String? _error;
@@ -118,6 +120,7 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
 
   Future<void> _select(VideoGroup group) async {
     _group = group;
+    _manualSelections.clear();
     _offset.text = '0';
     _query.text = group.keyword;
     if (widget.subject != null) {
@@ -130,6 +133,7 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
   Future<void> _search() async {
     _choices = [];
     _subject = null;
+    _manualSelections.clear();
     final results = await _repo.catalog.searchAnime(_query.text);
     if (!mounted) return;
     _choices = results;
@@ -143,14 +147,28 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
 
   Future<void> _preview(BangumiSubject subject) async {
     _subject = subject;
-    _episodes = await _repo.catalog.getMainEpisodes(subject.id);
-    if (_episodes.isEmpty) _error = '此条目暂无正片数据，请检查所选作品';
+    _manualSelections.clear();
+    final mainEps = await _repo.catalog.getMainEpisodes(subject.id);
+    var spEps = const <BangumiEpisode>[];
+    try {
+      spEps = await _repo.catalog.getSpecialEpisodes(subject.id);
+    } catch (_) {
+      // SP 拉取失败或测试替身未实现时，仅保留正片列表继续工作。
+    }
+    _episodes = [...mainEps, ...spEps];
+    if (_episodes.isEmpty) _error = '此条目暂无可关联的剧集数据，请检查所选作品';
   }
 
   Future<void> _confirm(int offset) async {
     setState(() => _saving = true);
     try {
-      final count = await _repo.confirm(_group!, _subject!, _episodes, offset);
+      final count = await _repo.confirm(
+        _group!,
+        _subject!,
+        _episodes,
+        offset,
+        manualSelections: Map<String, BangumiEpisode?>.from(_manualSelections),
+      );
       if (mounted) Navigator.pop(context, count);
     } catch (e) {
       if (!mounted) return;
@@ -170,9 +188,16 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
     final offset = int.tryParse(_offset.text);
     final valid = offset != null && offset.abs() <= 9999;
     final matches = valid && _episodes.isNotEmpty
-        ? _group!.preview(_episodes, offset)
+        ? _group!.preview(
+            _episodes,
+            offset,
+            manualSelections: _manualSelections,
+          )
         : const <EpisodeMatch>[];
-    final count = matches.where((m) => m.episode != null).length;
+    final matchedItems = matches.where((m) => m.episode != null).toList();
+    final count = matchedItems.length;
+    final allManual =
+        matchedItems.isNotEmpty && matchedItems.every((m) => m.isManual);
     final colors = Theme.of(context).colorScheme;
     return PopScope(
       canPop: !_saving,
@@ -233,6 +258,7 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
                             onSubmitted: (_) => _inspect(),
                             onChanged: (_) => setState(() {
                               _episodes = [];
+                              _manualSelections.clear();
                               _group = null;
                               _groups = [];
                             }),
@@ -306,6 +332,7 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
                               onChanged: (_) => setState(() {
                                 _choices = [];
                                 _episodes = [];
+                                _manualSelections.clear();
                                 _subject = null;
                               }),
                               decoration: InputDecoration(
@@ -378,12 +405,56 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
                         if (_episodes.isNotEmpty) ...[
                           const SizedBox(height: 14),
                           Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
-                                child: Text(
-                                  '匹配 $count / ${matches.length} 个文件\n请核对作品、季度和话数',
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Text(
+                                          '匹配 $count / ${matches.length} 个文件',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        if (_manualSelections.isNotEmpty) ...[
+                                          const SizedBox(width: 8),
+                                          TextButton(
+                                            style: TextButton.styleFrom(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                              ),
+                                              minimumSize: Size.zero,
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize
+                                                      .shrinkWrap,
+                                            ),
+                                            onPressed: busy
+                                                ? null
+                                                : () => setState(
+                                                      _manualSelections.clear,
+                                                    ),
+                                            child: const Text('重置手动'),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '请核对作品、季度和话数；未自动命中的文件可点右侧手动选集',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall,
+                                    ),
+                                  ],
                                 ),
                               ),
+                              const SizedBox(width: 12),
                               SizedBox(
                                 width: 112,
                                 child: TextField(
@@ -400,9 +471,19 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 10),
                           for (final match in matches)
-                            _PreviewRow(match: match),
+                            _PreviewRow(
+                              match: match,
+                              episodes: _episodes,
+                              enabled: !busy,
+                              onSelectEpisode: (ep) => setState(() {
+                                _manualSelections[match.file.filePath] = ep;
+                              }),
+                              onResetAuto: () => setState(() {
+                                _manualSelections.remove(match.file.filePath);
+                              }),
+                            ),
                         ],
                       ],
                     ),
@@ -410,7 +491,13 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
                   const Divider(),
                   Row(
                     children: [
-                      const Expanded(child: Text('只保存到本机，重扫时自动补齐同组新集。')),
+                      Expanded(
+                        child: Text(
+                          allManual
+                              ? '手动指定仅保存到本机，不会锁死同目录其他视频。'
+                              : '只保存到本机，重扫时自动补齐同组新集。',
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       FilledButton(
                         onPressed: busy || count == 0 || !valid
@@ -431,32 +518,153 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
 }
 
 class _PreviewRow extends StatelessWidget {
-  const _PreviewRow({required this.match});
+  const _PreviewRow({
+    required this.match,
+    required this.episodes,
+    required this.enabled,
+    required this.onSelectEpisode,
+    required this.onResetAuto,
+  });
+
+  static const int _actionResetAuto = -1;
+  static const int _actionSkip = 0;
+
   final EpisodeMatch match;
+  final List<BangumiEpisode> episodes;
+  final bool enabled;
+  final ValueChanged<BangumiEpisode?> onSelectEpisode;
+  final VoidCallback onResetAuto;
+
+  static String _formatSort(double sort) =>
+      sort == sort.truncateToDouble() ? '${sort.toInt()}' : '$sort';
+
+  static String _formatEpisodeLabel(BangumiEpisode ep) {
+    final prefix = ep.type == 1 ? 'SP ${_formatSort(ep.sort)}' : '第 ${_formatSort(ep.sort)} 话';
+    final title = (ep.nameCn != null && ep.nameCn!.trim().isNotEmpty)
+        ? ep.nameCn!.trim()
+        : ep.name.trim();
+    return title.isEmpty ? prefix : '$prefix  $title';
+  }
 
   @override
   Widget build(BuildContext context) {
     final ep = match.episode;
     final color = Theme.of(context).colorScheme;
-    return ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(
-        ep == null ? Icons.remove_circle_outline : Icons.check_circle,
-        color: ep == null ? color.outline : color.primary,
-      ),
-      title: Tooltip(
-        message: match.file.fileName,
-        child: Text(
-          match.file.fileName,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      subtitle: Text(
-        ep == null
-            ? '跳过 · ${match.reason}'
-            : '第 ${ep.sort == ep.sort.truncateToDouble() ? ep.sort.toInt() : ep.sort} 话  ${ep.nameCn?.isNotEmpty == true ? ep.nameCn : ep.name}',
+    final episodeById = <int, BangumiEpisode>{
+      for (final item in episodes) item.id: item,
+    };
+
+    final statusText = ep == null
+        ? '跳过 · ${match.reason}'
+        : (match.isManual ? '手动指定' : '自动匹配');
+
+    final pillLabel = ep == null ? '手动选择剧集' : _formatEpisodeLabel(ep);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                ep == null ? Icons.remove_circle_outline : Icons.check_circle,
+                size: 20,
+                color: ep == null ? color.outline : color.primary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Tooltip(
+                  message: match.file.fileName,
+                  child: Text(
+                    match.file.fileName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(left: 30),
+            child: Row(
+              children: [
+                Text(
+                  statusText,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: ep == null
+                        ? color.onSurfaceVariant
+                        : (match.isManual
+                            ? BangumiTheme.primaryPink
+                            : BangumiTheme.successText),
+                    fontWeight:
+                        ep != null ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: PopupMenuButton<int>(
+                      enabled: enabled,
+                      tooltip: '为 ${match.file.fileName} 选择对应剧集',
+                      constraints: const BoxConstraints(
+                        minWidth: 200,
+                        maxWidth: 340,
+                        maxHeight: 360,
+                      ),
+                      onSelected: (value) {
+                        if (value == _actionResetAuto) {
+                          onResetAuto();
+                        } else if (value == _actionSkip) {
+                          onSelectEpisode(null);
+                        } else {
+                          final picked = episodeById[value];
+                          if (picked != null) onSelectEpisode(picked);
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        if (match.isManual)
+                          const BangumiPopupItem<int>(
+                            value: _actionResetAuto,
+                            label: '恢复自动匹配',
+                            leadingIcon: Icons.auto_fix_high_rounded,
+                          ),
+                        BangumiPopupItem<int>(
+                          value: _actionSkip,
+                          label: '跳过（不关联）',
+                          checked: ep == null,
+                          leadingIcon: Icons.block_rounded,
+                        ),
+                        for (final candidate in episodes)
+                          BangumiPopupItem<int>(
+                            value: candidate.id,
+                            label: _formatEpisodeLabel(candidate),
+                            checked: ep?.id == candidate.id,
+                            leadingIcon: candidate.type == 1
+                                ? Icons.star_outline_rounded
+                                : Icons.play_circle_outline_rounded,
+                          ),
+                      ],
+                      child: BangumiDropdownPill(
+                        label: pillLabel,
+                        icon: ep == null
+                            ? Icons.playlist_add_rounded
+                            : Icons.edit_outlined,
+                        highlighted: ep == null || match.isManual,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

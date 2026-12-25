@@ -235,14 +235,18 @@ class BangumiDropdownPill extends StatelessWidget {
               ),
               const SizedBox(width: 5),
             ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.8,
-                fontWeight: highlighted ? FontWeight.w700 : FontWeight.w600,
-                color: highlighted
-                    ? BangumiTheme.onSakuraDark
-                    : const Color(0xFF332629),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.8,
+                  fontWeight: highlighted ? FontWeight.w700 : FontWeight.w600,
+                  color: highlighted
+                      ? BangumiTheme.onSakuraDark
+                      : const Color(0xFF332629),
+                ),
               ),
             ),
             const SizedBox(width: 2),

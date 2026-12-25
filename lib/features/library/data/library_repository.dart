@@ -255,7 +255,13 @@ class LibraryRepository {
       await _db.transaction(() async {
         if (await _rule(group.key) != rule) return;
         for (final match in matches) {
-          if (match.episode != null) await _link(match, rule);
+          if (match.episode != null) {
+            await _link(
+              match,
+              folderId: rule.folderId,
+              subjectId: rule.subjectId,
+            );
+          }
         }
       });
     }
@@ -278,9 +284,13 @@ class LibraryRepository {
   );
 
   /// 存储条件在事务中再次检查，避免预览期间的重扫、播放或另一次绑定覆盖用户数据。
-  Future<int> _link(EpisodeMatch match, FolderBinding rule) {
+  Future<int> _link(
+    EpisodeMatch match, {
+    required int folderId,
+    required int subjectId,
+  }) {
     final ep = match.episode!;
-    if (ep.subjectId != rule.subjectId) throw StateError('剧集与所选番剧不一致');
+    if (ep.subjectId != subjectId) throw StateError('剧集与所选番剧不一致');
     return (_db.update(_db.localMediaFiles)..where(
           (file) =>
               file.filePath.equals(match.file.filePath) &
@@ -290,21 +300,27 @@ class LibraryRepository {
         ))
         .write(
           LocalMediaFilesCompanion(
-            folderId: Value(rule.folderId),
-            bgmSubjectId: Value(rule.subjectId),
+            folderId: Value(folderId),
+            bgmSubjectId: Value(subjectId),
             bgmEpisodeId: Value(ep.id),
             episodeSort: Value(ep.sort),
+            matchSource: match.isManual
+                ? const Value('manual')
+                : const Value.absent(),
           ),
         );
   }
 
   /// 哈希和磁盘检查放在事务外，确认时统一落库。既有弹幕绑定与本地进度均保留。
+  /// 当所有生效条目均为用户手动指定（如单集 OVA / 剧场版）时，仅落库文件映射而不写入目录自动规则，
+  /// 避免在公共目录（如 `Movies/`）中锁定其他无关文件。
   Future<int> confirm(
     VideoGroup group,
     BangumiSubject subject,
     List<BangumiEpisode> episodes,
-    int offset,
-  ) async {
+    int offset, {
+    Map<String, BangumiEpisode?> manualSelections = const {},
+  }) async {
     final directory = _directory(group.key.directory);
     if (subject.id <= 0 ||
         subject.displayTitle.trim().isEmpty ||
@@ -312,10 +328,16 @@ class LibraryRepository {
       throw const FormatException('作品或集数偏移无效');
     }
     final matches = group
-        .preview(episodes, offset)
+        .preview(episodes, offset, manualSelections: manualSelections)
         .where((m) => m.episode != null)
         .toList();
-    if (matches.isEmpty) throw StateError('没有可关联的正片');
+    if (matches.isEmpty) throw StateError('没有可关联的剧集');
+    for (final match in matches) {
+      if (match.episode!.subjectId != subject.id) {
+        throw StateError('剧集与所选番剧不一致');
+      }
+    }
+    final hasAutoMatches = matches.any((m) => !m.isManual);
     final hashes = <String, String>{};
     for (final match in matches) {
       final file = match.file;
@@ -335,11 +357,13 @@ class LibraryRepository {
       }
     }
     return _db.transaction(() async {
-      final previous = await _rule(group.key);
-      if (previous != null &&
-          (previous.subjectId != subject.id ||
-              previous.episodeOffset != offset)) {
-        throw StateError('已有其他绑定规则，请先在媒体库移除原目录规则');
+      if (hasAutoMatches) {
+        final previous = await _rule(group.key);
+        if (previous != null &&
+            (previous.subjectId != subject.id ||
+                previous.episodeOffset != offset)) {
+          throw StateError('已有其他绑定规则，请先在媒体库移除原目录规则');
+        }
       }
       final roots = await _db.select(_db.libraryFolders).get();
       roots.sort((a, b) => b.path.length.compareTo(a.path.length));
@@ -352,14 +376,16 @@ class LibraryRepository {
               )
               .firstOrNull ??
           await addFolder(directory);
-      final rule = FolderBinding(
-        folderId: folder.id,
-        directory: directory,
-        seriesKey: group.key.series,
-        subjectId: subject.id,
-        episodeOffset: offset,
-      );
-      await _db.into(_db.folderBindings).insertOnConflictUpdate(rule);
+      if (hasAutoMatches) {
+        final rule = FolderBinding(
+          folderId: folder.id,
+          directory: directory,
+          seriesKey: group.key.series,
+          subjectId: subject.id,
+          episodeOffset: offset,
+        );
+        await _db.into(_db.folderBindings).insertOnConflictUpdate(rule);
+      }
       final metadata = AnimeSubjectsCompanion.insert(
         bgmSubjectId: Value(subject.id),
         title: subject.name,
@@ -387,7 +413,14 @@ class LibraryRepository {
                 mode: InsertMode.insertOrIgnore,
               );
         }
-        if (await _link(match, rule) != 1) throw StateError('关联已变更，请刷新后重新预览');
+        if (await _link(
+              match,
+              folderId: folder.id,
+              subjectId: subject.id,
+            ) !=
+            1) {
+          throw StateError('关联已变更，请刷新后重新预览');
+        }
       }
       return matches.length;
     });

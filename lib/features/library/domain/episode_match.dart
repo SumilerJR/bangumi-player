@@ -74,15 +74,44 @@ class VideoGroup {
     return groups.values.toList();
   }
 
-  /// 正片接口不包含特典。多集打包、重复话数和没有可靠集号的文件都不猜测。
-  List<EpisodeMatch> preview(List<BangumiEpisode> episodes, int offset) {
+  /// 自动匹配仅面向正片（`type == 0`），对特典、合并集、重复话数和无可靠集号的文件保持保守跳过；
+  /// 当用户在预览弹窗中通过 [manualSelections] 显式指定目标剧集（支持正片与 SP）或手动跳过时，优先采用用户选择。
+  List<EpisodeMatch> preview(
+    List<BangumiEpisode> episodes,
+    int offset, {
+    Map<String, BangumiEpisode?> manualSelections = const {},
+  }) {
     final bySort = <double, List<BangumiEpisode>>{};
+    final byId = <int, BangumiEpisode>{};
     for (final episode in episodes) {
-      if (episode.type != 0 || episode.id <= 0) continue;
-      (bySort[episode.sort] ??= []).add(episode);
+      if (episode.id <= 0) continue;
+      if (episode.type == 0 || episode.type == 1) {
+        byId[episode.id] = episode;
+      }
+      if (episode.type == 0) {
+        (bySort[episode.sort] ??= []).add(episode);
+      }
     }
     final matches = <EpisodeMatch>[];
     for (final file in files) {
+      if (manualSelections.containsKey(file.filePath)) {
+        final chosen = manualSelections[file.filePath];
+        if (chosen == null) {
+          matches.add(EpisodeMatch(file, null, '已手动跳过', isManual: true));
+        } else {
+          final valid = byId[chosen.id];
+          matches.add(
+            EpisodeMatch(
+              file,
+              valid,
+              valid == null ? '所选剧集不属于当前条目' : '',
+              isManual: true,
+            ),
+          );
+        }
+        continue;
+      }
+
       final base = p.basenameWithoutExtension(file.fileName);
       final number = file.parsedEpisode;
       if (_extra.hasMatch(base) || _range.hasMatch(base)) {
@@ -100,8 +129,14 @@ class VideoGroup {
 }
 
 class EpisodeMatch {
-  const EpisodeMatch(this.file, this.episode, this.reason);
+  const EpisodeMatch(
+    this.file,
+    this.episode,
+    this.reason, {
+    this.isManual = false,
+  });
   final ScannedVideoFile file;
   final BangumiEpisode? episode;
   final String reason;
+  final bool isManual;
 }

@@ -298,4 +298,45 @@ void main() {
     expect(after.dandanAnimeId, isNull);
     expect(calls, 1);
   });
+
+  test('OVA 等自动跳过文件支持手动指定正片或 SP 剧集关联，且不锁死公共目录自动规则', () async {
+    final ovaFile = await add('OVA.mp4');
+    final group = (await repo.inspect(root.path)).single;
+    final ep1 = _ep(1);
+    const sp1 = BangumiEpisode(
+      id: 2001,
+      subjectId: 111,
+      type: 1,
+      sort: 1,
+      name: 'SP 特典',
+    );
+
+    // 默认自动匹配仍保守跳过 OVA.mp4
+    final autoMatch = group.preview([ep1, sp1], 0).single;
+    expect(autoMatch.episode, isNull);
+    expect(autoMatch.reason, '特典或多集文件');
+
+    // 手动指定 SP 剧集后立即匹配成功并标记 isManual
+    final manualMap = <String, BangumiEpisode?>{ovaFile.path: sp1};
+    final manualMatch = group
+        .preview([ep1, sp1], 0, manualSelections: manualMap)
+        .single;
+    expect(manualMatch.episode?.id, 2001);
+    expect(manualMatch.isManual, isTrue);
+
+    // 确认落库：关联到目标条目与 SP 集，matchSource 为 manual，且不写入目录自动绑定规则
+    final count = await repo.confirm(
+      group,
+      _subject,
+      [ep1, sp1],
+      0,
+      manualSelections: manualMap,
+    );
+    expect(count, 1);
+    final media = await db.select(db.localMediaFiles).getSingle();
+    expect(media.bgmSubjectId, 111);
+    expect(media.bgmEpisodeId, 2001);
+    expect(media.matchSource, 'manual');
+    expect(await db.select(db.folderBindings).get(), isEmpty);
+  });
 }

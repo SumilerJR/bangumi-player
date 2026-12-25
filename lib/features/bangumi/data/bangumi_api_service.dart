@@ -72,7 +72,19 @@ class BangumiApiService {
     return choices.values.toList();
   }
 
-  Future<List<BangumiEpisode>> getMainEpisodes(int subjectId) async {
+  Future<List<BangumiEpisode>> getMainEpisodes(int subjectId) {
+    return _getEpisodesByType(subjectId, type: 0);
+  }
+
+  /// 获取条目的 SP / 特别篇剧集列表（`type = 1`，用于手动绑定 OVA / SP 特典）。
+  Future<List<BangumiEpisode>> getSpecialEpisodes(int subjectId) {
+    return _getEpisodesByType(subjectId, type: 1);
+  }
+
+  Future<List<BangumiEpisode>> _getEpisodesByType(
+    int subjectId, {
+    required int type,
+  }) async {
     if (subjectId <= 0) throw ArgumentError('无效的番剧编号');
     final episodes = <BangumiEpisode>[];
     var offset = 0;
@@ -83,7 +95,7 @@ class BangumiApiService {
         '/v0/episodes',
         queryParameters: <String, dynamic>{
           'subject_id': subjectId,
-          'type': 0,
+          'type': type,
           'limit': limit,
           'offset': offset,
         },
@@ -101,7 +113,7 @@ class BangumiApiService {
           .where(
             (r) =>
                 r['id'] is int &&
-                r['type'] == 0 &&
+                r['type'] == type &&
                 r['subject_id'] == subjectId &&
                 r['sort'] is num,
           )
