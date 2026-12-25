@@ -41,12 +41,24 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Resolve release version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(awk '/^version:/ {print $2}' pubspec.yaml | cut -d'+' -f1)"
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
       - name: Install dependencies
         run: flutter pub get
       - name: Run code generation
         run: dart run build_runner build
       - name: Build macOS release app
-        run: flutter build macos --release
+        run: |
+          flutter build macos --release \
+            --build-name="${VERSION}" \
+            --dart-define=APP_VERSION="${VERSION}" \
+            --dart-define=APP_ASSET_SUFFIX=macos.dmg
       - name: Package .dmg
         run: |
           mkdir -p dist/dmg_root
@@ -55,12 +67,12 @@ jobs:
           hdiutil create -volname "BangumiPlayer" \
             -srcfolder dist/dmg_root \
             -ov -format UDZO \
-            dist/bangumi-player-macos.dmg
+            "dist/bangumi-player-${VERSION}-macos.dmg"
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
           name: bangumi-player-macos
-          path: dist/bangumi-player-macos.dmg
+          path: dist/bangumi-player-*.dmg
           retention-days: 14
 
   build-windows:
@@ -73,20 +85,61 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Resolve release version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            $versionLine = (Get-Content pubspec.yaml | Where-Object { $_ -match '^version:\s*' } | Select-Object -First 1)
+            $version = ($versionLine -replace '^version:\s*', '').Split('+')[0].Trim()
+          }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install dependencies
         run: flutter pub get
       - name: Run code generation
         run: dart run build_runner build
       - name: Build Windows release app
-        run: flutter build windows --release
+        shell: pwsh
+        run: |
+          flutter build windows --release `
+            --build-name="$env:VERSION" `
+            --dart-define=APP_VERSION="$env:VERSION" `
+            --dart-define=APP_ASSET_SUFFIX=windows-x64.zip
       - name: Package .zip
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dist/bangumi-player-windows-x64.zip -Force
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "dist/bangumi-player-$($env:VERSION)-windows-x64.zip" -Force
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: bangumi-player-windows-x64
-          path: dist/bangumi-player-windows-x64.zip
+          path: dist/bangumi-player-*.zip
           retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate sha256sums.txt
+        working-directory: release-assets
+        run: |
+          sha256sum bangumi-player-* > sha256sums.txt
+          cat sha256sums.txt
+      - name: Publish GitHub Release with checksums
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/bangumi-player-*
+            release-assets/sha256sums.txt
