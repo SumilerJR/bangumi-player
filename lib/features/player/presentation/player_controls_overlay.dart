@@ -719,6 +719,9 @@ class _VideoEnhancementPopoverState
   String? _trailingBadgeForMode(InterpolationMode mode) {
     final env = _vsEnv;
     if (env == null) return null;
+    if (mode != InterpolationMode.off && !env.libmpvSupportsVapourSynth) {
+      return '内核不支持';
+    }
     return switch (mode) {
       InterpolationMode.off => null,
       InterpolationMode.mvtoolsOpticalFlow =>
@@ -802,7 +805,15 @@ class _VideoEnhancementPopoverState
                     : Icons.motion_photos_on_rounded,
                 dark: true,
                 onTap: () async {
-                  if (mode == InterpolationMode.mvtoolsOpticalFlow &&
+                  if (mode != InterpolationMode.off &&
+                      env != null &&
+                      !env.libmpvSupportsVapourSynth) {
+                    BangumiToast.show(
+                      context,
+                      env.setupHint,
+                      type: BangumiToastType.warning,
+                    );
+                  } else if (mode == InterpolationMode.mvtoolsOpticalFlow &&
                       env != null &&
                       !env.hasMvtools) {
                     BangumiToast.show(
@@ -862,6 +873,18 @@ class _VideoEnhancementPopoverState
                     ),
                   ),
                   if (viewState.interpolationMode != InterpolationMode.off &&
+                      env != null &&
+                      !env.libmpvSupportsVapourSynth) ...[
+                    const SizedBox(height: 3),
+                    const Text(
+                      '当前内置 libmpv 未启用 VapourSynth，已自动保持满血超分',
+                      style: TextStyle(
+                        color: Colors.amberAccent,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ] else if (viewState.interpolationMode !=
+                          InterpolationMode.off &&
                       viewState.shaderPreset.requires2xFbo) ...[
                     const SizedBox(height: 3),
                     Text(

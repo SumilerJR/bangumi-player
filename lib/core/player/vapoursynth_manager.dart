@@ -1,14 +1,31 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+typedef _MallocNative = Pointer<Uint8> Function(IntPtr size);
+typedef _MallocDart = Pointer<Uint8> Function(int size);
+typedef _FreeNative = Void Function(Pointer<Uint8> ptr);
+typedef _FreeDart = void Function(Pointer<Uint8> ptr);
+typedef _SetenvNative = Int32 Function(
+  Pointer<Uint8> name,
+  Pointer<Uint8> value,
+  Int32 overwrite,
+);
+typedef _SetenvDart = int Function(
+  Pointer<Uint8> name,
+  Pointer<Uint8> value,
+  int overwrite,
+);
+
 /// 跨平台（macOS + Windows）VapourSynth 运行时与补帧插件探测结果。
 class VapourSynthEnvironment {
   const VapourSynthEnvironment({
     required this.hasVapourSynthCore,
+    this.libmpvSupportsVapourSynth = true,
     this.vsScriptLibraryPath,
     this.mvtoolsPluginPath,
     this.rifePluginPath,
@@ -16,26 +33,34 @@ class VapourSynthEnvironment {
   });
 
   final bool hasVapourSynthCore;
+
+  /// 当前应用内嵌的 `libmpv` 是否编译启用了 `vf_vapoursynth` 滤镜。
+  final bool libmpvSupportsVapourSynth;
   final String? vsScriptLibraryPath;
   final String? mvtoolsPluginPath;
   final String? rifePluginPath;
   final String? portablePluginDir;
 
   bool get hasMvtools =>
+      libmpvSupportsVapourSynth &&
       hasVapourSynthCore &&
       mvtoolsPluginPath != null &&
       mvtoolsPluginPath!.isNotEmpty;
 
   bool get hasRife =>
+      libmpvSupportsVapourSynth &&
       hasVapourSynthCore &&
       rifePluginPath != null &&
       rifePluginPath!.isNotEmpty;
 
-  /// 当前平台的一键安装/部署指引文案（当用户机器尚未安装对应补帧插件时展示）。
+  /// 当前平台的一键安装/部署指引文案（当用户机器尚未安装对应补帧插件或内核不支持时展示）。
   String get setupHint {
+    if (!libmpvSupportsVapourSynth) {
+      return '当前内置 libmpv 未启用 VapourSynth 滤镜支持，请更新至含完整版 libmpv 的发行版';
+    }
     if (!kIsWeb && Platform.isMacOS) {
       if (!hasVapourSynthCore || !hasMvtools) {
-        return 'brew install mpv vapoursynth vapoursynth-mvtools';
+        return 'brew install vapoursynth vapoursynth-mvtools';
       }
       if (!hasRife) {
         return '已就绪 MVTools 光流；若需 RIFE AI 补帧可将 librife.dylib 放入插件目录';
@@ -66,12 +91,14 @@ class VapourSynthManager {
 
   static const String _scriptDirVersion = 'vs_scripts_v1';
 
-  /// 探测当前机器（macOS Homebrew / 便携目录，或 Windows 系统 / 便携 `vapoursynth64` 目录）的运行时与插件路径。
+  /// 探测当前机器（macOS Homebrew / 便携目录，或 Windows 系统 / 便携 `vapoursynth64` 目录）的运行时与插件路径，
+  /// 并核验当前应用内嵌 `libmpv` 是否编译启用了 `vf_vapoursynth` 滤镜。
   static Future<VapourSynthEnvironment> detectEnvironment({
     Directory? supportDirOverride,
     List<String>? extraPluginDirs,
     bool? isWindowsOverride,
     bool? isMacOSOverride,
+    String? mpvBinaryPathOverride,
   }) async {
     final isWin = isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
     final isMac = isMacOSOverride ?? (!kIsWeb && Platform.isMacOS);
@@ -105,7 +132,15 @@ class VapourSynthManager {
           'vapoursynth/libvsscript.dylib',
         ),
         ..._expandMacPythonSitePackageFiles(
+          '/opt/homebrew/opt/vapoursynth/libexec/lib64',
+          'vapoursynth/libvsscript.dylib',
+        ),
+        ..._expandMacPythonSitePackageFiles(
           '/usr/local/opt/vapoursynth/libexec/lib',
+          'vapoursynth/libvsscript.dylib',
+        ),
+        ..._expandMacPythonSitePackageFiles(
+          '/usr/local/opt/vapoursynth/libexec/lib64',
           'vapoursynth/libvsscript.dylib',
         ),
         if (exeDir.isNotEmpty)
@@ -175,14 +210,129 @@ class VapourSynthManager {
 
     final mvtoolsPath = _findFirstFile(pluginSearchDirs, mvtoolsNames);
     final rifePath = _findFirstFile(pluginSearchDirs, rifeNames);
+    final libmpvSupported = probeEmbeddedLibmpvSupportsVapourSynth(
+      mpvBinaryPathOverride: mpvBinaryPathOverride,
+      isMacOSOverride: isMac,
+      isWindowsOverride: isWin,
+    );
 
     return VapourSynthEnvironment(
       hasVapourSynthCore: coreFound != null,
+      libmpvSupportsVapourSynth: libmpvSupported,
       vsScriptLibraryPath: coreFound,
       mvtoolsPluginPath: mvtoolsPath,
       rifePluginPath: rifePath,
       portablePluginDir: portablePlugins,
     );
+  }
+
+  /// 检查当前应用内嵌的 `libmpv` 二进制是否编译开启了 `vf_vapoursynth` 滤镜（纯字节扫描，无子进程开销）。
+  static bool probeEmbeddedLibmpvSupportsVapourSynth({
+    String? mpvBinaryPathOverride,
+    bool? isMacOSOverride,
+    bool? isWindowsOverride,
+  }) {
+    if (kIsWeb) return false;
+    final isMac = isMacOSOverride ?? Platform.isMacOS;
+    final isWin = isWindowsOverride ?? Platform.isWindows;
+
+    final candidates = <String>[
+      if (mpvBinaryPathOverride != null && mpvBinaryPathOverride.isNotEmpty)
+        mpvBinaryPathOverride
+      else ...[
+        if (isMac)
+          p.normalize(
+            p.join(
+              p.dirname(Platform.resolvedExecutable),
+              '..',
+              'Frameworks',
+              'Mpv.framework',
+              'Versions',
+              'A',
+              'Mpv',
+            ),
+          ),
+        if (isWin) ...[
+          p.join(p.dirname(Platform.resolvedExecutable), 'mpv-2.dll'),
+          p.join(p.dirname(Platform.resolvedExecutable), 'libmpv-2.dll'),
+        ],
+      ],
+    ];
+
+    for (final binPath in candidates) {
+      final file = File(binPath);
+      if (!file.existsSync()) continue;
+      try {
+        final bytes = file.readAsBytesSync();
+        if (_containsAscii(bytes, 'vf_vapoursynth')) return true;
+        if (_containsAscii(bytes, '-Dvapoursynth=disabled')) return false;
+        return false;
+      } catch (_) {
+        return true;
+      }
+    }
+    // 未定位到内嵌 libmpv（例如测试宿主进程或外部系统库）时不阻断
+    return true;
+  }
+
+  static bool _containsAscii(List<int> haystack, String needle) {
+    final pattern = ascii.encode(needle);
+    final pLen = pattern.length;
+    final limit = haystack.length - pLen;
+    if (pLen == 0 || limit < 0) return false;
+    final first = pattern[0];
+    for (var i = 0; i <= limit; i++) {
+      if (haystack[i] != first) continue;
+      var matched = true;
+      for (var j = 1; j < pLen; j++) {
+        if (haystack[i + j] != pattern[j]) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return true;
+    }
+    return false;
+  }
+
+  /// 在 macOS 运行期为当前进程设置 `VSSCRIPT_PATH` 环境变量，使 `libmpv` 的 `vf_vapoursynth`
+  /// 能够跨任意 Homebrew Python 小版本（3.12 / 3.13 / 3.14 / 3.15+）稳定定位 `libvsscript.dylib`。
+  static bool applyMacVsScriptEnv(String? vsScriptLibraryPath) {
+    if (kIsWeb ||
+        !Platform.isMacOS ||
+        Platform.environment.containsKey('FLUTTER_TEST')) {
+      return false;
+    }
+    final target = vsScriptLibraryPath?.trim();
+    if (target == null || target.isEmpty || !File(target).existsSync()) {
+      return false;
+    }
+    try {
+      final proc = DynamicLibrary.process();
+      final malloc = proc.lookupFunction<_MallocNative, _MallocDart>('malloc');
+      final free = proc.lookupFunction<_FreeNative, _FreeDart>('free');
+      final setenv = proc.lookupFunction<_SetenvNative, _SetenvDart>('setenv');
+
+      Pointer<Uint8> allocCString(String value) {
+        final encoded = utf8.encode(value);
+        final ptr = malloc(encoded.length + 1);
+        final view = ptr.asTypedList(encoded.length + 1);
+        view.setRange(0, encoded.length, encoded);
+        view[encoded.length] = 0;
+        return ptr;
+      }
+
+      final keyPtr = allocCString('VSSCRIPT_PATH');
+      final valPtr = allocCString(target);
+      try {
+        return setenv(keyPtr, valPtr, 1) == 0;
+      } finally {
+        free(keyPtr);
+        free(valPtr);
+      }
+    } catch (_) {
+      return false;
+    }
   }
 
   static List<String> _expandMacPythonSitePackageFiles(

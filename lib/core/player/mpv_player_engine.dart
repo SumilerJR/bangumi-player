@@ -774,8 +774,11 @@ class MpvPlayerEngine implements PlayerEngine {
     unawaited(_syncUpscaleFboSize());
   }
 
+  bool _vapourSynthFilterUnsupported = false;
+
   bool get _isHighFrameRateActive =>
-      _activeInterpolationMode != InterpolationMode.off;
+      _activeInterpolationMode != InterpolationMode.off &&
+      !_vapourSynthFilterUnsupported;
 
   Future<void> _syncUpscaleFboSize() async {
     final vc = _videoControllerNotifier.value;
@@ -882,7 +885,7 @@ class MpvPlayerEngine implements PlayerEngine {
   }
 
   String _effectiveHwdecValue() {
-    if (_activeInterpolationMode == InterpolationMode.off) {
+    if (!_isHighFrameRateActive) {
       return _activeHardwareDecodeMode.mpvValue;
     }
     // 开启 VapourSynth 滤镜补帧时，需将不透明 GPU 表面（如 videotoolbox[p010] / d3d11va）自动切为 auto-copy，
@@ -900,7 +903,6 @@ class MpvPlayerEngine implements PlayerEngine {
     final wasHighFps = _isHighFrameRateActive;
     _activeInterpolationMode = mode;
     _activeCustomVfScript = customVfScript;
-    final isHighFps = _isHighFrameRateActive;
 
     final platform = _player?.platform;
     if (platform is! NativePlayer) {
@@ -925,6 +927,33 @@ class MpvPlayerEngine implements PlayerEngine {
     await trySet('mc', '2.0');
     await trySet('video-sync', 'audio');
 
+    VapourSynthEnvironment? env;
+    if (mode != InterpolationMode.off) {
+      env = await VapourSynthManager.detectEnvironment();
+      _vapourSynthFilterUnsupported = !env.libmpvSupportsVapourSynth;
+      if (_vapourSynthFilterUnsupported) {
+        _appendDiagnosticLog(
+          'SWITCH_INTERPOLATION',
+          'skip vf=vapoursynth because embedded libmpv lacks VapourSynth support',
+        );
+        await trySet('vf', '');
+        await trySet('hwdec', _activeHardwareDecodeMode.mpvValue);
+        await trySet('framedrop', 'vo');
+        if (wasHighFps != _isHighFrameRateActive &&
+            _activeShaderPreset != ShaderPreset.off) {
+          await _applyShaderToCurrentPlayer(_activeShaderPreset);
+        }
+        _syncPeriodicTelemetryTimer();
+        return;
+      }
+      // 在加载 vf=vapoursynth 之前动态注入 VSSCRIPT_PATH，避免受制于不同 macOS 的 Python 版本路径
+      VapourSynthManager.applyMacVsScriptEnv(env.vsScriptLibraryPath);
+    } else {
+      _vapourSynthFilterUnsupported = false;
+    }
+
+    final isHighFps = _isHighFrameRateActive;
+
     switch (mode) {
       case InterpolationMode.off:
         await trySet('vf', '');
@@ -935,6 +964,7 @@ class MpvPlayerEngine implements PlayerEngine {
         await trySet('framedrop', 'decoder+vo');
         final scriptPath = await VapourSynthManager.materializeBuiltInScript(
           useRifeAi: false,
+          environment: env,
         );
         await trySet(
           'vf',
@@ -949,6 +979,7 @@ class MpvPlayerEngine implements PlayerEngine {
         await trySet('framedrop', 'decoder+vo');
         final scriptPath = await VapourSynthManager.materializeBuiltInScript(
           useRifeAi: true,
+          environment: env,
         );
         await trySet(
           'vf',
@@ -987,6 +1018,17 @@ class MpvPlayerEngine implements PlayerEngine {
     final text = log.text.trim();
     if (text.isEmpty) return;
     _appendDiagnosticLog('mpv/${log.level}:${log.prefix}', text);
+    if (text.contains("vapoursynth doesn't exist") &&
+        !_vapourSynthFilterUnsupported) {
+      _vapourSynthFilterUnsupported = true;
+      final platform = _player?.platform;
+      if (platform is NativePlayer) {
+        unawaited(platform.setProperty('hwdec', _activeHardwareDecodeMode.mpvValue));
+        if (_activeShaderPreset != ShaderPreset.off) {
+          unawaited(_applyShaderToCurrentPlayer(_activeShaderPreset));
+        }
+      }
+    }
   }
 
   void _appendDiagnosticLog(String tag, String message) {

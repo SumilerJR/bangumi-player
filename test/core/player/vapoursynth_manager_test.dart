@@ -82,5 +82,46 @@ void main() {
         'format=yuv420p,vapoursynth=file=%$expectedBytes%$winChinesePath:buffered-frames=4:concurrent-frames=4',
       );
     });
+
+    test('probeEmbeddedLibmpvSupportsVapourSynth 准确区分精简版与完整版 libmpv，防止前端误报已就绪', () async {
+      final tempDir = await Directory.systemTemp.createTemp('mpv_probe_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final slimBin = File(p.join(tempDir.path, 'Mpv_slim'))
+        ..writeAsBytesSync(
+          utf8.encode('...Configuration: -Dlibmpv=true -Dvapoursynth=disabled...'),
+        );
+      final fullBin = File(p.join(tempDir.path, 'Mpv_full'))
+        ..writeAsBytesSync(
+          utf8.encode('...vf_vapoursynth.c...getVSScriptAPI...VSSCRIPT_PATH...'),
+        );
+
+      expect(
+        VapourSynthManager.probeEmbeddedLibmpvSupportsVapourSynth(
+          mpvBinaryPathOverride: slimBin.path,
+        ),
+        isFalse,
+      );
+      expect(
+        VapourSynthManager.probeEmbeddedLibmpvSupportsVapourSynth(
+          mpvBinaryPathOverride: fullBin.path,
+        ),
+        isTrue,
+      );
+
+      // 即使存在本地插件，内嵌精简版 libmpv 时 hasMvtools 也必须返回 false 且给出准确提示
+      final pluginDir = Directory(p.join(tempDir.path, 'vapoursynth', 'plugins'))
+        ..createSync(recursive: true);
+      File(p.join(pluginDir.path, 'libmvtools.dll')).writeAsStringSync('stub');
+      final env = await VapourSynthManager.detectEnvironment(
+        supportDirOverride: tempDir,
+        isWindowsOverride: true,
+        isMacOSOverride: false,
+        mpvBinaryPathOverride: slimBin.path,
+      );
+      expect(env.libmpvSupportsVapourSynth, isFalse);
+      expect(env.hasMvtools, isFalse);
+      expect(env.setupHint, contains('未启用 VapourSynth'));
+    });
   });
 }
