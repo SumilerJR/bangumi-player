@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -842,7 +844,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '密钥使用系统级安全存储（flutter_secure_storage）加密保存，不会以明文写入代码或数据库。',
+                    Platform.isMacOS
+                        ? '密钥仅保存在本机当前用户私有目录（0600 权限），不会写入代码或数据库，且不再触发 macOS 钥匙串反复弹窗。'
+                        : '密钥使用系统级安全存储加密保存，不会以明文写入代码或数据库。',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 16),

@@ -41,6 +41,40 @@ class _UnentitledMacKeychainStorage extends Fake
   }
 }
 
+/// 统计钥匙串调用次数的替身，用于验证 macOS 默认模式下零钥匙串调用（彻底不弹系统密码框）。
+class _SpySecureStorage extends Fake implements FlutterSecureStorage {
+  int readCalls = 0;
+  int writeCalls = 0;
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    writeCalls += 1;
+  }
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    readCalls += 1;
+    return null;
+  }
+}
+
 void main() {
   late Directory tempDir;
 
@@ -78,5 +112,49 @@ void main() {
     final cleared = await repo.loadDandanAuthConfig();
     expect(cleared.isConfigured, isFalse);
     expect(cleared.customProxyUrl, isEmpty);
+  });
+
+  test('macOS 默认跳过系统钥匙串，零 Keychain 调用直接读写 0600 本地私有文件', () async {
+    if (Platform.isMacOS) {
+      final defaultRepo = SettingsRepository(
+        supportDirProvider: () async => tempDir,
+      );
+      expect(defaultRepo.usesLocalFileOnly, isTrue);
+    }
+
+    final spy = _SpySecureStorage();
+    final repo = SettingsRepository(
+      storage: spy,
+      supportDirProvider: () async => tempDir,
+      useLocalFileOnly: true,
+    );
+
+    await repo.saveDandanAuthConfig(
+      const DandanAuthConfig(
+        appId: 'my-id',
+        appSecret: 'my-secret',
+        customProxyUrl: 'https://proxy.example/token',
+        skipSignatureWhenUsingProxy: false,
+      ),
+    );
+    await repo.saveBangumiConfig(
+      const BangumiSettingsConfig(
+        personalAccessToken: 'bgm-pat-token',
+        syncThreshold: 0.9,
+      ),
+    );
+
+    final dandan = await repo.loadDandanAuthConfig();
+    final bangumi = await repo.loadBangumiConfig();
+    expect(dandan.appId, 'my-id');
+    expect(dandan.appSecret, 'my-secret');
+    expect(dandan.customProxyUrl, 'https://proxy.example/token');
+    expect(dandan.skipSignatureWhenUsingProxy, isFalse);
+    expect(bangumi.personalAccessToken, 'bgm-pat-token');
+    expect(bangumi.syncThreshold, closeTo(0.9, 0.001));
+
+    // 全程不触碰系统钥匙串，彻底杜绝 macOS 密码弹窗
+    expect(spy.readCalls, 0);
+    expect(spy.writeCalls, 0);
   });
 }
