@@ -2,7 +2,7 @@ name: bangumi_player
 description: "An open-source, lightweight local anime player powered by libmpv, DanDanPlay API v2, and Bangumi API v0."
 publish_to: 'none'
 
-version: 0.1.1+2
+version: 0.1.2+3
 
 environment:
   sdk: ^3.10.0

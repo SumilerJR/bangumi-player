@@ -6,7 +6,7 @@ class AppConstants {
   /// 编译期可通过 `--dart-define=APP_VERSION=x.y.z` 覆盖，使 CI Tag Release 与包内版本号严格一致。
   static const String appVersion = String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '0.1.1',
+    defaultValue: '0.1.2',
   );
   static const String githubRepoSlug = 'SumilerJR/bangumi-player';
   static const String githubRepoUrl = 'https://github.com/$githubRepoSlug';
