@@ -17,15 +17,20 @@ import '../../../core/utils/external_url_launcher.dart';
 import '../../bangumi/data/bangumi_api_service.dart';
 import '../../bangumi/data/bangumi_repository.dart';
 import '../../bangumi/data/bangumi_subject_detail_service.dart';
+import '../../bangumi/domain/bangumi_models.dart';
+import '../../bangumi/presentation/collection_providers.dart';
 import '../../danmaku/data/dandan_api_service.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
 import '../../danmaku/presentation/danmaku_filter_dialog.dart';
 import '../../player/presentation/player_controller.dart';
+import '../../player/presentation/player_page.dart';
 import '../../update/domain/app_update_models.dart';
 import '../../update/presentation/app_update_controller.dart';
 import '../../update/presentation/app_update_dialog.dart';
 import '../data/settings_repository.dart';
+import '../domain/app_shortcuts.dart';
 import 'settings_controller.dart';
+import 'shortcuts_settings_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -51,6 +56,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _playbackPrefsInitialized = false;
   bool _autoPlayNextEpisode = true;
   double _syncThreshold = AppConstants.defaultSyncThreshold;
+  BangumiApiMode _bangumiApiMode = BangumiApiMode.v0;
 
   ShaderPreset _shaderPreset = ShaderPreset.off;
   InterpolationMode _interpolationMode = InterpolationMode.off;
@@ -147,6 +153,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (_bangumiInitialized) return;
     _bangumiPatController.text = config.personalAccessToken;
     _syncThreshold = config.syncThreshold;
+    _bangumiApiMode = config.apiMode;
     _bangumiInitialized = true;
   }
 
@@ -291,17 +298,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  Future<bool> _saveBangumiConfig({bool showSuccessSnackBar = true}) async {
+  void _invalidateBangumiCaches() {
+    ref.read(bangumiAuthUsernameCacheProvider).invalidate();
+    ref.invalidate(subjectDetailProvider);
+    for (final type in BangumiCollectionType.allTypes) {
+      ref.invalidate(collectionsProvider(type));
+    }
+    ref.invalidate(accountAllCollectionsSyncProvider);
+    ref.invalidate(playerPlaylistEpisodesProvider);
+  }
+
+  Future<bool> _saveBangumiConfig({
+    bool showSuccessSnackBar = true,
+    String? customSuccessMessage,
+  }) async {
     final config = BangumiSettingsConfig(
       personalAccessToken: _bangumiPatController.text.trim(),
       syncThreshold: _syncThreshold,
+      apiMode: _bangumiApiMode,
     );
     try {
       await ref.read(bangumiSettingsProvider.notifier).save(config);
-      // 保存或更新 PAT 后使番剧详情缓存失效，返回详情页即可立即点格子。
-      ref.invalidate(subjectDetailProvider);
+      // 保存或切换 API 模式/PAT 后立即失效全部 Bangumi 缓存，无需重启即可生效。
+      _invalidateBangumiCaches();
       if (mounted && showSuccessSnackBar) {
-        _showToast('Bangumi 配置已安全保存', type: BangumiToastType.success);
+        _showToast(
+          customSuccessMessage ?? 'Bangumi 配置已安全保存',
+          type: BangumiToastType.success,
+        );
       }
       return true;
     } catch (e) {
@@ -310,6 +334,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       }
       return false;
     }
+  }
+
+  Future<void> _switchBangumiApiMode(BangumiApiMode nextMode) async {
+    if (_bangumiApiMode == nextMode) return;
+    setState(() {
+      _bangumiApiMode = nextMode;
+      _bangumiTestResult = null;
+    });
+    await _saveBangumiConfig(
+      customSuccessMessage: nextMode.isP1
+          ? '已全局切换至 Next API (p1 · next.bgm.tv)'
+          : '已全局切换至 Open API (v0 · api.bgm.tv)',
+    );
   }
 
   Future<void> _testBangumiConnection() async {
@@ -324,13 +361,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _isTestingBangumi = false;
-        _bangumiTestResult = '已连接：${me.nickname} (@${me.username})';
+        _bangumiTestResult =
+            '已连接（${_bangumiApiMode.label}）：${me.nickname} (@${me.username})';
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isTestingBangumi = false;
-        _bangumiTestResult = '连接失败：$e';
+        _bangumiTestResult = '连接失败（${_bangumiApiMode.label}）：$e';
       });
     }
   }
@@ -617,6 +655,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final danmakuCfg = ref.watch(
       danmakuControllerProvider.select((s) => s.config),
     );
+    final shortcuts = ref.watch(appShortcutsProvider);
+    final cleanShotKey = shortcuts
+        .bindingOf(AppShortcutAction.screenshotClean)
+        .formatDisplayLabel();
+    final fullShotKey = shortcuts
+        .bindingOf(AppShortcutAction.screenshotWithDanmaku)
+        .formatDisplayLabel();
     dandanAsync.whenData(_syncDandanConfig);
     bangumiAsync.whenData(_syncBangumiConfig);
     enhancementAsync.whenData(_syncEnhancementConfig);
@@ -741,6 +786,90 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Bangumi API 接口模式',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              '默认走官方 Open API v0；若 api.bgm.tv 拥堵超时可全局切至 Next API p1',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF7B6369),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      SegmentedButton<BangumiApiMode>(
+                        key: const ValueKey('bangumi_api_mode_switch'),
+                        showSelectedIcon: false,
+                        style: const ButtonStyle(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        segments: const [
+                          ButtonSegment<BangumiApiMode>(
+                            value: BangumiApiMode.v0,
+                            label: Text('Open API v0'),
+                          ),
+                          ButtonSegment<BangumiApiMode>(
+                            value: BangumiApiMode.p1,
+                            label: Text('Next API p1'),
+                          ),
+                        ],
+                        selected: {_bangumiApiMode},
+                        onSelectionChanged: (sel) =>
+                            _switchBangumiApiMode(sel.first),
+                      ),
+                    ],
+                  ),
+                  if (_bangumiApiMode.isP1) ...[
+                    const SizedBox(height: 8),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: BangumiTheme.sakuraSoft,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: BangumiTheme.sakuraBorder),
+                      ),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.bolt_rounded,
+                              size: 16,
+                              color: BangumiTheme.primaryPink,
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '当前全局使用 next.bgm.tv/p1；「我的追番」、详情点格子与同步均统一通过下方个人令牌（PAT）鉴权。',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: BangumiTheme.onSakuraDark,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   TextField(
                     controller: _bangumiPatController,
@@ -1214,10 +1343,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   const Divider(height: 24),
                   TextField(
                     controller: _screenshotDirController,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: '截图保存目录（留空则默认存入系统图片目录 Pictures/BangumiPlayer）',
-                      hintText: '支持自定义绝对路径；快捷键 S 纯净无弹幕 / Shift+S 完整含弹幕',
-                      border: OutlineInputBorder(),
+                      hintText:
+                          '支持自定义绝对路径；快捷键 $cleanShotKey 纯净无弹幕 / $fullShotKey 完整含弹幕',
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -1243,6 +1373,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ],
                   ),
                   const Divider(height: 28),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      '繁体弹幕本地转简体',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: const Text(
+                      '基于本地 OpenCC 词库实时将巴哈姆特、Animeko 等来源及本地弹幕中的繁体中文转为简体，切换立即生效',
+                    ),
+                    value: danmakuCfg.convertToSimplified,
+                    onChanged: (_) => ref
+                        .read(danmakuControllerProvider.notifier)
+                        .toggleConvertToSimplified(),
+                  ),
+                  const SizedBox(height: 8),
                   Row(
                     children: [
                       Expanded(
@@ -1279,6 +1427,87 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         icon: const Icon(Icons.filter_alt_outlined, size: 18),
                         label: const Text('管理过滤规则'),
                       ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.keyboard_alt_outlined),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          '快捷键一览与自定义',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const ShortcutsSettingsPage(),
+                          ),
+                        ),
+                        icon: const Icon(Icons.tune_rounded, size: 17),
+                        label: const Text('查看与自定义'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '查看全部全局、截图、播放控制快捷键及鼠标手势，支持录制任意单键或组合快捷键。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      for (final action in const [
+                        AppShortcutAction.openGlobalSearch,
+                        AppShortcutAction.screenshotClean,
+                        AppShortcutAction.screenshotWithDanmaku,
+                        AppShortcutAction.togglePlayPause,
+                        AppShortcutAction.toggleFullscreen,
+                      ])
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFAF5F6),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: BangumiTheme.divider),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  action.label,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF5D4A4E),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ShortcutKeycaps(
+                                  binding: shortcuts.bindingOf(action),
+                                  compact: true,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ],

@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../features/player/presentation/player_controller.dart';
+import '../features/settings/domain/app_shortcuts.dart';
+import '../features/settings/presentation/settings_controller.dart';
 import '../features/update/presentation/app_update_controller.dart';
 import '../features/update/presentation/app_update_dialog.dart';
 import 'bangumi_theme.dart';
@@ -155,18 +157,27 @@ class _BrowseShellState extends ConsumerState<BrowseShell> {
       }
     }
 
+    final searchShortcut = ref.watch(
+      appShortcutsProvider
+          .select((c) => c.bindingOf(AppShortcutAction.openGlobalSearch)),
+    );
+    final isDefaultSearchShortcut = !ref.watch(
+      appShortcutsProvider
+          .select((c) => c.isModified(AppShortcutAction.openGlobalSearch)),
+    );
+
+    void openSearch() {
+      if (!isPlayerFullscreen) {
+        navigate(BrowseShell.tabIndexOf('/search'));
+      }
+    }
+
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
-          if (!isPlayerFullscreen) {
-            navigate(BrowseShell.tabIndexOf('/search'));
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
-          if (!isPlayerFullscreen) {
-            navigate(BrowseShell.tabIndexOf('/search'));
-          }
-        },
+        searchShortcut.toActivator(): openSearch,
+        if (isDefaultSearchShortcut && !searchShortcut.control)
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+              openSearch,
       },
       child: Theme(
       data: BrowseShell._theme,
