@@ -1,5 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -53,6 +56,22 @@ class DanmakuLoadResult {
   }
 }
 
+class DanmakuCacheMaintenanceReport {
+  const DanmakuCacheMaintenanceReport({
+    this.expiredDeleted = 0,
+    this.excessDeleted = 0,
+    this.migratedCompressed = 0,
+    this.staleSyncDeleted = 0,
+    this.vacuumed = false,
+  });
+
+  final int expiredDeleted;
+  final int excessDeleted;
+  final int migratedCompressed;
+  final int staleSyncDeleted;
+  final bool vacuumed;
+}
+
 typedef DanmakuTracksProgressCallback = void Function({
   required List<DanmakuSourceTrack> tracks,
   required int totalCandidates,
@@ -100,6 +119,49 @@ class DanmakuRepository {
     if (loader == null) return true;
     final config = await loader();
     return config.isConfigured;
+  }
+
+  Future<bool> _isCustomProxyActive() async {
+    final loader = _authConfigLoader;
+    if (loader == null) return false;
+    final config = await loader();
+    return config.hasCustomProxy;
+  }
+
+  /// 计算弹幕缓存主键：
+  /// - 弹弹play 官方接口的 `episodeId` 全局唯一且持久，直接使用正整数 `item.episodeId`；
+  /// - 自建 `danmu_api` Serverless 代理会在每次冷启动后从 `10001` 起顺序分配临时内存 ID，
+  ///   不同番剧极易撞号（如两部番剧的第 2 话都拿到 `10003`），
+  ///   因此改用 `(platformKey + animeTitle + episodeTitle)` 的 48 位稳定负整数哈希作为缓存主键，
+  ///   彻底隔离不同番剧与不同平台的弹幕缓存。
+  static int resolveCacheKeyForItem(
+    DandanSearchEpisodeItem item, {
+    required bool useCustomProxy,
+  }) {
+    if (!useCustomProxy) {
+      return item.episodeId;
+    }
+    final platform = DanmakuPlatformMeta.detect(
+      animeTitle: item.animeTitle,
+      episodeTitle: item.episodeTitle,
+    );
+    final normAnime = _cleanDisplayAnimeTitle(item.animeTitle)
+        .trim()
+        .toLowerCase();
+    final normEpisode = _cleanDisplayEpisodeTitle(item.episodeTitle)
+        .trim()
+        .toLowerCase();
+    if (normAnime.isEmpty && normEpisode.isEmpty) {
+      return item.episodeId;
+    }
+    final digest = sha256
+        .convert(utf8.encode('${platform.key}|$normAnime|$normEpisode'))
+        .bytes;
+    var hash48 = 0;
+    for (var i = 0; i < 6; i++) {
+      hash48 = (hash48 << 8) | digest[i];
+    }
+    return -(hash48 + 1);
   }
 
   static DanmakuSourceTrack _buildTrack({
@@ -221,7 +283,10 @@ class DanmakuRepository {
     final dandanAnimeId = existing?.dandanAnimeId;
 
     // 1. 用户曾显式手动指定过唯一单源时，优先加载该手动绑定源（仍可附加同目录本地 XML）。
-    if (matchSource == 'manual' && dandanEpisodeId != null) {
+    final useCustomProxyForManual = await _isCustomProxyActive();
+    if (matchSource == 'manual' &&
+        dandanEpisodeId != null &&
+        (!useCustomProxyForManual || dandanEpisodeId < 0)) {
       if (!forceRefreshComments) {
         final cached = await _readValidCache(dandanEpisodeId);
         if (cached != null) {
@@ -526,9 +591,12 @@ class DanmakuRepository {
     }
 
     if (candidates.isEmpty) {
-      // 若之前数据库已有历史自动匹配的 dandanEpisodeId 且本次离线缓存可用，兜底读出缓存。
+      // 若之前数据库已有历史自动匹配的 dandanEpisodeId 且本次离线缓存可用，兜底读出缓存
+      // （自定义代理的临时顺序 ID 如 10001..99999 跨番剧会撞号，禁止按正数临时 ID 兜底读缓存）。
       final prevEpId = existing?.dandanEpisodeId;
-      if (prevEpId != null && !forceRefreshComments) {
+      if (prevEpId != null &&
+          !forceRefreshComments &&
+          (!useCustomProxy || prevEpId < 0)) {
         final cached = await _readValidCache(prevEpId);
         if (cached != null && cached.isNotEmpty) {
           final track = _buildTrack(
@@ -565,6 +633,7 @@ class DanmakuRepository {
       candidates,
       forceRefresh: forceRefreshComments,
       sequentialNetwork: useCustomProxy,
+      useCustomProxy: useCustomProxy,
       subjectDisplayTitle: subjectDisplayTitle,
       localTracks: localTracks,
       onProgress: onProgress,
@@ -594,6 +663,7 @@ class DanmakuRepository {
             refreshed,
             forceRefresh: true,
             sequentialNetwork: useCustomProxy,
+            useCustomProxy: useCustomProxy,
             subjectDisplayTitle: subjectDisplayTitle,
             localTracks: localTracks,
             onProgress: onProgress,
@@ -640,6 +710,7 @@ class DanmakuRepository {
     List<DandanSearchEpisodeItem> items, {
     required bool forceRefresh,
     required bool sequentialNetwork,
+    required bool useCustomProxy,
     String? subjectDisplayTitle,
     List<DanmakuSourceTrack> localTracks = const [],
     DanmakuTracksProgressCallback? onProgress,
@@ -686,7 +757,11 @@ class DanmakuRepository {
     // 第一轮：优先毫秒级读出所有已命中 24h 本地 SQLite 缓存的平台轨道
     if (!forceRefresh) {
       for (final item in capped) {
-        final cached = await _readValidCache(item.episodeId);
+        final cacheKey = resolveCacheKeyForItem(
+          item,
+          useCustomProxy: useCustomProxy,
+        );
+        final cached = await _readValidCache(cacheKey);
         if (cached != null && cached.isNotEmpty) {
           loaded.add(buildFromItem(item, cached, fromCache: true));
         } else {
@@ -706,8 +781,13 @@ class DanmakuRepository {
 
     Future<void> fetchOneFromNetwork(DandanSearchEpisodeItem item) async {
       try {
+        final cacheKey = resolveCacheKeyForItem(
+          item,
+          useCustomProxy: useCustomProxy,
+        );
         final (comments, fromCache) = await loadCommentsByEpisodeId(
           item.episodeId,
+          cacheKey: cacheKey,
           forceRefresh: true,
         ).timeout(const Duration(seconds: 8));
         final track = buildFromItem(item, comments, fromCache: fromCache);
@@ -1119,8 +1199,14 @@ class DanmakuRepository {
   Future<DanmakuSourceTrack> loadTrackForSearchItem(
     DandanSearchEpisodeItem selected,
   ) async {
+    final useCustomProxy = await _isCustomProxyActive();
+    final cacheKey = resolveCacheKeyForItem(
+      selected,
+      useCustomProxy: useCustomProxy,
+    );
     final (comments, fromCache) = await loadCommentsByEpisodeId(
       selected.episodeId,
+      cacheKey: cacheKey,
     );
     final platform = DanmakuPlatformMeta.detect(
       animeTitle: selected.animeTitle,
@@ -1182,22 +1268,57 @@ class DanmakuRepository {
     return _apiService.searchEpisodes(anime: anime, episode: episode);
   }
 
+  /// 弹幕缓存 gzip+base64 压缩载荷前缀（与历史明文 JSON/XML 缓存 100% 向前兼容，无需改动表结构）。
+  static const String gzipCachePrefix = 'gz64:';
+
+  /// 将原始弹幕响应文本做 gzip 压缩后编码为紧凑字符串；若极短内容压缩后反而更长则保留原文。
+  static String encodeCachePayload(String rawText) {
+    if (rawText.length < 128) return rawText;
+    try {
+      final compressed = gzip.encode(utf8.encode(rawText));
+      final encoded = '$gzipCachePrefix${base64Encode(compressed)}';
+      return encoded.length < rawText.length ? encoded : rawText;
+    } catch (_) {
+      return rawText;
+    }
+  }
+
+  /// 解码缓存载荷：自动识别 `gz64:` 压缩格式并透明兼容历史明文缓存。
+  static String decodeCachePayload(String stored) {
+    if (!stored.startsWith(gzipCachePrefix)) return stored;
+    try {
+      final bytes = base64Decode(stored.substring(gzipCachePrefix.length));
+      return utf8.decode(gzip.decode(bytes));
+    } catch (_) {
+      return stored;
+    }
+  }
+
   Future<List<DanmakuComment>?> _readValidCache(int episodeId) async {
     final cached = await (_db.select(_db.danmakuCache)
           ..where((t) => t.dandanEpisodeId.equals(episodeId)))
         .getSingleOrNull();
     if (cached == null) return null;
     final age = DateTime.now().difference(cached.fetchedAt);
-    if (age >= AppConstants.danmakuCacheTtl) return null;
-    return DanmakuParser.parseCommentsAuto(cached.commentsJson);
+    if (age >= AppConstants.danmakuCacheTtl) {
+      // 命中已过期缓存时顺手删除，避免僵尸行长期滞留
+      await (_db.delete(_db.danmakuCache)
+            ..where((t) => t.dandanEpisodeId.equals(episodeId)))
+          .go();
+      return null;
+    }
+    final decoded = decodeCachePayload(cached.commentsJson);
+    return DanmakuParser.parseCommentsAuto(decoded);
   }
 
   Future<(List<DanmakuComment>, bool)> loadCommentsByEpisodeId(
     int episodeId, {
+    int? cacheKey,
     bool forceRefresh = false,
   }) async {
+    final effectiveKey = cacheKey ?? episodeId;
     if (!forceRefresh) {
-      final cached = await _readValidCache(episodeId);
+      final cached = await _readValidCache(effectiveKey);
       if (cached != null && cached.isNotEmpty) {
         return (cached, true);
       }
@@ -1206,19 +1327,135 @@ class DanmakuRepository {
     final rawContent = await _apiService.fetchCommentsRawJson(episodeId);
     final parsed = await DanmakuParser.parseCommentsAuto(rawContent);
 
-    // 仅在获取到有效弹幕时才写入 24h 缓存，防止 Serverless 冷启动空响应污染缓存。
+    // 仅在获取到有效弹幕时才写入 24h 压缩缓存，防止 Serverless 冷启动空响应污染缓存。
     if (parsed.isNotEmpty) {
+      final payload = encodeCachePayload(rawContent);
       await _db.into(_db.danmakuCache).insertOnConflictUpdate(
             DanmakuCacheCompanion.insert(
-              dandanEpisodeId: Value(episodeId),
-              commentsJson: rawContent,
+              dandanEpisodeId: Value(effectiveKey),
+              commentsJson: payload,
               commentCount: parsed.length,
               fetchedAt: Value(DateTime.now()),
             ),
           );
+      unawaited(_trimExcessCacheEntries());
     }
 
     return (parsed, false);
+  }
+
+  Future<int> _trimExcessCacheEntries({
+    int maxEntries = AppConstants.danmakuCacheMaxEntries,
+  }) async {
+    try {
+      final all = await (_db.select(_db.danmakuCache)
+            ..orderBy([(t) => OrderingTerm.desc(t.fetchedAt)]))
+          .get();
+      if (all.length <= maxEntries) return 0;
+      final staleIds = [
+        for (final row in all.skip(maxEntries)) row.dandanEpisodeId,
+      ];
+      return await (_db.delete(_db.danmakuCache)
+            ..where((t) => t.dandanEpisodeId.isIn(staleIds)))
+          .go();
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// 应用启动后在后台空闲期执行的自动维护任务：
+  /// 1. 清理已超过 24 小时 TTL 的过期弹幕缓存；
+  /// 2. 若仍超出上限（默认 100 条弹幕池），按最近拉取时间淘汰最旧条目；
+  /// 3. 将尚未过期的历史明文弹幕缓存平滑压缩为 gzip 格式；
+  /// 4. 清理超过 7 天已完成同步的 `sync_queue` 历史记录；
+  /// 5. 启用 SQLite 增量空间回收（`auto_vacuum = INCREMENTAL`）并回收空闲页。
+  Future<DanmakuCacheMaintenanceReport> runCacheMaintenance({
+    DateTime? nowOverride,
+    int maxEntries = AppConstants.danmakuCacheMaxEntries,
+  }) async {
+    final now = nowOverride ?? DateTime.now();
+    var expiredDeleted = 0;
+    var excessDeleted = 0;
+    var migratedCompressed = 0;
+    var staleSyncDeleted = 0;
+    var vacuumed = false;
+
+    try {
+      final cutoff = now.subtract(AppConstants.danmakuCacheTtl);
+      expiredDeleted = await (_db.delete(_db.danmakuCache)
+            ..where((t) => t.fetchedAt.isSmallerOrEqualValue(cutoff)))
+          .go();
+
+      // 若使用自定义 danmu_api 代理，同步清理旧版本以临时顺序号 (10000..99999) 落盘的易撞号缓存
+      if (await _isCustomProxyActive()) {
+        expiredDeleted += await (_db.delete(_db.danmakuCache)
+              ..where(
+                (t) =>
+                    t.dandanEpisodeId.isBiggerThanValue(0) &
+                    t.dandanEpisodeId.isSmallerThanValue(100000),
+              ))
+            .go();
+      }
+
+      excessDeleted = await _trimExcessCacheEntries(maxEntries: maxEntries);
+
+      // 将未过期的历史明文缓存平滑压缩为 gzip
+      final surviving = await _db.select(_db.danmakuCache).get();
+      for (final row in surviving) {
+        if (row.commentsJson.startsWith(gzipCachePrefix)) continue;
+        final compressed = encodeCachePayload(row.commentsJson);
+        if (compressed != row.commentsJson) {
+          await (_db.update(_db.danmakuCache)
+                ..where(
+                  (t) => t.dandanEpisodeId.equals(row.dandanEpisodeId),
+                ))
+              .write(DanmakuCacheCompanion(commentsJson: Value(compressed)));
+          migratedCompressed += 1;
+        }
+      }
+
+      // 顺手清理超过 7 天且已完成的 sync_queue 历史行
+      final syncCutoff = now.subtract(const Duration(days: 7));
+      staleSyncDeleted = await (_db.delete(_db.syncQueue)
+            ..where(
+              (t) =>
+                  t.status.equals('done') &
+                  t.createdAt.isSmallerOrEqualValue(syncCutoff),
+            ))
+          .go();
+
+      // 回收 SQLite 空闲碎片页：首次自动开启增量回收并压缩一次，后续仅轻量执行 incremental_vacuum
+      final freelistRow =
+          await _db.customSelect('PRAGMA freelist_count').getSingleOrNull();
+      final freelistPages =
+          freelistRow?.read<int>('freelist_count') ?? 0;
+      final autoVacuumRow =
+          await _db.customSelect('PRAGMA auto_vacuum').getSingleOrNull();
+      final autoVacuumMode =
+          autoVacuumRow?.read<int>('auto_vacuum') ?? 0;
+
+      final mutated = expiredDeleted > 0 ||
+          excessDeleted > 0 ||
+          migratedCompressed > 0 ||
+          staleSyncDeleted > 0;
+
+      if (autoVacuumMode != 2 && (mutated || freelistPages > 16)) {
+        await _db.customStatement('PRAGMA auto_vacuum = INCREMENTAL');
+        await _db.customStatement('VACUUM');
+        vacuumed = true;
+      } else if (freelistPages > 0) {
+        await _db.customStatement('PRAGMA incremental_vacuum');
+        vacuumed = true;
+      }
+    } catch (_) {}
+
+    return DanmakuCacheMaintenanceReport(
+      expiredDeleted: expiredDeleted,
+      excessDeleted: excessDeleted,
+      migratedCompressed: migratedCompressed,
+      staleSyncDeleted: staleSyncDeleted,
+      vacuumed: vacuumed,
+    );
   }
 
   Future<void> _upsertLocalMediaFile({

@@ -58,6 +58,7 @@ class _DanmakuFilterDialogState extends ConsumerState<DanmakuFilterDialog> {
             state.rawComments,
             pattern: rawText,
             isRegex: _isRegex,
+            convertToSimplified: cfg.convertToSimplified,
           )
         : null;
 

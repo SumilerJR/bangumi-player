@@ -468,6 +468,14 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
     updateConfig(state.config.copyWith(hideColor: !state.config.hideColor));
   }
 
+  void toggleConvertToSimplified() {
+    updateConfig(
+      state.config.copyWith(
+        convertToSimplified: !state.config.convertToSimplified,
+      ),
+    );
+  }
+
   /// 添加一条关键词或正则过滤规则（若已存在相同类型与内容则自动去重并置为启用）。
   String? addBlockRule({
     required String pattern,
@@ -544,7 +552,8 @@ class DanmakuControllerNotifier extends Notifier<DanmakuState> {
 
   void updateConfig(DanmakuDisplayConfig config) {
     final filterChanged = state.config.hideColor != config.hideColor ||
-        state.config.blockRules != config.blockRules;
+        state.config.blockRules != config.blockRules ||
+        state.config.convertToSimplified != config.convertToSimplified;
     final nextComments = filterChanged
         ? _filterRawComments(state.rawComments, config)
         : state.comments;

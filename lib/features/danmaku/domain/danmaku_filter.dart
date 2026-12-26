@@ -1,3 +1,4 @@
+import 'chinese_script_converter.dart';
 import 'danmaku_models.dart';
 
 /// 单条弹幕内容过滤规则（支持普通关键词与正则表达式）。
@@ -70,6 +71,7 @@ class CompiledDanmakuFilter {
     required this.hideColor,
     required List<String> lowercaseKeywords,
     required List<RegExp> regexes,
+    this.convertToSimplified = false,
   })  : _lowercaseKeywords = List<String>.unmodifiable(lowercaseKeywords),
         _regexes = List<RegExp>.unmodifiable(regexes);
 
@@ -94,10 +96,12 @@ class CompiledDanmakuFilter {
       hideColor: config.hideColor,
       lowercaseKeywords: keywords,
       regexes: regexes,
+      convertToSimplified: config.convertToSimplified,
     );
   }
 
   final bool hideColor;
+  final bool convertToSimplified;
   final List<String> _lowercaseKeywords;
   final List<RegExp> _regexes;
 
@@ -126,6 +130,7 @@ class CompiledDanmakuFilter {
   }
 
   /// 判断单条弹幕是否命中彩色屏蔽或关键词/正则规则。
+  /// 开启繁转简时同时检查转换后的简体文本与原文本，确保简体屏蔽词能一并拦截繁体弹幕。
   bool isBlocked(DanmakuComment comment) {
     if (hideColor && !isStandardWhiteColor(comment.colorValue)) {
       return true;
@@ -133,15 +138,24 @@ class CompiledDanmakuFilter {
     if (_lowercaseKeywords.isEmpty && _regexes.isEmpty) {
       return false;
     }
-    final text = comment.text;
+    final rawText = comment.text;
+    final simplifiedText = convertToSimplified
+        ? ChineseScriptConverter.toSimplified(rawText)
+        : rawText;
+    final hasConvertedDiff = !identical(simplifiedText, rawText) &&
+        simplifiedText != rawText;
+
     if (_lowercaseKeywords.isNotEmpty) {
-      final lower = text.toLowerCase();
+      final lowerSimp = simplifiedText.toLowerCase();
+      final lowerRaw = hasConvertedDiff ? rawText.toLowerCase() : null;
       for (final kw in _lowercaseKeywords) {
-        if (lower.contains(kw)) return true;
+        if (lowerSimp.contains(kw)) return true;
+        if (lowerRaw != null && lowerRaw.contains(kw)) return true;
       }
     }
     for (final re in _regexes) {
-      if (re.hasMatch(text)) return true;
+      if (re.hasMatch(simplifiedText)) return true;
+      if (hasConvertedDiff && re.hasMatch(rawText)) return true;
     }
     return false;
   }
@@ -160,6 +174,7 @@ class CompiledDanmakuFilter {
     List<DanmakuComment> pool, {
     required String pattern,
     required bool isRegex,
+    bool convertToSimplified = false,
   }) {
     final trimmed = pattern.trim();
     if (trimmed.isEmpty || pool.isEmpty) return 0;
@@ -172,14 +187,27 @@ class CompiledDanmakuFilter {
       }
       var count = 0;
       for (final c in pool) {
-        if (re.hasMatch(c.text)) count++;
+        final raw = c.text;
+        final simp = convertToSimplified
+            ? ChineseScriptConverter.toSimplified(raw)
+            : raw;
+        if (re.hasMatch(simp) || (simp != raw && re.hasMatch(raw))) {
+          count++;
+        }
       }
       return count;
     }
     final lower = trimmed.toLowerCase();
     var count = 0;
     for (final c in pool) {
-      if (c.text.toLowerCase().contains(lower)) count++;
+      final raw = c.text;
+      final simp = convertToSimplified
+          ? ChineseScriptConverter.toSimplified(raw)
+          : raw;
+      if (simp.toLowerCase().contains(lower) ||
+          (simp != raw && raw.toLowerCase().contains(lower))) {
+        count++;
+      }
     }
     return count;
   }

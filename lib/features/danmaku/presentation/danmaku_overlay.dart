@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../player/presentation/player_controller.dart';
+import '../domain/chinese_script_converter.dart';
 import '../domain/danmaku_filter.dart';
 import '../domain/danmaku_models.dart';
 import 'danmaku_controller.dart';
@@ -125,6 +126,11 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
       return Color(item.sourceColorValue!);
     }
     return Color(item.colorValue);
+  }
+
+  String _resolveItemText(DanmakuComment item, DanmakuDisplayConfig config) {
+    if (!config.convertToSimplified) return item.text;
+    return ChineseScriptConverter.toSimplified(item.text);
   }
 
   void _applyOption(DanmakuDisplayConfig config) {
@@ -293,6 +299,70 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
     }
   }
 
+  /// 切换「繁体弹幕转简体」开关时，原地无缝替换所有在屏与暂存弹幕文本，不清空画布也不重置滚动位置。
+  void _retextInFlightItems(DanmakuDisplayConfig config) {
+    final ctrl = _canvasController;
+    if (ctrl == null) return;
+    var changed = false;
+
+    DanmakuItem<DanmakuComment> transformItem(
+      DanmakuItem<DanmakuComment> oldItem,
+    ) {
+      final meta = oldItem.content.extra;
+      if (meta == null) return oldItem;
+      final nextText = _resolveItemText(meta, config);
+      if (nextText == oldItem.content.text) return oldItem;
+      oldItem.dispose();
+      changed = true;
+      return DanmakuItem<DanmakuComment>(
+        content: DanmakuContentItem<DanmakuComment>(
+          nextText,
+          color: _resolveItemColor(meta, config),
+          extra: meta,
+          type: oldItem.content.type,
+        ),
+        xPosition: oldItem.xPosition,
+        yPosition: oldItem.yPosition,
+        width: oldItem.width,
+        height: oldItem.height,
+        drawTick: oldItem.drawTick,
+      )
+        ..expired = oldItem.expired
+        ..suspend = oldItem.suspend;
+    }
+
+    for (var i = 0; i < ctrl.scrollDanmaku.length; i++) {
+      ctrl.scrollDanmaku[i] = transformItem(ctrl.scrollDanmaku[i]);
+    }
+    for (var i = 0; i < ctrl.staticDanmaku.length; i++) {
+      ctrl.staticDanmaku[i] = transformItem(ctrl.staticDanmaku[i]);
+    }
+    for (var i = 0; i < _stashedScrollItems.length; i++) {
+      final entry = _stashedScrollItems[i];
+      final nextItem = transformItem(entry.item);
+      if (!identical(nextItem, entry.item)) {
+        _stashedScrollItems[i] = _StashedDanmaku(
+          item: nextItem,
+          stashedAtMs: entry.stashedAtMs,
+        );
+      }
+    }
+    for (var i = 0; i < _stashedStaticItems.length; i++) {
+      final entry = _stashedStaticItems[i];
+      final nextItem = transformItem(entry.item);
+      if (!identical(nextItem, entry.item)) {
+        _stashedStaticItems[i] = _StashedDanmaku(
+          item: nextItem,
+          stashedAtMs: entry.stashedAtMs,
+        );
+      }
+    }
+
+    if (changed) {
+      _forceCanvasRepaint(config);
+    }
+  }
+
   void _onPositionTick(Duration position) {
     final ctrl = _canvasController;
     final danmakuState = ref.read(danmakuControllerProvider);
@@ -332,9 +402,10 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
       if (filter.isBlocked(item)) continue;
       if (emitted < 40) {
         final effectiveColor = _resolveItemColor(item, danmakuState.config);
+        final effectiveText = _resolveItemText(item, danmakuState.config);
         ctrl.addDanmaku(
           DanmakuContentItem<DanmakuComment>(
-            item.text,
+            effectiveText,
             color: effectiveColor,
             extra: item,
             type: switch (item.mode) {
@@ -375,7 +446,8 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
           prev?.config.timeOffsetSeconds != next.config.timeOffsetSeconds;
       final filterRuleChanged =
           prev?.config.hideColor != next.config.hideColor ||
-          prev?.config.blockRules != next.config.blockRules;
+          prev?.config.blockRules != next.config.blockRules ||
+          prev?.config.convertToSimplified != next.config.convertToSimplified;
       if (offsetChanged) {
         _comments = next.comments;
         _hardResetForPosition(posSec);
@@ -388,12 +460,17 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
         _alignCursorWithoutClear(posSec);
       }
 
-      // 4. 按弹幕源颜色区分开关变化：原地实时换色
+      // 4. 繁体转简体开关变化：原地无缝刷新在屏弹幕文字
+      if (prev?.config.convertToSimplified != next.config.convertToSimplified) {
+        _retextInFlightItems(next.config);
+      }
+
+      // 5. 按弹幕源颜色区分开关变化：原地实时换色
       if (prev?.config.colorBySource != next.config.colorBySource) {
         _recolorInFlightItems(next.config);
       }
 
-      // 5. 其余显示参数（全局显隐、透明度、字号、显示区域、顶/底/滚动屏蔽）平滑更新
+      // 6. 其余显示参数（全局显隐、透明度、字号、显示区域、顶/底/滚动屏蔽）平滑更新
       if (prev?.config != next.config) {
         _applyOption(next.config);
       }

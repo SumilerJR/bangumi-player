@@ -300,6 +300,7 @@ class DanmakuDisplayConfig {
     this.hideColor = false,
     this.timeOffsetSeconds = 0.0,
     this.colorBySource = false,
+    this.convertToSimplified = false,
     this.blockRules = const [],
   });
 
@@ -321,6 +322,9 @@ class DanmakuDisplayConfig {
   /// 开启后按各弹幕源的代表色渲染弹幕文字，直观区分不同平台的弹幕。
   final bool colorBySource;
 
+  /// 开启后在本地将繁体弹幕实时转换为简体中文（覆盖所有在线聚合源与本地弹幕文件）。
+  final bool convertToSimplified;
+
   /// 关键词与正则表达式屏蔽规则列表。
   final List<DanmakuBlockRule> blockRules;
 
@@ -339,6 +343,7 @@ class DanmakuDisplayConfig {
     bool? hideColor,
     double? timeOffsetSeconds,
     bool? colorBySource,
+    bool? convertToSimplified,
     List<DanmakuBlockRule>? blockRules,
   }) {
     return DanmakuDisplayConfig(
@@ -353,6 +358,7 @@ class DanmakuDisplayConfig {
       hideColor: hideColor ?? this.hideColor,
       timeOffsetSeconds: timeOffsetSeconds ?? this.timeOffsetSeconds,
       colorBySource: colorBySource ?? this.colorBySource,
+      convertToSimplified: convertToSimplified ?? this.convertToSimplified,
       blockRules: blockRules ?? this.blockRules,
     );
   }
@@ -369,6 +375,7 @@ class DanmakuDisplayConfig {
         'hideScroll': hideScroll,
         'hideColor': hideColor,
         'colorBySource': colorBySource,
+        'convertToSimplified': convertToSimplified,
         'blockRules': [for (final r in blockRules) r.toJson()],
       };
 
@@ -400,6 +407,7 @@ class DanmakuDisplayConfig {
       hideScroll: json['hideScroll'] == true,
       hideColor: json['hideColor'] == true,
       colorBySource: json['colorBySource'] == true,
+      convertToSimplified: json['convertToSimplified'] == true,
       blockRules: List<DanmakuBlockRule>.unmodifiable(parsedRules),
     );
   }
@@ -419,6 +427,7 @@ class DanmakuDisplayConfig {
           hideColor == other.hideColor &&
           timeOffsetSeconds == other.timeOffsetSeconds &&
           colorBySource == other.colorBySource &&
+          convertToSimplified == other.convertToSimplified &&
           listEquals(blockRules, other.blockRules);
 
   @override
@@ -434,6 +443,7 @@ class DanmakuDisplayConfig {
         hideColor,
         timeOffsetSeconds,
         colorBySource,
+        convertToSimplified,
         Object.hashAll(blockRules),
       );
 }

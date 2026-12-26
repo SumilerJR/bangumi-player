@@ -18,6 +18,7 @@ class AppConstants {
 
   static const String dandanDefaultBaseUrl = 'https://api.dandanplay.net';
   static const String bangumiBaseUrl = 'https://api.bgm.tv';
+  static const String bangumiNextBaseUrl = 'https://next.bgm.tv';
   static const String bangumiUserAgent =
       'SumilerJR/bangumi-player/$appVersion ($githubRepoUrl)';
 
@@ -29,6 +30,9 @@ class AppConstants {
 
   /// Default cache TTL for DanDanPlay comment pools.
   static const Duration danmakuCacheTtl = Duration(hours: 24);
+
+  /// 弹幕缓存池最多保留的剧集/弹幕源条目上限（超出按拉取时间淘汰最旧条目）。
+  static const int danmakuCacheMaxEntries = 100;
 
   /// Supported local video file extensions (lowercase, leading dot).
   static const Set<String> supportedVideoExtensions = {
