@@ -16,13 +16,13 @@
   - `window/`：桌面窗口最小尺寸约束与防抖尺寸/坐标持久化。
   - `utils/`：运行在 Dart `Isolate` 中的前 16MB MD5 指纹计算器（`FileHashUtil`）、文件名话数兜底解析器（`EpisodeParser`）及跨平台外链/目录唤起工具（`ExternalUrlLauncher`）。
 - `lib/features/`：
-  - `bangumi/`：公开追番、番剧全维度详情页与章节「点格子」进度管理、PAT 鉴权及离线重试队列。
-  - `season/`：当季每日放送表（`GET /calendar`）与历年 1/4/7/10 月季度新番索引（`POST /v0/search/subjects`），按 `domain`、`data` 与 `presentation` 三层解耦。
-  - `search/`：匿名公开 Bangumi 全局番剧搜索（`POST /v0/search/subjects`）、条目 ID / 链接直达、请求代数防竞态无限分页与本地搜索历史持久化（`search_history.json`）。
-  - `library/`：本地文件夹管理、目录扫描刮削与番剧聚合海报墙。
-  - `player/`：播放视口（视频层与弹幕层独立 `RepaintBoundary` 隔离以支持无闪屏纯净/完整双模式截图）、拖拽即播、OSD 控条、快捷键、超分/补帧零中断热切换、临近播完切集提示与播完自动连播状态机。
-  - `danmaku/`：弹弹play 匹配、弹幕池缓存、`canvas_danmaku` 渲染层、预编译关键词/正则/彩色屏蔽引擎（`DanmakuFilter`）与样式/规则持久化（`danmaku_settings.json`）。
-  - `settings/`：API 代理地址、密钥安全存储（`flutter_secure_storage`）、画质与解码策略、截图目录与连播偏好（`playback_preferences.json`）及应用更新卡片入口。
+  - `bangumi/`：追番列表、番剧全维度详情页与融合「格子 / 详单」本地剧集视图、PAT 鉴权与共享 `/v0/me` 缓存、Bangumi `Open API v0` / `Next API p1` 双模式适配器、详情并发容错与短时保活缓存及离线重试队列。
+  - `season/`：当季每日放送表（`v0: /calendar`、`p1: /p1/calendar`）与历年 1/4/7/10 月季度新番索引（`v0: /v0/search/subjects`、`p1: /p1/subjects`），按 `domain`、`data` 与 `presentation` 三层解耦。
+  - `search/`：Bangumi 全局番剧搜索（`v0` / `p1` 双模式）、条目 ID / 链接直达、请求代数防竞态无限分页与本地搜索历史持久化（`search_history.json`）。
+  - `library/`：本地文件夹管理、失效记录清理、无弹窗静默自动刮削、目录树展示、三路手动绑定与番剧聚合海报墙。
+  - `player/`：播放视口（独立 `RepaintBoundary` 隔离支持纯净/完整双模式截图）、外挂字幕去重与按目录偏好记忆（`subtitle_preferences.json`）、窗口/全屏双语集名顶栏、选集进度条、自定义快捷键，以及按 `(session, filePath)` 隔离的单集自动点格子显式状态机（`EpisodeSyncTracker`）。
+  - `danmaku/`：弹弹play 匹配、Gzip 压缩弹幕池缓存与启动后空闲维护（24h TTL / 100 条 LRU / 自定义代理语义哈希隔离防串番）、纯 Dart OpenCC 本地繁转简（`ChineseScriptConverter`）、`canvas_danmaku` 渲染层、预编译屏蔽引擎（`DanmakuFilter`）与设置持久化（`danmaku_settings.json`）。
+  - `settings/`：API 代理地址、Bangumi `v0 / p1` 模式开关、密钥安全存储（macOS 0600 私有凭据文件免钥匙串弹窗）、画质与解码策略、截图目录与连播偏好（`playback_preferences.json`）、快捷键总览与自定义录制页（`shortcuts_settings.json`）及应用更新卡片入口。
   - `update/`：纯 Dart 跨平台自更新模块（领域模型与 SemVer/校验和解析、零限流下载校验安装引擎、Riverpod 状态机控制器与更新进度弹窗，偏好持久化至 `update_preferences.json`）。
 
 ## 追番与本地关联
@@ -47,5 +47,5 @@
 
 ## 平台与权限说明
 
-- **macOS**：通过 GitHub Actions 打包为版本化 `.dmg` 直接分发（非 Mac App Store 渠道）。在 `DebugProfile.entitlements` 与 `Release.entitlements` 中关闭 `com.apple.security.app-sandbox` 并开启 `com.apple.security.network.client`，以便 `libmpv` 无障碍读取用户拖拽的任意本地视频与外挂字幕，并正常请求外部 API。
+- **macOS**：通过 GitHub Actions 打包为自包含 VapourSynth `libmpv` 的版本化 `.dmg` 直接分发（非 Mac App Store 渠道），原生菜单栏全中文化并通过 `MethodChannel('bangumi_player/macos_menu')` 接入 `设置… (⌘,)`。在 `DebugProfile.entitlements` 与 `Release.entitlements` 中关闭 `com.apple.security.app-sandbox` 并开启 `com.apple.security.network.client`，以便 `libmpv` 无障碍读取用户拖拽的任意本地视频与外挂字幕，并正常请求外部 API。
 - **Windows**：通过 GitHub Actions 构建为 x64 版本化便携 `.zip` 产物，并在发布流水线统一生成 `sha256sums.txt`。
