@@ -248,6 +248,7 @@ void main() {
       final bangumiSpy = _NoopBangumiRepo();
       final settingsRepo = SettingsRepository(
         supportDirProvider: () async => tempDir,
+        useLocalFileOnly: true,
       );
 
       final router = GoRouter(
@@ -298,10 +299,28 @@ void main() {
           child: MaterialApp.router(routerConfig: router),
         ),
       );
-      // 等待后台 Isolate 计算 16MB MD5 与首集初始化门禁完成
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      // 确定性等待后台 Isolate 计算 16MB MD5 与首集初始化门禁完成（兼容负载较高的 Linux CI）
+      Future<void> waitUntil(
+        bool Function() condition, {
+        String reason = 'condition timed out',
+      }) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (!condition()) {
+          if (DateTime.now().isAfter(deadline)) {
+            fail(reason);
+          }
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump();
+        }
+      }
+
+      await waitUntil(
+        () => engine.openedPaths.contains(ep1.path) && engine.isPlaying,
+        reason: 'ep1 未能在预期时间内完成初始化并起播',
+      );
+      await tester.pump(const Duration(milliseconds: 200));
       expect(engine.openedPaths, [ep1.path]);
 
       // 0. 验证播放页左上角标题栏直接展示双语集名，且右侧「选集 (3)」页签同时展示中文集名与日文原名
@@ -336,8 +355,13 @@ void main() {
       await tester.tap(find.text('立即播放下一集'));
       engine.emitPosition(const Duration(minutes: 23, seconds: 54));
       engine.emitPosition(const Duration(minutes: 23, seconds: 55));
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pump();
+      await waitUntil(
+        () =>
+            engine.openedPaths.isNotEmpty &&
+            engine.openedPaths.last == ep2.path &&
+            engine.isPlaying,
+        reason: '切集至 ep2 初始化并起播超时',
+      );
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(engine.openedPaths.last, ep2.path);
@@ -363,8 +387,13 @@ void main() {
 
       // 3. 第 2 话播放结束触发 completed -> 自动连播第 3 话并弹出自动切集 Toast，且不重复点亮第 2 话
       engine.emitCompleted();
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await tester.pump();
+      await waitUntil(
+        () =>
+            engine.openedPaths.isNotEmpty &&
+            engine.openedPaths.last == ep3.path &&
+            engine.isPlaying,
+        reason: '自动连播 ep3 初始化并起播超时',
+      );
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(engine.openedPaths.last, ep3.path);

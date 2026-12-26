@@ -380,7 +380,10 @@ void main() {
       engine = _StateMachineFakeEngine();
       danmakuRepo = _StubDanmakuRepo();
       bangumiSpy = _SpyBangumiRepo();
-      settingsRepo = SettingsRepository(supportDirProvider: () async => tempDir);
+      settingsRepo = SettingsRepository(
+        supportDirProvider: () async => tempDir,
+        useLocalFileOnly: true,
+      );
     });
 
     tearDown(() async {
