@@ -1,9 +1,17 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/constants/app_constants.dart';
+import '../features/bangumi/data/bangumi_repository.dart';
+import '../features/bangumi/domain/bangumi_models.dart';
+import '../features/bangumi/presentation/collection_providers.dart';
+import '../features/danmaku/data/danmaku_repository.dart';
+import '../features/library/presentation/library_controller.dart';
 import 'bangumi_theme.dart';
 import 'bangumi_toast.dart';
 import 'router.dart';
@@ -41,17 +49,73 @@ class BangumiPlayerApp extends StatelessWidget {
   }
 }
 
-class _HotReloadSnackBarCleaner extends StatefulWidget {
+class _HotReloadSnackBarCleaner extends ConsumerStatefulWidget {
   const _HotReloadSnackBarCleaner({required this.child});
 
   final Widget child;
 
   @override
-  State<_HotReloadSnackBarCleaner> createState() =>
+  ConsumerState<_HotReloadSnackBarCleaner> createState() =>
       _HotReloadSnackBarCleanerState();
 }
 
-class _HotReloadSnackBarCleanerState extends State<_HotReloadSnackBarCleaner> {
+class _HotReloadSnackBarCleanerState
+    extends ConsumerState<_HotReloadSnackBarCleaner> {
+  static const _macOsMenuChannel = MethodChannel('bangumi_player/macos_menu');
+  Timer? _maintenanceTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    final isTest = Platform.environment.containsKey('FLUTTER_TEST');
+    if (!kIsWeb && Platform.isMacOS && !isTest) {
+      _macOsMenuChannel.setMethodCallHandler((call) async {
+        if (call.method == 'openSettings') {
+          appRouter.go('/settings');
+        }
+      });
+    }
+    if (!isTest) {
+      // 启动 5 秒后在后台空闲期自动清理过期弹幕缓存、重放离线点格子队列并回收 SQLite 空闲页
+      _maintenanceTimer = Timer(const Duration(seconds: 5), () {
+        if (!mounted) return;
+        unawaited(ref.read(danmakuRepositoryProvider).runCacheMaintenance());
+        unawaited(
+          ref
+              .read(bangumiRepositoryProvider)
+              .replaySyncQueue()
+              .then((replayed) {
+                if (!mounted || replayed <= 0) return;
+                ref.invalidate(
+                  collectionsProvider(BangumiCollectionType.doing),
+                );
+                if (ref.read(libraryControllerProvider.exists)) {
+                  unawaited(
+                    ref
+                        .read(libraryControllerProvider.notifier)
+                        .reload()
+                        .catchError((_) {}),
+                  );
+                }
+              })
+              .catchError((_) {}),
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _maintenanceTimer?.cancel();
+    _maintenanceTimer = null;
+    if (!kIsWeb &&
+        Platform.isMacOS &&
+        !Platform.environment.containsKey('FLUTTER_TEST')) {
+      _macOsMenuChannel.setMethodCallHandler(null);
+    }
+    super.dispose();
+  }
+
   @override
   void reassemble() {
     super.reassemble();

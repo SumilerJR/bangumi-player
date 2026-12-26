@@ -14,6 +14,13 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
+    if let appDelegate = NSApp.delegate as? AppDelegate {
+      appDelegate.menuChannel = FlutterMethodChannel(
+        name: "bangumi_player/macos_menu",
+        binaryMessenger: flutterViewController.engine.binaryMessenger
+      )
+    }
+
     super.awakeFromNib()
   }
 }
