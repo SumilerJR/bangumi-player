@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:bangumi_player/core/player/mpv_player_engine.dart';
 import 'package:bangumi_player/core/player/player_engine.dart';
+import 'package:bangumi_player/features/settings/data/settings_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:path/path.dart' as p;
 
 class _FakePlayerStream extends Fake implements PlayerStream {
   final positionCtrl = StreamController<Duration>.broadcast();
@@ -51,6 +53,8 @@ class _FakePlayer extends Fake implements Player {
   bool disposed = false;
   Media? lastOpenedMedia;
   bool? lastAutoPlay;
+  int subAddCount = 0;
+  int _nextMpvSubId = 1;
 
   @override
   PlayerStream get stream => fakeStream;
@@ -116,7 +120,41 @@ class _FakePlayer extends Fake implements Player {
   }
 
   @override
-  Future<void> setSubtitleTrack(SubtitleTrack track) async {}
+  Future<void> setSubtitleTrack(SubtitleTrack track) async {
+    if (track.uri) {
+      // 模拟真实 media_kit + libmpv 行为：每次 SubtitleTrack.uri 都执行 sub-add 追加新数字 sid 轨道
+      subAddCount += 1;
+      final assigned = SubtitleTrack(
+        '${_nextMpvSubId++}',
+        track.title,
+        track.language,
+      );
+      final updatedList = <SubtitleTrack>[
+        ..._state.tracks.subtitle,
+        assigned,
+      ];
+      _state = _state.copyWith(
+        tracks: Tracks(
+          video: _state.tracks.video,
+          audio: _state.tracks.audio,
+          subtitle: updatedList,
+        ),
+        track: _state.track.copyWith(subtitle: track),
+      );
+      fakeStream.tracksCtrl.add(_state.tracks);
+      fakeStream.trackCtrl.add(_state.track);
+      // 模拟随后 libmpv 将当前 sid 回传为数字轨道 ID
+      _state = _state.copyWith(
+        track: _state.track.copyWith(subtitle: assigned),
+      );
+      fakeStream.trackCtrl.add(_state.track);
+    } else {
+      _state = _state.copyWith(
+        track: _state.track.copyWith(subtitle: track),
+      );
+      fakeStream.trackCtrl.add(_state.track);
+    }
+  }
 
   @override
   Future<void> dispose() async {
@@ -217,4 +255,134 @@ void main() {
       );
     });
   }
+
+  test('反复切换或重复拖入同一外挂字幕时绝不重复调用 sub-add，轨道列表严格去重不叠加', () async {
+    final tempDir = await Directory.systemTemp.createTemp('mpv_sub_dedup_');
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+
+    final showDir = Directory(p.join(tempDir.path, 'FX战士久留美 [1080p]'))
+      ..createSync();
+    final subDir = Directory(p.join(showDir.path, '字幕'))..createSync();
+    final video = File(
+      p.join(
+        showDir.path,
+        '[Studio GreenTea] FX Senshi Kurumi-chan [01v2][WebRip][1080p].mp4',
+      ),
+    )..writeAsBytesSync([0, 1, 2]);
+    final assFile = File(
+      p.join(
+        subDir.path,
+        '[Studio GreenTea] FX Senshi Kurumi-chan [01v2][WebRip][1080p ASSx2].ass',
+      ),
+    )..writeAsStringSync('[Script Info]');
+
+    final created = <_FakePlayer>[];
+    final engine = MpvPlayerEngine(
+      playerFactory: () {
+        final player = _FakePlayer();
+        created.add(player);
+        return player;
+      },
+      createVideoOutput: false,
+    );
+    addTearDown(engine.dispose);
+
+    await engine.open(video.path, autoPlay: true);
+    await Future<void>.delayed(Duration.zero);
+
+    final extId = 'ext:${p.normalize(assFile.path)}';
+    expect(created.single.subAddCount, 1);
+    expect(engine.currentSubtitleTracks.length, 2);
+    expect(engine.currentSubtitleTracks.last.id, extId);
+    expect(engine.activeSubtitleId, extId);
+
+    // 反复「关闭字幕 -> 重选外挂字幕」以及重复拖入同一字幕文件，必须复用原 sid，不叠加轨道
+    for (var i = 0; i < 4; i++) {
+      await engine.selectSubtitleTrack(PlayerSubtitleOption.off.id);
+      expect(engine.activeSubtitleId, PlayerSubtitleOption.off.id);
+      await engine.selectSubtitleTrack(extId);
+      expect(engine.activeSubtitleId, extId);
+    }
+    await engine.loadExternalSubtitleFile(assFile.path);
+    await engine.loadExternalSubtitleFile(assFile.path);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(created.single.subAddCount, 1);
+    expect(engine.currentSubtitleTracks.length, 2);
+    expect(engine.activeSubtitleId, extId);
+  });
+
+  test('按番剧目录记忆「关闭字幕」与「外挂语言」偏好：同目录切集自动延续，切换其他番剧互不干扰', () async {
+    final tempDir = await Directory.systemTemp.createTemp('mpv_sub_mem_');
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+
+    // 番剧 A（同目录两集，每集有简/繁两个外挂字幕）
+    final dirA = Directory(p.join(tempDir.path, 'AnimeA'))..createSync();
+    final epA1 = File(p.join(dirA.path, 'AnimeA - 01.mp4'))
+      ..writeAsBytesSync([1]);
+    final epA2 = File(p.join(dirA.path, 'AnimeA - 02.mp4'))
+      ..writeAsBytesSync([2]);
+    final subA1Sc = File(p.join(dirA.path, 'AnimeA - 01.sc.ass'))
+      ..writeAsStringSync('[Script Info]');
+    final subA1Tc = File(p.join(dirA.path, 'AnimeA - 01.tc.ass'))
+      ..writeAsStringSync('[Script Info]');
+    File(p.join(dirA.path, 'AnimeA - 02.sc.ass'))
+        .writeAsStringSync('[Script Info]');
+    final subA2Tc = File(p.join(dirA.path, 'AnimeA - 02.tc.ass'))
+      ..writeAsStringSync('[Script Info]');
+
+    // 番剧 B（另一目录）
+    final dirB = Directory(p.join(tempDir.path, 'AnimeB'))..createSync();
+    final epB1 = File(p.join(dirB.path, 'AnimeB - 01.mkv'))
+      ..writeAsBytesSync([3]);
+    final subB1Sc = File(p.join(dirB.path, 'AnimeB - 01.sc.ass'))
+      ..writeAsStringSync('[Script Info]');
+
+    final created = <_FakePlayer>[];
+    final engine = MpvPlayerEngine(
+      playerFactory: () {
+        final player = _FakePlayer();
+        created.add(player);
+        return player;
+      },
+      createVideoOutput: false,
+    );
+    addTearDown(engine.dispose);
+
+    // 1. 打开番剧 A 第 1 集 -> 默认选中简中外挂字幕
+    await engine.open(epA1.path, autoPlay: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.activeSubtitleId, 'ext:${p.normalize(subA1Sc.path)}');
+
+    // 2. 用户手动点击「关闭字幕」 -> 切到第 2 集应继续保持关闭（不自动开启外挂字幕）
+    await engine.selectSubtitleTrack(PlayerSubtitleOption.off.id);
+    expect(engine.activeSubtitleId, PlayerSubtitleOption.off.id);
+
+    await engine.open(epA2.path, autoPlay: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(created[1].subAddCount, 0);
+    expect(engine.activeSubtitleId, PlayerSubtitleOption.off.id);
+    expect(engine.currentSubtitleTracks.length, 3); // 关闭 + 简中 + 繁中仍在菜单中
+
+    // 3. 切到另一部番剧 B -> 不受番剧 A「关闭字幕」影响，默认自动启用外挂字幕
+    await engine.open(epB1.path, autoPlay: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.activeSubtitleId, 'ext:${p.normalize(subB1Sc.path)}');
+
+    // 4. 回到番剧 A 第 1 集并改选「繁中」外挂字幕 -> 再切第 2 集自动记忆选「繁中」
+    await engine.open(epA1.path, autoPlay: true);
+    await engine.selectSubtitleTrack('ext:${p.normalize(subA1Tc.path)}');
+    await engine.open(epA2.path, autoPlay: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.activeSubtitleId, 'ext:${p.normalize(subA2Tc.path)}');
+
+    // 5. 验证 SettingsRepository 持久化往返读写
+    final repo = SettingsRepository(supportDirProvider: () async => tempDir);
+    final savedPref = engine.preferredSubtitleForDirectory(dirA.path)!;
+    await repo.saveSubtitlePreferenceForDirectory(dirA.path, savedPref);
+    final reloaded = await repo.loadSubtitlePreferenceForDirectory(dirA.path);
+    expect(reloaded, savedPref);
+    expect(reloaded?.mode, SubtitlePreferenceMode.external);
+    expect(reloaded?.language, 'zh-Hant');
+  });
 }

@@ -92,9 +92,20 @@ class MpvPlayerEngine implements PlayerEngine {
   bool _mpvDefaultsConfigured = false;
   bool _autoSelectedForCurrentFile = false;
 
-  /// 记录当前视频通过 `LocalSidecarScanner` 或拖放显式挂载的外挂字幕轨道。
+  /// 记录当前视频通过 `LocalSidecarScanner` 或拖放显式挂载的外挂字幕轨道（key 为规范化绝对路径）。
   final Map<String, DiscoveredSubtitleFile> _externalSubtitlesByPath = {};
   final Map<String, SubtitleTrack> _mpvTracksById = {};
+
+  /// 记录已通过 `sub-add` 注入当前 mpv 实例的外挂字幕路径 ↔ mpv 数字轨道 ID（`sid`）双向映射，
+  /// 避免反复切换或重选同一外挂字幕时重复执行 `sub-add` 导致轨道无限叠加。
+  final Map<String, String> _externalPathToMpvTrackId = {};
+  final Map<String, String> _mpvTrackIdToExternalPath = {};
+  final List<String> _pendingExternalLoadPaths = <String>[];
+  final Set<String> _seenRawMpvTrackIds = <String>{};
+
+  /// 按规范化目录路径缓存用户的字幕开关与轨道选择偏好（切集自动延续）。
+  final Map<String, SubtitleTrackPreference> _preferredSubtitleByDir = {};
+  SubtitleTrackPreference? _activeDirPreference;
 
   List<PlayerSubtitleOption> _subtitleOptions = const [
     PlayerSubtitleOption.off,
@@ -175,6 +186,34 @@ class MpvPlayerEngine implements PlayerEngine {
   ShaderPreset get activeShaderPreset => _activeShaderPreset;
 
   @override
+  void setPreferredSubtitleForDirectory(
+    String directoryPath,
+    SubtitleTrackPreference? preference,
+  ) {
+    final normDir = p.normalize(directoryPath);
+    if (preference == null) {
+      _preferredSubtitleByDir.remove(normDir);
+    } else {
+      _preferredSubtitleByDir[normDir] = preference;
+    }
+  }
+
+  @override
+  SubtitleTrackPreference? preferredSubtitleForDirectory(String directoryPath) {
+    return _preferredSubtitleByDir[p.normalize(directoryPath)];
+  }
+
+  void _recordCurrentDirectorySubtitlePreference(
+    SubtitleTrackPreference preference,
+  ) {
+    final filePath = _currentFilePath;
+    if (filePath == null || filePath.isEmpty) return;
+    final normDir = p.normalize(p.dirname(filePath));
+    _preferredSubtitleByDir[normDir] = preference;
+    _activeDirPreference = preference;
+  }
+
+  @override
   Future<Uint8List?> captureNativeRawScreenshot({
     bool includeSubtitles = true,
   }) async {
@@ -210,6 +249,11 @@ class MpvPlayerEngine implements PlayerEngine {
     _sourceVideoWidth = null;
     _sourceVideoHeight = null;
     _appliedFboSize = null;
+    _mpvTracksById.clear();
+    _externalPathToMpvTrackId.clear();
+    _mpvTrackIdToExternalPath.clear();
+    _pendingExternalLoadPaths.clear();
+    _seenRawMpvTrackIds.clear();
 
     if (_createVideoOutput) {
       _videoControllerNotifier.value = VideoController(created);
@@ -261,6 +305,11 @@ class MpvPlayerEngine implements PlayerEngine {
     _sourceVideoWidth = null;
     _sourceVideoHeight = null;
     _appliedFboSize = null;
+    _mpvTracksById.clear();
+    _externalPathToMpvTrackId.clear();
+    _mpvTrackIdToExternalPath.clear();
+    _pendingExternalLoadPaths.clear();
+    _seenRawMpvTrackIds.clear();
 
     _postSwitchSyncTimer?.cancel();
     _postSwitchSyncTimer = null;
@@ -309,12 +358,8 @@ class MpvPlayerEngine implements PlayerEngine {
       } catch (_) {}
       await platform.setProperty('demuxer-max-bytes', '33554432');
       await platform.setProperty('demuxer-max-back-bytes', '16777216');
-      // 对齐 mpv / IINA / Nipaplay 字幕组最佳实践：开启模糊匹配、常用子目录搜索及内封字体加载
-      await platform.setProperty('sub-auto', 'fuzzy');
-      await platform.setProperty(
-        'sub-file-paths',
-        'sub:subs:subtitles:Sub:Subs:Subtitles:ass:ASS:srt:SRT:字幕:外挂字幕',
-      );
+      // 外挂字幕由 LocalSidecarScanner 统一精准同集匹配与去重挂载，关闭 mpv 内置 sub-auto 避免重复自动注入
+      await platform.setProperty('sub-auto', 'no');
       await platform.setProperty('embeddedfonts', 'yes');
       await platform.setProperty('sub-ass-override', 'no');
       await platform.setProperty('slang', 'chs,sc,zh-CN,zh-Hans,zh,chi,cht,tc');
@@ -342,14 +387,31 @@ class MpvPlayerEngine implements PlayerEngine {
     _cachedDuration = Duration.zero;
     _externalSubtitlesByPath.clear();
     _mpvTracksById.clear();
+    _externalPathToMpvTrackId.clear();
+    _mpvTrackIdToExternalPath.clear();
+    _pendingExternalLoadPaths.clear();
+    _seenRawMpvTrackIds.clear();
     _autoSelectedForCurrentFile = false;
 
     final player = _ensureActivePlayer();
     final sidecars = LocalSidecarScanner.scan(filePath);
+    final dirPref = _preferredSubtitleByDir[p.normalize(p.dirname(filePath))];
+    _activeDirPreference = dirPref;
     await _ensureMpvSubtitleAndMemoryDefaults(
       player,
       fontsDirPath: sidecars.fontsDirPath,
     );
+
+    // 若用户在该番剧目录显式关闭过字幕，在打开媒体前预设 sid=no，避免首帧闪现字幕后再隐藏
+    final platform = player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty(
+          'sid',
+          dirPref?.mode == SubtitlePreferenceMode.off ? 'no' : 'auto',
+        );
+      } catch (_) {}
+    }
 
     // 在媒体流首帧解码前预先挂载硬解、着色器与补帧设定，避免先分配 1080p 纹理再扩容 4K 造成双份缓冲
     if (_activeHardwareDecodeMode != HardwareDecodeMode.autoSafe) {
@@ -380,20 +442,35 @@ class MpvPlayerEngine implements PlayerEngine {
       play: autoPlay,
     );
 
-    // 自动挂载扫描到的同目录 / Subs 子目录外挂字幕，并优先激活最高优中文字幕（简中优先）
-    if (sidecars.subtitles.isNotEmpty) {
-      for (final sub in sidecars.subtitles) {
-        _externalSubtitlesByPath[sub.filePath] = sub;
-      }
-      final preferred = sidecars.subtitles.first;
-      _autoSelectedForCurrentFile = true;
-      await player.setSubtitleTrack(
-        SubtitleTrack.uri(
-          preferred.filePath,
-          title: preferred.displayLabel,
-          language: preferred.languageCode,
-        ),
+    // 登记扫描到的同目录 / Subs 子目录外挂字幕，并按该目录记忆的字幕偏好自动选择（或保持关闭）
+    final normalizedSidecars = <DiscoveredSubtitleFile>[];
+    for (final sub in sidecars.subtitles) {
+      final norm = p.normalize(sub.filePath);
+      final normalized = DiscoveredSubtitleFile(
+        filePath: norm,
+        fileName: sub.fileName,
+        displayLabel: sub.displayLabel,
+        languageCode: sub.languageCode,
+        priority: sub.priority,
+        exactStemMatch: sub.exactStemMatch,
       );
+      _externalSubtitlesByPath[norm] = normalized;
+      normalizedSidecars.add(normalized);
+    }
+
+    if (dirPref?.mode == SubtitlePreferenceMode.off) {
+      _autoSelectedForCurrentFile = true;
+      await player.setSubtitleTrack(SubtitleTrack.no());
+    } else if (dirPref?.mode == SubtitlePreferenceMode.embedded) {
+      // 用户在该目录偏好内封字幕：保留外挂候选项于菜单中，等待解复用出内封轨道表后按偏好自动选中
+      _autoSelectedForCurrentFile = false;
+    } else if (normalizedSidecars.isNotEmpty) {
+      final chosen = _pickPreferredExternalSubtitle(
+        normalizedSidecars,
+        dirPref,
+      );
+      _autoSelectedForCurrentFile = true;
+      await _activateExternalSubtitle(player, chosen.filePath);
     }
 
     _rebuildSubtitleOptions();
@@ -449,21 +526,28 @@ class MpvPlayerEngine implements PlayerEngine {
     _externalSubtitlesByPath
       ..clear()
       ..addAll(savedExternalSubs);
+    for (final sub in sidecars.subtitles) {
+      final norm = p.normalize(sub.filePath);
+      _externalSubtitlesByPath.putIfAbsent(
+        norm,
+        () => DiscoveredSubtitleFile(
+          filePath: norm,
+          fileName: sub.fileName,
+          displayLabel: sub.displayLabel,
+          languageCode: sub.languageCode,
+          priority: sub.priority,
+          exactStemMatch: sub.exactStemMatch,
+        ),
+      );
+    }
     if (savedActiveSubId.startsWith('ext:') ||
         savedActiveSubId == PlayerSubtitleOption.off.id) {
       await selectSubtitleTrack(savedActiveSubId);
     } else if (sidecars.subtitles.isNotEmpty) {
-      for (final sub in sidecars.subtitles) {
-        _externalSubtitlesByPath.putIfAbsent(sub.filePath, () => sub);
-      }
-      final preferred = sidecars.subtitles.first;
       _autoSelectedForCurrentFile = true;
-      await player.setSubtitleTrack(
-        SubtitleTrack.uri(
-          preferred.filePath,
-          title: preferred.displayLabel,
-          language: preferred.languageCode,
-        ),
+      await _activateExternalSubtitle(
+        player,
+        p.normalize(sidecars.subtitles.first.filePath),
       );
     }
     _rebuildSubtitleOptions();
@@ -488,56 +572,158 @@ class MpvPlayerEngine implements PlayerEngine {
     await _teardownActivePlayer();
   }
 
+  /// 激活某条外挂字幕：若已在当前 mpv 实例中加载过则直接按 `sid` 切换，绝不重复调用 `sub-add`。
+  Future<void> _activateExternalSubtitle(
+    Player player,
+    String rawPath,
+  ) async {
+    final normalizedPath = p.normalize(rawPath);
+    final existingMpvId = _externalPathToMpvTrackId[normalizedPath];
+    if (existingMpvId != null) {
+      final existingTrack = _mpvTracksById[existingMpvId];
+      if (existingTrack != null) {
+        await player.setSubtitleTrack(existingTrack);
+        _syncActiveSubtitleId();
+        return;
+      }
+    }
+
+    final meta = _externalSubtitlesByPath[normalizedPath];
+    final label = meta?.displayLabel ?? '外挂 · ${p.basename(normalizedPath)}';
+    final lang = meta?.languageCode;
+
+    if (!_pendingExternalLoadPaths.contains(normalizedPath)) {
+      _pendingExternalLoadPaths.add(normalizedPath);
+    }
+    await player.setSubtitleTrack(
+      SubtitleTrack.uri(
+        normalizedPath,
+        title: label,
+        language: lang,
+      ),
+    );
+    _reconcileExternalTrackMappings(player.state.tracks.subtitle);
+    _syncActiveSubtitleId();
+  }
+
+  void _reconcileExternalTrackMappings(List<SubtitleTrack> rawTracks) {
+    final currentNumericIds = <String>{};
+    final unmappedTracks = <SubtitleTrack>[];
+
+    for (final track in rawTracks) {
+      if (track.id == 'auto' || track.id == 'no' || track.uri) continue;
+      currentNumericIds.add(track.id);
+      if (!_mpvTrackIdToExternalPath.containsKey(track.id)) {
+        unmappedTracks.add(track);
+      }
+    }
+
+    // 1. 优先按标题精确匹配正在等待挂载回调的外挂字幕
+    for (final track in unmappedTracks) {
+      if (_pendingExternalLoadPaths.isEmpty) break;
+      final trackTitle = track.title?.trim();
+      if (trackTitle == null || trackTitle.isEmpty) continue;
+      final matchIdx = _pendingExternalLoadPaths.indexWhere((path) {
+        final expected = _externalSubtitlesByPath[path]?.displayLabel ??
+            '外挂 · ${p.basename(path)}';
+        return expected == trackTitle;
+      });
+      if (matchIdx != -1) {
+        final matchedPath = _pendingExternalLoadPaths.removeAt(matchIdx);
+        _externalPathToMpvTrackId[matchedPath] = track.id;
+        _mpvTrackIdToExternalPath[track.id] = matchedPath;
+      }
+    }
+
+    // 2. 兜底按新出现的 mpv track ID 顺序绑定剩余待挂载外挂字幕（防止某些版本 libmpv 改写 title）
+    for (final track in unmappedTracks) {
+      if (_pendingExternalLoadPaths.isEmpty) break;
+      if (_mpvTrackIdToExternalPath.containsKey(track.id)) continue;
+      if (_seenRawMpvTrackIds.contains(track.id)) continue;
+      final matchedPath = _pendingExternalLoadPaths.removeAt(0);
+      _externalPathToMpvTrackId[matchedPath] = track.id;
+      _mpvTrackIdToExternalPath[track.id] = matchedPath;
+    }
+
+    // 3. 防御性去重：若 mpv 中出现了标题与已登记外挂字幕完全一致的轨道，归并到该外挂路径避免重复展示
+    for (final track in unmappedTracks) {
+      if (_mpvTrackIdToExternalPath.containsKey(track.id)) continue;
+      final trackTitle = track.title?.trim();
+      if (trackTitle == null || trackTitle.isEmpty) continue;
+      for (final entry in _externalSubtitlesByPath.entries) {
+        if (entry.value.displayLabel == trackTitle ||
+            entry.value.fileName == trackTitle) {
+          _mpvTrackIdToExternalPath[track.id] = entry.key;
+          _externalPathToMpvTrackId.putIfAbsent(entry.key, () => track.id);
+          break;
+        }
+      }
+    }
+
+    _seenRawMpvTrackIds
+      ..clear()
+      ..addAll(currentNumericIds);
+  }
+
   void _rebuildSubtitleOptions() {
     final player = _player;
     if (player == null) return;
     _mpvTracksById.clear();
+    final rawTracks = player.state.tracks.subtitle;
+    _reconcileExternalTrackMappings(rawTracks);
+
     final options = <PlayerSubtitleOption>[PlayerSubtitleOption.off];
     final seenExternalPaths = <String>{};
 
-    final rawTracks = player.state.tracks.subtitle;
     for (final track in rawTracks) {
       if (track.id == 'auto' || track.id == 'no') continue;
       _mpvTracksById[track.id] = track;
 
       if (track.uri) {
-        seenExternalPaths.add(track.id);
-        final meta = _externalSubtitlesByPath[track.id];
+        final norm = p.normalize(track.id);
+        if (!seenExternalPaths.add(norm)) continue;
+        final meta = _externalSubtitlesByPath[norm];
         options.add(
           PlayerSubtitleOption(
-            id: 'ext:${track.id}',
+            id: 'ext:$norm',
             label: meta?.displayLabel ??
                 track.title ??
-                '外挂 · ${p.basename(track.id)}',
+                '外挂 · ${p.basename(norm)}',
             language: meta?.languageCode ?? track.language,
             isExternal: true,
-            externalPath: track.id,
+            externalPath: norm,
           ),
         );
-      } else {
-        final parts = <String>[
-          if (track.title != null && track.title!.trim().isNotEmpty)
-            track.title!.trim()
-          else
-            '内封字幕 #${track.id}',
-          if (track.language != null &&
-              track.language!.trim().isNotEmpty &&
-              track.language != 'null')
-            '[${track.language}]',
-        ];
-        options.add(
-          PlayerSubtitleOption(
-            id: 'mpv:${track.id}',
-            label: parts.join(' '),
-            language: track.language,
-          ),
-        );
+        continue;
       }
+
+      // 若该 mpv 轨道来自已挂载的外挂字幕，统一由下方 canonical `ext:<path>` 项呈现，不重复生成 `mpv:<id>`
+      if (_mpvTrackIdToExternalPath.containsKey(track.id)) {
+        continue;
+      }
+
+      final parts = <String>[
+        if (track.title != null && track.title!.trim().isNotEmpty)
+          track.title!.trim()
+        else
+          '内封字幕 #${track.id}',
+        if (track.language != null &&
+            track.language!.trim().isNotEmpty &&
+            track.language != 'null')
+          '[${track.language}]',
+      ];
+      options.add(
+        PlayerSubtitleOption(
+          id: 'mpv:${track.id}',
+          label: parts.join(' '),
+          language: track.language,
+        ),
+      );
     }
 
-    // 把已扫描到但尚未作为当前 URI 选中的其余外挂字幕也放入候选菜单，方便用户一键切换繁中/日文等其它外挂轨
+    // 统一追加已扫描或拖入的全部外挂字幕（严格按规范化路径去重，每条外挂字幕只出现一次）
     for (final entry in _externalSubtitlesByPath.entries) {
-      if (seenExternalPaths.contains(entry.key)) continue;
+      if (!seenExternalPaths.add(entry.key)) continue;
       options.add(
         PlayerSubtitleOption(
           id: 'ext:${entry.key}',
@@ -554,19 +740,80 @@ class MpvPlayerEngine implements PlayerEngine {
       _subtitleTracksController.add(_subtitleOptions);
     }
 
-    // 若无外挂字幕、但视频内封了多条字幕轨，首次解复用出轨道表时自动优先选中简中/中文字幕
+    // 首次解复用出内封字幕轨道时，按目录偏好（或默认简中优先）选中对应内封轨道
+    final embeddedTracks = [
+      for (final t in rawTracks)
+        if (t.id != 'auto' &&
+            t.id != 'no' &&
+            !t.uri &&
+            !_mpvTrackIdToExternalPath.containsKey(t.id))
+          t,
+    ];
     if (!_autoSelectedForCurrentFile &&
-        _externalSubtitlesByPath.isEmpty &&
-        _mpvTracksById.isNotEmpty) {
+        embeddedTracks.isNotEmpty &&
+        (_externalSubtitlesByPath.isEmpty ||
+            _activeDirPreference?.mode == SubtitlePreferenceMode.embedded)) {
       _autoSelectedForCurrentFile = true;
-      final bestEmbedded = _pickBestEmbeddedChineseTrack(rawTracks);
-      if (bestEmbedded != null &&
-          player.state.track.subtitle.id != bestEmbedded.id) {
-        unawaited(player.setSubtitleTrack(bestEmbedded));
+      final preferredEmbedded = _pickPreferredEmbeddedTrack(
+        embeddedTracks,
+        _activeDirPreference,
+      );
+      if (preferredEmbedded != null &&
+          player.state.track.subtitle.id != preferredEmbedded.id) {
+        unawaited(player.setSubtitleTrack(preferredEmbedded));
       }
     }
 
     _syncActiveSubtitleId();
+  }
+
+  DiscoveredSubtitleFile _pickPreferredExternalSubtitle(
+    List<DiscoveredSubtitleFile> candidates,
+    SubtitleTrackPreference? pref,
+  ) {
+    if (pref != null && pref.mode == SubtitlePreferenceMode.external) {
+      final prefLang = pref.language?.trim();
+      if (prefLang != null && prefLang.isNotEmpty && prefLang != 'und') {
+        for (final c in candidates) {
+          if (c.languageCode == prefLang) return c;
+        }
+      }
+      final idx = pref.trackIndex;
+      if (idx != null && idx >= 0 && idx < candidates.length) {
+        return candidates[idx];
+      }
+    }
+    return candidates.first;
+  }
+
+  SubtitleTrack? _pickPreferredEmbeddedTrack(
+    List<SubtitleTrack> embeddedTracks,
+    SubtitleTrackPreference? pref,
+  ) {
+    if (pref != null && pref.mode == SubtitlePreferenceMode.embedded) {
+      final wantedTitle = pref.title?.trim().toLowerCase();
+      if (wantedTitle != null && wantedTitle.isNotEmpty) {
+        for (final t in embeddedTracks) {
+          final tt = t.title?.trim().toLowerCase();
+          if (tt != null && tt == wantedTitle) return t;
+        }
+      }
+      final wantedLang = pref.language?.trim().toLowerCase();
+      if (wantedLang != null &&
+          wantedLang.isNotEmpty &&
+          wantedLang != 'null' &&
+          wantedLang != 'und') {
+        for (final t in embeddedTracks) {
+          final tl = t.language?.trim().toLowerCase();
+          if (tl != null && tl == wantedLang) return t;
+        }
+      }
+      final idx = pref.trackIndex;
+      if (idx != null && idx >= 0 && idx < embeddedTracks.length) {
+        return embeddedTracks[idx];
+      }
+    }
+    return _pickBestEmbeddedChineseTrack(embeddedTracks);
   }
 
   SubtitleTrack? _pickBestEmbeddedChineseTrack(List<SubtitleTrack> tracks) {
@@ -601,7 +848,9 @@ class MpvPlayerEngine implements PlayerEngine {
     if (active.id == 'no') {
       resolvedId = PlayerSubtitleOption.off.id;
     } else if (active.uri) {
-      resolvedId = 'ext:${active.id}';
+      resolvedId = 'ext:${p.normalize(active.id)}';
+    } else if (_mpvTrackIdToExternalPath.containsKey(active.id)) {
+      resolvedId = 'ext:${_mpvTrackIdToExternalPath[active.id]}';
     } else if (_mpvTracksById.containsKey(active.id)) {
       resolvedId = 'mpv:${active.id}';
     } else {
@@ -625,21 +874,30 @@ class MpvPlayerEngine implements PlayerEngine {
       return;
     }
     if (trackId == PlayerSubtitleOption.off.id || trackId == 'no') {
+      _autoSelectedForCurrentFile = true;
+      _recordCurrentDirectorySubtitlePreference(
+        const SubtitleTrackPreference.off(),
+      );
       await player.setSubtitleTrack(SubtitleTrack.no());
       _syncActiveSubtitleId();
       return;
     }
 
     if (trackId.startsWith('ext:')) {
-      final path = trackId.substring(4);
+      final path = p.normalize(trackId.substring(4));
+      final extKeys = _externalSubtitlesByPath.keys.toList(growable: false);
+      final extIdx = extKeys.indexOf(path);
       final meta = _externalSubtitlesByPath[path];
-      await player.setSubtitleTrack(
-        SubtitleTrack.uri(
-          path,
-          title: meta?.displayLabel ?? p.basename(path),
+      _autoSelectedForCurrentFile = true;
+      _recordCurrentDirectorySubtitlePreference(
+        SubtitleTrackPreference(
+          mode: SubtitlePreferenceMode.external,
           language: meta?.languageCode,
+          title: meta?.displayLabel,
+          trackIndex: extIdx >= 0 ? extIdx : 0,
         ),
       );
+      await _activateExternalSubtitle(player, path);
       _rebuildSubtitleOptions();
       return;
     }
@@ -648,6 +906,19 @@ class MpvPlayerEngine implements PlayerEngine {
       final rawId = trackId.substring(4);
       final mpvTrack = _mpvTracksById[rawId];
       if (mpvTrack != null) {
+        final embeddedIds = _mpvTracksById.keys
+            .where((id) => !_mpvTrackIdToExternalPath.containsKey(id))
+            .toList(growable: false);
+        final embIdx = embeddedIds.indexOf(rawId);
+        _autoSelectedForCurrentFile = true;
+        _recordCurrentDirectorySubtitlePreference(
+          SubtitleTrackPreference(
+            mode: SubtitlePreferenceMode.embedded,
+            language: mpvTrack.language,
+            title: mpvTrack.title,
+            trackIndex: embIdx >= 0 ? embIdx : null,
+          ),
+        );
         await player.setSubtitleTrack(mpvTrack);
         _syncActiveSubtitleId();
       }
@@ -659,45 +930,52 @@ class MpvPlayerEngine implements PlayerEngine {
   Future<PlayerSubtitleOption?> loadExternalSubtitleFile(
     String subtitlePath,
   ) async {
-    final file = File(subtitlePath);
+    final normalizedPath = p.normalize(subtitlePath);
+    final file = File(normalizedPath);
     if (!await file.exists()) return null;
-    final ext = p.extension(subtitlePath).toLowerCase();
-    final fileName = p.basename(subtitlePath);
+    final ext = p.extension(normalizedPath).toLowerCase();
+    final fileName = p.basename(normalizedPath);
     final langMeta = LocalSidecarScanner.classifySubtitleLanguage(
       fileName: fileName,
       extension: ext,
     );
-    final discovered = DiscoveredSubtitleFile(
-      filePath: subtitlePath,
-      fileName: fileName,
-      displayLabel: langMeta.label,
-      languageCode: langMeta.code,
-      priority: langMeta.priority,
-      exactStemMatch: true,
+    final discovered = _externalSubtitlesByPath.putIfAbsent(
+      normalizedPath,
+      () => DiscoveredSubtitleFile(
+        filePath: normalizedPath,
+        fileName: fileName,
+        displayLabel: langMeta.label,
+        languageCode: langMeta.code,
+        priority: langMeta.priority,
+        exactStemMatch: true,
+      ),
     );
-    _externalSubtitlesByPath[subtitlePath] = discovered;
     _autoSelectedForCurrentFile = true;
+    final extKeys = _externalSubtitlesByPath.keys.toList(growable: false);
+    final extIdx = extKeys.indexOf(normalizedPath);
+    _recordCurrentDirectorySubtitlePreference(
+      SubtitleTrackPreference(
+        mode: SubtitlePreferenceMode.external,
+        language: discovered.languageCode,
+        title: discovered.displayLabel,
+        trackIndex: extIdx >= 0 ? extIdx : 0,
+      ),
+    );
 
     final player =
         _player ?? await _wakeFromHibernationIfNeeded(autoPlay: false);
     if (player != null) {
-      await player.setSubtitleTrack(
-        SubtitleTrack.uri(
-          subtitlePath,
-          title: discovered.displayLabel,
-          language: discovered.languageCode,
-        ),
-      );
+      await _activateExternalSubtitle(player, normalizedPath);
       _rebuildSubtitleOptions();
     } else {
-      _activeSubtitleId = 'ext:$subtitlePath';
+      _activeSubtitleId = 'ext:$normalizedPath';
     }
     return PlayerSubtitleOption(
-      id: 'ext:$subtitlePath',
+      id: 'ext:$normalizedPath',
       label: discovered.displayLabel,
       language: discovered.languageCode,
       isExternal: true,
-      externalPath: subtitlePath,
+      externalPath: normalizedPath,
     );
   }
 

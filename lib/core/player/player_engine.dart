@@ -161,6 +161,68 @@ class PlayerSubtitleOption {
   final bool isOff;
 }
 
+/// 按番剧目录记忆的字幕偏好模式。
+enum SubtitlePreferenceMode { off, external, embedded }
+
+/// 单个番剧目录的字幕开关与轨道选择记忆（切集与重启应用后自动延续）。
+class SubtitleTrackPreference {
+  const SubtitleTrackPreference({
+    required this.mode,
+    this.language,
+    this.title,
+    this.trackIndex,
+  });
+
+  const SubtitleTrackPreference.off()
+      : mode = SubtitlePreferenceMode.off,
+        language = null,
+        title = null,
+        trackIndex = null;
+
+  final SubtitlePreferenceMode mode;
+  final String? language;
+  final String? title;
+  final int? trackIndex;
+
+  Map<String, Object?> toJson() => {
+        'mode': mode.name,
+        if (language != null && language!.isNotEmpty) 'language': language,
+        if (title != null && title!.isNotEmpty) 'title': title,
+        if (trackIndex != null) 'trackIndex': trackIndex,
+      };
+
+  static SubtitleTrackPreference? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final modeRaw = raw['mode'] as String?;
+    SubtitlePreferenceMode? mode;
+    for (final candidate in SubtitlePreferenceMode.values) {
+      if (candidate.name == modeRaw) {
+        mode = candidate;
+        break;
+      }
+    }
+    if (mode == null) return null;
+    return SubtitleTrackPreference(
+      mode: mode,
+      language: raw['language'] as String?,
+      title: raw['title'] as String?,
+      trackIndex: (raw['trackIndex'] as num?)?.toInt(),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SubtitleTrackPreference &&
+          mode == other.mode &&
+          language == other.language &&
+          title == other.title &&
+          trackIndex == other.trackIndex;
+
+  @override
+  int get hashCode => Object.hash(mode, language, title, trackIndex);
+}
+
 /// `libmpv` 实时渲染帧率与音画同步遥测快照（用于在画质面板与日志中直观核验帧率、FBO 尺寸与丢帧速率）。
 class PlayerDiagnosticStats {
   const PlayerDiagnosticStats({
@@ -252,6 +314,15 @@ abstract class PlayerEngine {
 
   /// 手动拖入或追加挂载外部 `.ass / .ssa / .srt / .vtt` 字幕文件并立即激活。
   Future<PlayerSubtitleOption?> loadExternalSubtitleFile(String subtitlePath);
+
+  /// 注入已持久化的目录级字幕偏好（切集或重启打开同目录剧集前调用）。
+  void setPreferredSubtitleForDirectory(
+    String directoryPath,
+    SubtitleTrackPreference? preference,
+  );
+
+  /// 读取当前目录最近一次记录的字幕偏好（供上层持久化保存）。
+  SubtitleTrackPreference? preferredSubtitleForDirectory(String directoryPath);
 
   /// 解压内置 `assets/shaders/*.glsl` 至应用支持目录，并动态更新 `libmpv` 的 `glsl-shaders` 与离屏 FBO 目标尺寸。
   Future<void> applyShaderPreset(ShaderPreset preset);
