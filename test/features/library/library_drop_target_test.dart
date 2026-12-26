@@ -25,8 +25,9 @@ class _TestLibraryController extends LibraryController {
   );
 
   @override
-  Future<void> addAndScanFolder(String folderPath) async {
+  Future<String?> addAndScanFolder(String folderPath) async {
     scannedPaths.add(folderPath);
+    return null;
   }
 }
 

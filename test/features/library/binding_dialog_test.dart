@@ -1,9 +1,11 @@
+import 'package:bangumi_player/core/database/app_database.dart';
 import 'package:bangumi_player/features/bangumi/data/bangumi_api_service.dart';
 import 'package:bangumi_player/features/bangumi/domain/bangumi_models.dart';
 import 'package:bangumi_player/features/library/data/library_repository.dart';
 import 'package:bangumi_player/features/library/data/library_scanner.dart';
 import 'package:bangumi_player/features/library/domain/episode_match.dart';
 import 'package:bangumi_player/features/library/presentation/binding_dialog.dart';
+import 'package:bangumi_player/features/library/presentation/file_episode_binding_dialogs.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +22,10 @@ const _video = ScannedVideoFile(
 
 class _Catalog extends Fake implements BangumiApiService {
   final queries = <String>[];
+  @override
+  Future<BangumiSubject> getSubject(int subjectId) async =>
+      BangumiSubject(id: subjectId, name: '测试作品 #$subjectId');
+
   @override
   Future<List<BangumiSubject>> searchAnime(String input) async {
     queries.add(input);
@@ -38,17 +44,22 @@ class _Catalog extends Fake implements BangumiApiService {
 }
 
 class _Library extends Fake implements LibraryRepository {
-  _Library({this.expectedOffset = -24});
+  _Library({this.expectedOffset = -24, this.unmatchedFiles = const []});
 
   @override
   final _Catalog catalog = _Catalog();
   final int? expectedOffset;
+  final List<LocalMediaFile> unmatchedFiles;
   int confirmations = 0;
   Map<String, BangumiEpisode?> lastManualSelections = const {};
+  (String, int, int)? lastSingleBind;
 
   @override
-  Future<LibrarySnapshot> loadSnapshot() async =>
-      const LibrarySnapshot(folders: [], animeGroups: [], unmatchedFiles: []);
+  Future<LibrarySnapshot> loadSnapshot() async => LibrarySnapshot(
+    folders: const [],
+    animeGroups: const [],
+    unmatchedFiles: unmatchedFiles,
+  );
   @override
   Future<List<VideoGroup>> inspect(String path) async =>
       VideoGroup.split([_video]);
@@ -67,6 +78,15 @@ class _Library extends Fake implements LibraryRepository {
     lastManualSelections = manualSelections;
     confirmations++;
     return 1;
+  }
+
+  @override
+  Future<void> bindSingleFileToEpisode({
+    required String filePath,
+    required BangumiSubject subject,
+    required BangumiEpisode episode,
+  }) async {
+    lastSingleBind = (filePath, subject.id, episode.id);
   }
 }
 
@@ -182,6 +202,108 @@ void main() {
     expect(library.confirmations, 1);
     expect(library.lastManualSelections[ovaVideo.filePath]?.id, 99);
     expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('单文件手动绑定弹窗：支持直接输入条目编号精准定位作品与剧集', (tester) async {
+    const ovaFile = LocalMediaFile(
+      id: 1,
+      filePath: '/Users/sumiler/Movies/OVA.mp4',
+      fileName: 'OVA.mp4',
+      fileSize: 1024,
+      fileHash16mb: 'abc',
+      durationMs: 0,
+      lastPositionMs: 0,
+      matchSource: 'auto',
+      bgmSynced: false,
+    );
+    final library = _Library();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [libraryRepositoryProvider.overrideWithValue(library)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) => TextButton(
+                onPressed: () =>
+                    showSingleFileBindDialog(context, ref, file: ovaFile),
+                child: const Text('单文件绑定'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('单文件绑定'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, '77756');
+    await tester.tap(find.byTooltip('搜索作品'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('测试作品 #77756'), findsOneWidget);
+    await tester.tap(find.text('确认绑定'));
+    await tester.pumpAndSettle();
+
+    expect(library.lastSingleBind, ('/Users/sumiler/Movies/OVA.mp4', 77756, 22));
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('单集绑定文件弹窗：可直接从本地媒体库未关联列表中点选文件完成绑定', (tester) async {
+    const ovaFile = LocalMediaFile(
+      id: 1,
+      filePath: '/Users/sumiler/Movies/OVA.mp4',
+      fileName: 'OVA.mp4',
+      fileSize: 1024,
+      fileHash16mb: 'abc',
+      durationMs: 0,
+      lastPositionMs: 0,
+      matchSource: 'auto',
+      bgmSynced: false,
+    );
+    final library = _Library(unmatchedFiles: const [ovaFile]);
+    const ep1 = BangumiEpisode(
+      id: 294007,
+      subjectId: 23,
+      type: 0,
+      sort: 1,
+      name: '送礼的学生会',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [libraryRepositoryProvider.overrideWithValue(library)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) => TextButton(
+                onPressed: () => showBindFileToEpisodeDialog(
+                  context,
+                  ref,
+                  subject: _anime,
+                  episode: ep1,
+                ),
+                child: const Text('单集绑定'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('单集绑定'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('OVA.mp4'), findsOneWidget);
+    await tester.tap(find.text('OVA.mp4'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认绑定'));
+    await tester.pumpAndSettle();
+
+    expect(
+      library.lastSingleBind,
+      ('/Users/sumiler/Movies/OVA.mp4', 23, 294007),
+    );
     await tester.pump(const Duration(seconds: 4));
   });
 }

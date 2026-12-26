@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:bangumi_player/core/database/app_database.dart';
 import 'package:bangumi_player/features/bangumi/data/bangumi_api_service.dart';
+import 'package:bangumi_player/features/bangumi/data/bangumi_collection_service.dart';
 import 'package:bangumi_player/features/bangumi/data/bangumi_subject_detail_service.dart';
 import 'package:bangumi_player/features/bangumi/domain/bangumi_models.dart';
 import 'package:bangumi_player/features/bangumi/domain/bangumi_subject_detail.dart';
@@ -14,7 +17,7 @@ import 'package:material_ui/material_ui.dart';
 
 class _FakeSettingsRepo extends Fake implements SettingsRepository {
   _FakeSettingsRepo({required this.token});
-  final String token;
+  String token;
 
   @override
   Future<String> loadBangumiToken() async => token;
@@ -23,6 +26,14 @@ class _FakeSettingsRepo extends Fake implements SettingsRepository {
 class _NullAccount extends CollectionAccount {
   @override
   Future<String?> build() async => null;
+}
+
+class _FixedAccount extends CollectionAccount {
+  _FixedAccount(this.username);
+  final String username;
+
+  @override
+  Future<String?> build() async => username;
 }
 
 void main() {
@@ -531,5 +542,610 @@ void main() {
     );
     expect(collectChip.selected, isTrue);
     expect(find.text('已看 14 / 14 话'), findsOneWidget);
+  });
+
+  test('收藏状态接口超时时，鉴权单集进度仍并行成功返回，且同一账号绝不重复请求公开收藏接口', () async {
+    final publicDio = Dio();
+    final authDio = Dio();
+    addTearDown(() {
+      publicDio.close(force: true);
+      authDio.close(force: true);
+    });
+
+    final publicPaths = <String>[];
+    final authPaths = <String>[];
+
+    publicDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          publicPaths.add(options.path);
+          if (options.path == '/v0/subjects/630160') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'id': 630160,
+                  'name': 'ダークサモナーとデキている',
+                  'name_cn': '黑暗召唤师在地下恋爱中',
+                  'eps': 12,
+                  'rating': {'score': 7.5, 'total': 500, 'rank': 1200},
+                },
+              ),
+            );
+            return;
+          }
+          if (options.path == '/v0/subjects/630160/characters' ||
+              options.path == '/v0/subjects/630160/subjects') {
+            handler.resolve(
+              Response<List<dynamic>>(requestOptions: options, data: const []),
+            );
+            return;
+          }
+          handler.reject(
+            DioException(
+              requestOptions: options,
+              type: DioExceptionType.receiveTimeout,
+            ),
+          );
+        },
+      ),
+    );
+
+    authDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          authPaths.add(options.path);
+          if (options.path == '/v0/me') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {'id': 1, 'username': 'sumiler'},
+              ),
+            );
+            return;
+          }
+          if (options.path == '/v0/users/sumiler/collections/630160') {
+            // 模拟 Bangumi 收藏状态接口超时
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.receiveTimeout,
+              ),
+            );
+            return;
+          }
+          if (options.path == '/v0/users/-/collections/630160/episodes') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'total': 2,
+                  'data': [
+                    {
+                      'type': BangumiEpisodeStatus.watched,
+                      'episode': {
+                        'id': 1751629,
+                        'subject_id': 630160,
+                        'type': 0,
+                        'sort': 1,
+                        'name': 'EP 1',
+                      },
+                    },
+                    {
+                      'type': BangumiEpisodeStatus.none,
+                      'episode': {
+                        'id': 1751630,
+                        'subject_id': 630160,
+                        'type': 0,
+                        'sort': 2,
+                        'name': 'EP 2',
+                      },
+                    },
+                  ],
+                },
+              ),
+            );
+            return;
+          }
+          handler.reject(DioException(requestOptions: options));
+        },
+      ),
+    );
+
+    final service = BangumiSubjectDetailService(
+      publicDio: publicDio,
+      authDio: authDio,
+      settingsRepo: _FakeSettingsRepo(token: 'pat_token'),
+    );
+
+    final bundle = await service.fetchBundle(
+      630160,
+      publicUsername: 'sumiler',
+      fallbackCollectionType: BangumiCollectionType.doing,
+    );
+
+    expect(bundle.subject.displayTitle, equals('黑暗召唤师在地下恋爱中'));
+    expect(bundle.subject.rating.score, equals(7.5));
+    expect(bundle.episodes, hasLength(2));
+    expect(bundle.watchedMainEpisodeCount, equals(1));
+    expect(bundle.episodesLoadFailed, isFalse);
+    expect(bundle.userStatus?.collectionType, equals(BangumiCollectionType.doing));
+
+    // 同一用户名不向 publicDio 重复发公开收藏查询，且无需回退公开 /v0/episodes
+    expect(publicPaths, isNot(contains('/v0/users/sumiler/collections/630160')));
+    expect(publicPaths, isNot(contains('/v0/episodes')));
+    expect(authPaths, contains('/v0/users/-/collections/630160/episodes'));
+  });
+
+  testWidgets('公开章节接口超时时不连坐丢弃番剧主体，展示评分/简介并在章节区显示重试提示条', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final publicDio = Dio();
+    final authDio = Dio();
+    addTearDown(() {
+      publicDio.close(force: true);
+      authDio.close(force: true);
+    });
+
+    publicDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/v0/subjects/630160') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'id': 630160,
+                  'name': 'ダークサモナーとデキている',
+                  'name_cn': '黑暗召唤师在地下恋爱中',
+                  'summary': '依然完整呈现的故事简介。',
+                  'eps': 12,
+                  'rating': {'score': 7.8, 'total': 400, 'rank': 999},
+                },
+              ),
+            );
+            return;
+          }
+          if (options.path == '/v0/episodes') {
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.receiveTimeout,
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<List<dynamic>>(requestOptions: options, data: const []),
+          );
+        },
+      ),
+    );
+
+    final service = BangumiSubjectDetailService(
+      publicDio: publicDio,
+      authDio: authDio,
+      settingsRepo: _FakeSettingsRepo(token: ''),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bangumiSubjectDetailServiceProvider.overrideWithValue(service),
+          collectionAccountProvider.overrideWith(_NullAccount.new),
+          localAnimeIndexProvider.overrideWith((_) => Stream.value(const {})),
+        ],
+        child: const MaterialApp(home: SubjectDetailPage(subjectId: 630160)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('7.8'), findsOneWidget);
+    expect(find.text('依然完整呈现的故事简介。'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('subject_episodes_error_banner')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('主体元数据加载失败时展示顶部错误提示条，点击重试后正常恢复', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final publicDio = Dio();
+    final authDio = Dio();
+    addTearDown(() {
+      publicDio.close(force: true);
+      authDio.close(force: true);
+    });
+
+    var attempt = 0;
+    publicDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/v0/subjects/630160') {
+            attempt++;
+            if (attempt == 1) {
+              handler.reject(
+                DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.receiveTimeout,
+                ),
+              );
+              return;
+            }
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'id': 630160,
+                  'name': 'Dark Summoner',
+                  'name_cn': '黑暗召唤师在地下恋爱中',
+                  'rating': {'score': 8.1, 'total': 500},
+                },
+              ),
+            );
+            return;
+          }
+          if (options.path == '/v0/episodes') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {'total': 0, 'data': const []},
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<List<dynamic>>(requestOptions: options, data: const []),
+          );
+        },
+      ),
+    );
+
+    final service = BangumiSubjectDetailService(
+      publicDio: publicDio,
+      authDio: authDio,
+      settingsRepo: _FakeSettingsRepo(token: ''),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bangumiSubjectDetailServiceProvider.overrideWithValue(service),
+          collectionAccountProvider.overrideWith(_NullAccount.new),
+          localAnimeIndexProvider.overrideWith((_) => Stream.value(const {})),
+        ],
+        child: const MaterialApp(home: SubjectDetailPage(subjectId: 630160)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('subject_detail_error_banner')),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('subject_detail_error_banner')),
+        matching: find.text('重试'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('subject_detail_error_banner')),
+      findsNothing,
+    );
+    expect(find.text('8.1'), findsOneWidget);
+  });
+
+  test('点亮单集仅精准失效当前所属分类（不触发 5 分类雪崩），切换分类仅失效旧+新共 2 个分类', () async {
+    final publicDio = Dio();
+    final authDio = Dio();
+    addTearDown(() {
+      publicDio.close(force: true);
+      authDio.close(force: true);
+    });
+
+    publicDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/v0/subjects/294993') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {'id': 294993, 'name': 'JJK', 'eps': 2},
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<List<dynamic>>(requestOptions: options, data: const []),
+          );
+        },
+      ),
+    );
+    authDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.method == 'GET' && options.path == '/v0/me') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {'id': 1, 'username': 'tester'},
+              ),
+            );
+            return;
+          }
+          if (options.method == 'GET' &&
+              options.path == '/v0/users/tester/collections/294993') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {'type': BangumiCollectionType.doing, 'ep_status': 0},
+              ),
+            );
+            return;
+          }
+          if (options.method == 'GET' &&
+              options.path == '/v0/users/-/collections/294993/episodes') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'total': 1,
+                  'data': [
+                    {
+                      'type': BangumiEpisodeStatus.none,
+                      'episode': {
+                        'id': 9001,
+                        'subject_id': 294993,
+                        'type': 0,
+                        'sort': 1,
+                        'name': 'EP1',
+                      },
+                    },
+                  ],
+                },
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<void>(requestOptions: options, statusCode: 204),
+          );
+        },
+      ),
+    );
+
+    final builds = <int, int>{};
+    final service = BangumiSubjectDetailService(
+      publicDio: publicDio,
+      authDio: authDio,
+      settingsRepo: _FakeSettingsRepo(token: 'pat_tok'),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        bangumiSubjectDetailServiceProvider.overrideWithValue(service),
+        collectionAccountProvider.overrideWith(() => _FixedAccount('tester')),
+        for (final type in BangumiCollectionType.allTypes)
+          collectionsProvider(type).overrideWith((_) {
+            builds[type] = (builds[type] ?? 0) + 1;
+            return const <AnimeCollection>[];
+          }),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // 监听三个分类与详情页
+    final subs = [
+      for (final type in [
+        BangumiCollectionType.doing,
+        BangumiCollectionType.collect,
+        BangumiCollectionType.wish,
+      ])
+        container.listen(collectionsProvider(type), (_, _) {}),
+      container.listen(subjectDetailProvider(294993), (_, _) {}),
+    ];
+    addTearDown(() {
+      for (final s in subs) {
+        s.close();
+      }
+    });
+
+    await container.read(subjectDetailProvider(294993).future);
+    for (final type in [
+      BangumiCollectionType.doing,
+      BangumiCollectionType.collect,
+      BangumiCollectionType.wish,
+    ]) {
+      await container.read(collectionsProvider(type).future);
+    }
+    expect(builds[BangumiCollectionType.doing], equals(1));
+    expect(builds[BangumiCollectionType.collect], equals(1));
+    expect(builds[BangumiCollectionType.wish], equals(1));
+
+    // 点亮单集（分类保持 doing 不变）-> 仅 doing 重建，collect/wish 不受影响
+    await container
+        .read(subjectDetailProvider(294993).notifier)
+        .updateSingleEpisode(9001, BangumiEpisodeStatus.watched);
+    await container.read(collectionsProvider(BangumiCollectionType.doing).future);
+    expect(builds[BangumiCollectionType.doing], equals(2));
+    expect(builds[BangumiCollectionType.collect], equals(1));
+    expect(builds[BangumiCollectionType.wish], equals(1));
+
+    // 切换分类 doing -> collect -> 仅 doing 与 collect 重建，wish 仍不受影响
+    await container
+        .read(subjectDetailProvider(294993).notifier)
+        .changeCollectionStatus(collectionType: BangumiCollectionType.collect);
+    await container.read(collectionsProvider(BangumiCollectionType.doing).future);
+    await container.read(collectionsProvider(BangumiCollectionType.collect).future);
+    expect(builds[BangumiCollectionType.doing], equals(3));
+    expect(builds[BangumiCollectionType.collect], equals(2));
+    expect(builds[BangumiCollectionType.wish], equals(1));
+  });
+
+  test('BangumiAuthUsernameCache 合并并发 /v0/me 请求，并在令牌变更后自动刷新', () async {
+    final authDio = Dio();
+    addTearDown(() => authDio.close(force: true));
+
+    var meCalls = 0;
+    final gate = Completer<void>();
+    authDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          meCalls++;
+          if (meCalls == 1) {
+            await gate.future;
+          }
+          handler.resolve(
+            Response<Map<String, dynamic>>(
+              requestOptions: options,
+              data: {'id': meCalls, 'username': 'user_$meCalls'},
+            ),
+          );
+        },
+      ),
+    );
+
+    final settings = _FakeSettingsRepo(token: 'token_A');
+    final cache = BangumiAuthUsernameCache(
+      bangumiApi: BangumiApiService(authDio),
+      settingsRepo: settings,
+    );
+
+    final f1 = cache.resolve();
+    final f2 = cache.resolve();
+    final f3 = cache.resolve();
+    gate.complete();
+
+    expect(await Future.wait([f1, f2, f3]), equals(['user_1', 'user_1', 'user_1']));
+    expect(meCalls, equals(1));
+
+    // 同令牌再次读取直接命中缓存
+    expect(await cache.resolve(), equals('user_1'));
+    expect(meCalls, equals(1));
+
+    // 更换令牌后自动重查
+    settings.token = 'token_B';
+    expect(await cache.resolve(), equals('user_2'));
+    expect(meCalls, equals(2));
+  });
+
+  test('详情页内存缓存保活避免反复冷拉；加载中销毁时自动取消在途 CancelToken', () async {
+    final publicDio = Dio();
+    final authDio = Dio();
+    addTearDown(() {
+      publicDio.close(force: true);
+      authDio.close(force: true);
+    });
+
+    var subjectCalls = 0;
+    CancelToken? capturedCancelToken;
+    var holdFirst = false;
+    final holdGate = Completer<void>();
+
+    publicDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          if (options.path == '/v0/subjects/777') {
+            subjectCalls++;
+            capturedCancelToken = options.cancelToken;
+            if (holdFirst) {
+              await holdGate.future;
+              if (options.cancelToken?.isCancelled ?? false) {
+                handler.reject(
+                  DioException.requestCancelled(
+                    requestOptions: options,
+                    reason: 'cancelled',
+                  ),
+                );
+                return;
+              }
+            }
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {'id': 777, 'name': 'Cached Anime'},
+              ),
+            );
+            return;
+          }
+          if (options.path == '/v0/episodes') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {'total': 0, 'data': const []},
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<List<dynamic>>(requestOptions: options, data: const []),
+          );
+        },
+      ),
+    );
+
+    final service = BangumiSubjectDetailService(
+      publicDio: publicDio,
+      authDio: authDio,
+      settingsRepo: _FakeSettingsRepo(token: ''),
+    );
+
+    // 1. 短时保活：关闭监听后重新监听直接复用缓存（subjectCalls 保持 1）
+    final container = ProviderContainer(
+      overrides: [
+        bangumiSubjectDetailServiceProvider.overrideWithValue(service),
+        subjectDetailCacheTtlProvider.overrideWithValue(
+          const Duration(seconds: 30),
+        ),
+        collectionAccountProvider.overrideWith(_NullAccount.new),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub1 = container.listen(subjectDetailProvider(777), (_, _) {});
+    await container.read(subjectDetailProvider(777).future);
+    expect(subjectCalls, equals(1));
+    sub1.close();
+
+    final sub2 = container.listen(subjectDetailProvider(777), (_, _) {});
+    await container.read(subjectDetailProvider(777).future);
+    expect(subjectCalls, equals(1));
+    sub2.close();
+
+    // 2. 加载中尚未拿到数据时退出 -> 立即取消在途请求
+    holdFirst = true;
+    final container2 = ProviderContainer(
+      overrides: [
+        bangumiSubjectDetailServiceProvider.overrideWithValue(service),
+        subjectDetailCacheTtlProvider.overrideWithValue(
+          const Duration(seconds: 30),
+        ),
+        collectionAccountProvider.overrideWith(_NullAccount.new),
+      ],
+    );
+    addTearDown(container2.dispose);
+
+    final subLoading = container2.listen(subjectDetailProvider(777), (_, _) {});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(capturedCancelToken, isNotNull);
+    expect(capturedCancelToken!.isCancelled, isFalse);
+
+    subLoading.close();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(capturedCancelToken!.isCancelled, isTrue);
+    holdGate.complete();
   });
 }

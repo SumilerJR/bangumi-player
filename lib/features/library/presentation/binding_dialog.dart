@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
+import '../../../core/utils/external_url_launcher.dart';
 import '../../bangumi/domain/bangumi_models.dart';
 import '../data/library_repository.dart';
 import '../domain/episode_match.dart';
@@ -102,6 +103,15 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
     final groups = await _repo.inspect(_path.text);
     if (mounted) await _setGroups(groups);
   });
+
+  Future<void> _browseDirectory() async {
+    final picked = await ExternalUrlLauncher.pickLocalDirectory(
+      prompt: '选择要关联到当前作品的番剧文件夹',
+    );
+    if (!mounted || picked == null) return;
+    _path.text = picked;
+    await _inspect();
+  }
 
   Future<void> _setGroups(List<VideoGroup> groups) async {
     // 优先展示有正片编号的文件组，避免第一个结果是附带的 OP、ED。
@@ -265,9 +275,22 @@ class _BindingDialogState extends ConsumerState<_BindingDialog> {
                             decoration: InputDecoration(
                               labelText: '拖入文件夹或输入绝对路径',
                               border: const OutlineInputBorder(),
-                              suffixIcon: TextButton(
-                                onPressed: busy ? null : _inspect,
-                                child: const Text('扫描'),
+                              suffixIcon: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: '浏览文件夹',
+                                    onPressed: busy ? null : _browseDirectory,
+                                    icon: const Icon(
+                                      Icons.folder_open_rounded,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: busy ? null : _inspect,
+                                    child: const Text('扫描'),
+                                  ),
+                                ],
                               ),
                             ),
                           ),

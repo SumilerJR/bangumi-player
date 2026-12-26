@@ -16,9 +16,36 @@ class VideoGroup {
     r'(?:^|[\s._\-\[【(])(?:NC)?(?:OP|ED|PV|SP|OVA|OAD|CM|MENU|TRAILER|EXTRAS?)\d*(?:$|[\s._\-\]】)])|特典|预告',
     caseSensitive: false,
   );
+  static final _extrasDirName = RegExp(
+    r'^(?:sps?|extras?|bonus|specials?|menus?|pv|cm|ncop|nced|特典|附赠)$',
+    caseSensitive: false,
+  );
   static final _range = RegExp(
     r'(?:^|[\s\[【]|[Ee])\d{1,3}\s*[-~+&]\s*(?:[Ee])?\d{1,3}(?:$|[\s\]】])',
   );
+
+  /// 判断文件名是否命中特典（NCOP/NCED/SP/OVA/PV 等）或合并集区间（如 01-02）。
+  static bool isExtraOrRangeFileName(String fileName) {
+    final base = p.basenameWithoutExtension(fileName);
+    return _extra.hasMatch(base) || _range.hasMatch(base);
+  }
+
+  /// 判断视频文件是否属于 BDRip 附带的特典 / OP / ED（位于 `SPs/` 等特典子目录或文件名命中特典标记）。
+  static bool isExtraMediaPath(String filePath) {
+    final dirName = p.basename(p.dirname(filePath)).trim();
+    if (_extrasDirName.hasMatch(dirName)) return true;
+    final base = p.basenameWithoutExtension(filePath);
+    return _extra.hasMatch(base);
+  }
+
+  /// 当前分组内是否至少包含一个可走自动正片匹配的常规剧集文件（非特典、非合并集且有有效集号）。
+  bool get hasAutoMatchableFile => files.any((f) {
+    final num = f.parsedEpisode;
+    return num != null &&
+        num.isFinite &&
+        num >= 0 &&
+        !isExtraOrRangeFileName(f.fileName);
+  });
   static final _season = RegExp(
     r'(?:^|[\s._\[【(-])S(?:eason\s*)?(\d{1,2})(?=E\d|\b|_)|第\s*([一二三四五六七八九十\d]+)\s*季',
     caseSensitive: false,

@@ -28,6 +28,13 @@ BangumiEpisode _ep(int n) => BangumiEpisode(
 
 class _Catalog extends Fake implements BangumiApiService {
   int calls = 0;
+  int searchCalls = 0;
+  @override
+  Future<List<BangumiSubject>> searchAnime(String input) async {
+    searchCalls++;
+    return [_subject];
+  }
+
   @override
   Future<List<BangumiEpisode>> getMainEpisodes(int subjectId) async {
     calls++;
@@ -338,5 +345,108 @@ void main() {
     expect(media.bgmEpisodeId, 2001);
     expect(media.matchSource, 'manual');
     expect(await db.select(db.folderBindings).get(), isEmpty);
+  });
+
+  test('pruneMissingFiles 自动清理已删除的孤立或目录视频记录，但不误删未挂载外接卷', () async {
+    final existingFile = await add('保留.mp4');
+    final deletedFile = await add('OVA.mp4');
+
+    await db.into(db.localMediaFiles).insert(
+          LocalMediaFilesCompanion.insert(
+            filePath: existingFile.path,
+            fileName: '保留.mp4',
+            fileSize: 12,
+            fileHash16mb: 'h1',
+          ),
+        );
+    await db.into(db.localMediaFiles).insert(
+          LocalMediaFilesCompanion.insert(
+            filePath: deletedFile.path,
+            fileName: 'OVA.mp4',
+            fileSize: 12,
+            fileHash16mb: 'h2',
+          ),
+        );
+    await db.into(db.localMediaFiles).insert(
+          LocalMediaFilesCompanion.insert(
+            filePath: '/Volumes/__unmounted_test_disk_999__/EP01.mkv',
+            fileName: 'EP01.mkv',
+            fileSize: 12,
+            fileHash16mb: 'h3',
+          ),
+        );
+
+    await deletedFile.delete();
+    final pruned = await repo.pruneMissingFiles();
+    expect(pruned, 1);
+
+    final remaining = await db.select(db.localMediaFiles).get();
+    expect(
+      remaining.map((f) => f.fileName).toList(),
+      unorderedEquals(['保留.mp4', 'EP01.mkv']),
+    );
+  });
+
+  test('autoScrapePending 静默自动保存可明确匹配的作品集数，跳过 OVA.mp4 与 SPs/NCOP 且不发多余检索请求',
+      () async {
+    await add('动画 [01].mp4');
+    await add('OVA.mp4');
+    await add('SPs/[Group] Jujutsu Kaisen [NCOP01_EP01-02].mkv');
+    await add('SPs/[Group] Jujutsu Kaisen [Juju Sanpo 03].mkv');
+    final folder = await repo.addFolder(root.path);
+    await repo.scanFolder(folder);
+
+    final summary = await repo.autoScrapePending();
+    expect(summary.matchedFiles, 1);
+    expect(summary.matchedGroups, 1);
+    expect(summary.remainingFiles, 3);
+    // 仅对「动画 [01].mp4」发起 1 次检索，绝不对 OVA / NCOP / SPs 发无效请求
+    expect(api.searchCalls, 1);
+
+    final snap = await repo.loadSnapshot();
+    expect(snap.animeGroups.single.episodes.single.fileName, '动画 [01].mp4');
+    expect(
+      snap.unmatchedFiles.every((f) => VideoGroup.isExtraMediaPath(f.filePath)),
+      isTrue,
+    );
+  });
+
+  test('bindSingleFileToEpisode 与 unbindSingleFile 支持单文件精准绑定与解绑并保留播放进度',
+      () async {
+    final ova = await add('OVA.mp4');
+    await db.into(db.localMediaFiles).insert(
+          LocalMediaFilesCompanion.insert(
+            filePath: ova.path,
+            fileName: 'OVA.mp4',
+            fileSize: await ova.length(),
+            fileHash16mb: 'old_hash',
+            lastPositionMs: const Value(42000),
+          ),
+        );
+    const sp1 = BangumiEpisode(
+      id: 2001,
+      subjectId: 111,
+      type: 1,
+      sort: 1,
+      name: 'SP 1',
+    );
+
+    await repo.bindSingleFileToEpisode(
+      filePath: ova.path,
+      subject: _subject,
+      episode: sp1,
+    );
+    var row = await db.select(db.localMediaFiles).getSingle();
+    expect(row.bgmSubjectId, 111);
+    expect(row.bgmEpisodeId, 2001);
+    expect(row.matchSource, 'manual');
+    expect(row.lastPositionMs, 42000);
+    expect(await db.select(db.folderBindings).get(), isEmpty);
+
+    await repo.unbindSingleFile(ova.path);
+    row = await db.select(db.localMediaFiles).getSingle();
+    expect(row.bgmSubjectId, isNull);
+    expect(row.bgmEpisodeId, isNull);
+    expect(row.lastPositionMs, 42000);
   });
 }

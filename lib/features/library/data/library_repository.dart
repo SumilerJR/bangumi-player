@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../core/constants/app_constants.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/file_hash_util.dart';
 import '../../../core/utils/episode_parser.dart';
@@ -11,6 +12,19 @@ import '../../bangumi/data/bangumi_api_service.dart';
 import '../../bangumi/domain/bangumi_models.dart';
 import '../domain/episode_match.dart';
 import 'library_scanner.dart';
+
+/// 静默自动刮削执行摘要。
+class AutoScrapeSummary {
+  const AutoScrapeSummary({
+    required this.matchedFiles,
+    required this.matchedGroups,
+    required this.remainingFiles,
+  });
+
+  final int matchedFiles;
+  final int matchedGroups;
+  final int remainingFiles;
+}
 
 class LibraryAnimeGroup {
   const LibraryAnimeGroup({required this.subject, required this.episodes});
@@ -197,12 +211,52 @@ class LibraryRepository {
           ))
           .getSingleOrNull();
 
-  /// 普通扫描只登记视频。仅复用已经确认的目录规则，不再请求弹弹play判定番剧。
+  /// 判断某文件路径所在卷/磁盘根目录当前是否已挂载（避免外接硬盘暂时拔出时误删库内记录）。
+  static bool _isStorageVolumeAvailable(String filePath) {
+    final normalized = p.normalize(filePath);
+    if (normalized.startsWith('/Volumes/')) {
+      final parts = normalized.split('/');
+      if (parts.length >= 3 && parts[2].isNotEmpty) {
+        return Directory('/Volumes/${parts[2]}').existsSync();
+      }
+    }
+    final root = p.rootPrefix(normalized);
+    if (root.isNotEmpty && root != '/') {
+      return Directory(root).existsSync();
+    }
+    return true;
+  }
+
+  /// 清理磁盘上已被删除的失效视频记录（含未挂载到目录的孤立单文件，如直接拖播后被删掉的 `OVA.mp4`）；
+  /// 若文件位于当前未挂载的外接移动硬盘（`/Volumes/<卷名>` 不存在），则安全保留记录不误删。
+  Future<int> pruneMissingFiles({int? onlyFolderId}) async {
+    final query = _db.select(_db.localMediaFiles);
+    if (onlyFolderId != null) {
+      query.where((t) => t.folderId.equals(onlyFolderId));
+    }
+    final rows = await query.get();
+    final staleIds = <int>[];
+    for (final row in rows) {
+      if (!_isStorageVolumeAvailable(row.filePath)) continue;
+      if (!File(row.filePath).existsSync()) {
+        staleIds.add(row.id);
+      }
+    }
+    if (staleIds.isEmpty) return 0;
+    return (_db.delete(_db.localMediaFiles)
+          ..where((t) => t.id.isIn(staleIds)))
+        .go();
+  }
+
+  /// 普通扫描只登记视频、清理当前目录下已删除文件，并复用已经确认的目录规则，不主动弹框或瞎猜新番。
   Future<int> scanFolder(
     LibraryFolder folder, {
     void Function(String)? onProgress,
   }) async {
     onProgress?.call('正在扫描 ${folder.name}…');
+    if (Directory(folder.path).existsSync()) {
+      await pruneMissingFiles(onlyFolderId: folder.id);
+    }
     final files = await LibraryScanner.scanDirectory(folder.path);
     final pending = <ScannedVideoFile>[];
     var count = 0;
@@ -424,6 +478,184 @@ class LibraryRepository {
       }
       return matches.length;
     });
+  }
+
+  static String _normTitle(String raw) => raw
+      .replaceAll(RegExp(r'[\s:：·･\-—~～!！?？《》「」()（）]+'), '')
+      .toLowerCase();
+
+  /// 对当前所有未关联的视频组执行无弹窗静默自动刮削：
+  /// 仅对有可靠番名与集号的组请求 Bangumi 公开检索并按保守规则自动落库，
+  /// 无法自动确定的文件（如无集号 OVA、特典、歧义文件名）安静留在未关联列表供手动绑定。
+  Future<AutoScrapeSummary> autoScrapePending({
+    void Function(String)? onProgress,
+  }) async {
+    final snapshot = await loadSnapshot();
+    final groups = snapshot.pending;
+    var matchedFiles = 0;
+    var matchedGroups = 0;
+
+    for (final group in groups) {
+      final keyword = group.keyword.trim();
+      if (keyword.length < 2 || !group.hasAutoMatchableFile) continue;
+
+      onProgress?.call('正在静默匹配 $keyword…');
+      try {
+        final candidates = await catalog.searchAnime(keyword);
+        if (candidates.isEmpty) continue;
+
+        final normQuery = _normTitle(keyword);
+        BangumiSubject? chosen;
+        for (final item in candidates) {
+          if (_normTitle(item.displayTitle) == normQuery ||
+              _normTitle(item.name) == normQuery) {
+            chosen = item;
+            break;
+          }
+        }
+        chosen ??= candidates.first;
+
+        final episodes = await catalog.getMainEpisodes(chosen.id);
+        if (episodes.isEmpty) continue;
+
+        final previewMatches = group
+            .preview(episodes, 0)
+            .where((m) => m.episode != null)
+            .toList();
+        if (previewMatches.isEmpty) continue;
+
+        final saved = await confirm(group, chosen, episodes, 0);
+        if (saved > 0) {
+          matchedFiles += saved;
+          matchedGroups += 1;
+        }
+      } catch (_) {
+        // 单组检索失败或存在冲突规则时跳过，不阻塞其余视频组。
+      }
+    }
+
+    final after = await loadSnapshot();
+    return AutoScrapeSummary(
+      matchedFiles: matchedFiles,
+      matchedGroups: matchedGroups,
+      remainingFiles: after.unmatchedFiles.length,
+    );
+  }
+
+  /// 手动将单个本地视频文件精准绑定到指定 Bangumi 条目的指定剧集（支持正片与 SP）：
+  /// - 保留既有播放进度与弹幕绑定；
+  /// - 标记 `matchSource = 'manual'` 且不写入目录级自动规则，避免锁死公共目录；
+  /// - 允许重新改绑已关联过的文件。
+  Future<void> bindSingleFileToEpisode({
+    required String filePath,
+    required BangumiSubject subject,
+    required BangumiEpisode episode,
+  }) async {
+    final normalizedPath = p.normalize(filePath.trim());
+    if (subject.id <= 0 ||
+        episode.id <= 0 ||
+        episode.subjectId != subject.id) {
+      throw StateError('所选剧集与作品不一致');
+    }
+    final ext = p.extension(normalizedPath).toLowerCase();
+    if (!AppConstants.supportedVideoExtensions.contains(ext)) {
+      throw const FormatException('请选择受支持的视频文件格式');
+    }
+    final diskFile = File(normalizedPath);
+    if (!diskFile.existsSync()) {
+      throw const FormatException('所选本地视频文件不存在');
+    }
+    final fileSize = await diskFile.length();
+    final fileName = p.basename(normalizedPath);
+    final existing = await _lookup(normalizedPath);
+    final hash = (existing != null && existing.fileSize == fileSize)
+        ? existing.fileHash16mb
+        : await FileHashUtil.computeFirst16MbMd5(normalizedPath);
+
+    await _db.transaction(() async {
+      final metadata = AnimeSubjectsCompanion.insert(
+        bgmSubjectId: Value(subject.id),
+        title: subject.name,
+        titleCn: Value(subject.nameCn),
+        coverUrl: Value(subject.coverUrl),
+        totalEpisodes: Value(subject.totalEpisodes),
+        updatedAt: Value(DateTime.now()),
+      );
+      await _db
+          .into(_db.animeSubjects)
+          .insert(
+            metadata,
+            onConflict: DoUpdate(
+              (_) => metadata,
+              target: [_db.animeSubjects.bgmSubjectId],
+            ),
+          );
+
+      final dir = p.dirname(normalizedPath);
+      final roots = await _db.select(_db.libraryFolders).get();
+      roots.sort((a, b) => b.path.length.compareTo(a.path.length));
+      final matchedFolder = roots
+          .where((f) => p.equals(f.path, dir) || p.isWithin(f.path, dir))
+          .firstOrNull;
+
+      if (existing == null) {
+        await _db.into(_db.localMediaFiles).insert(
+              LocalMediaFilesCompanion.insert(
+                folderId: Value(matchedFolder?.id),
+                filePath: normalizedPath,
+                fileName: fileName,
+                fileSize: fileSize,
+                fileHash16mb: hash,
+                bgmSubjectId: Value(subject.id),
+                bgmEpisodeId: Value(episode.id),
+                episodeSort: Value(episode.sort),
+                matchSource: const Value('manual'),
+              ),
+            );
+      } else {
+        await (_db.update(_db.localMediaFiles)
+              ..where((t) => t.id.equals(existing.id)))
+            .write(
+          LocalMediaFilesCompanion(
+            folderId: existing.folderId == null && matchedFolder != null
+                ? Value(matchedFolder.id)
+                : const Value.absent(),
+            fileSize: Value(fileSize),
+            fileHash16mb: Value(hash),
+            bgmSubjectId: Value(subject.id),
+            bgmEpisodeId: Value(episode.id),
+            episodeSort: Value(episode.sort),
+            matchSource: const Value('manual'),
+          ),
+        );
+      }
+    });
+  }
+
+  /// 解除单个本地视频文件的 Bangumi 条目关联（保留本地续播进度与弹幕映射）。
+  Future<void> unbindSingleFile(String filePath) async {
+    final normalizedPath = p.normalize(filePath.trim());
+    await (_db.update(_db.localMediaFiles)
+          ..where((t) => t.filePath.equals(normalizedPath)))
+        .write(
+      const LocalMediaFilesCompanion(
+        bgmSubjectId: Value(null),
+        bgmEpisodeId: Value(null),
+        matchSource: Value('auto'),
+      ),
+    );
+  }
+
+  /// 重置单个本地视频文件的续播进度（用于「从头播放」）。
+  Future<void> resetFileProgress(String filePath) async {
+    final normalizedPath = p.normalize(filePath.trim());
+    await (_db.update(_db.localMediaFiles)
+          ..where((t) => t.filePath.equals(normalizedPath)))
+        .write(
+      const LocalMediaFilesCompanion(
+        lastPositionMs: Value(0),
+      ),
+    );
   }
 }
 

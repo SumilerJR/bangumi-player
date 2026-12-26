@@ -10,8 +10,12 @@ import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/network/bangumi_image_cache.dart';
 import '../../../core/utils/external_url_launcher.dart';
+import '../../library/data/library_repository.dart';
 import '../../library/data/local_anime_index.dart';
 import '../../library/presentation/binding_dialog.dart';
+import '../../library/presentation/file_episode_binding_dialogs.dart';
+import '../../library/presentation/library_controller.dart';
+import '../../library/presentation/local_episode_tile.dart';
 import '../../player/presentation/player_controller.dart';
 import '../data/bangumi_collection_service.dart';
 import '../data/bangumi_comments_repository.dart';
@@ -20,21 +24,26 @@ import '../domain/bangumi_comment_models.dart';
 import '../domain/bangumi_models.dart';
 import '../domain/bangumi_subject_detail.dart';
 import 'bangumi_comment_widgets.dart';
+import 'subject_episode_list_view.dart';
+
+export 'subject_episode_list_view.dart' show SubjectEpisodeViewMode;
 
 /// 番剧完整详情视图：
-/// 以 Bangumi (`bgm.tv/subject/{id}`) 全维度资讯与章节「点格子」进度管理为主交互，
-/// 本地已入库视频仅作为单集格子上的附带就绪标识与顺手播放入口。
+/// 统一承载 Bangumi (`bgm.tv/subject/{id}`) 资讯、章节「点格子」与本地视频播放管理，
+/// 章节区支持在「格子视图」与「本地文件详单视图（整行背景进度条）」之间无缝切换。
 class SubjectDetailPage extends ConsumerStatefulWidget {
   const SubjectDetailPage({
     super.key,
     required this.subjectId,
     this.initialItem,
     this.initialCollectionType,
+    this.initialEpisodeViewMode = SubjectEpisodeViewMode.grid,
   });
 
   final int subjectId;
   final AnimeCollection? initialItem;
   final int? initialCollectionType;
+  final SubjectEpisodeViewMode initialEpisodeViewMode;
 
   @override
   ConsumerState<SubjectDetailPage> createState() => _SubjectDetailPageState();
@@ -55,6 +64,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
   bool _showAllInfobox = false;
   bool _isMutatingProgress = false;
   _CommunityTab _communityTab = _CommunityTab.comments;
+  late SubjectEpisodeViewMode _episodeViewMode = widget.initialEpisodeViewMode;
 
   static const List<int> _collectionTypes = [
     BangumiCollectionType.wish,
@@ -63,13 +73,6 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     BangumiCollectionType.onHold,
     BangumiCollectionType.dropped,
   ];
-
-  String _formatMs(int ms) {
-    final totalSec = ms ~/ 1000;
-    final m = (totalSec ~/ 60).toString().padLeft(2, '0');
-    final s = (totalSec % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
 
   /// 为某个 Bangumi 章节匹配本地已关联的视频文件（优先精准匹配 `bgmEpisodeId`，其次本篇集号 `episodeSort`）。
   LocalMediaFile? _matchLocalFileForEpisode(
@@ -112,6 +115,42 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       return;
     }
     await GoRouter.of(context).push('/player', extra: file.filePath);
+  }
+
+  Future<void> _restartLocalFile(LocalMediaFile file) async {
+    await ref.read(libraryRepositoryProvider).resetFileProgress(file.filePath);
+    if (ref.read(libraryControllerProvider.exists)) {
+      await ref.read(libraryControllerProvider.notifier).reload();
+    }
+    if (!mounted) return;
+    await _playLocalFile(file);
+  }
+
+  Future<void> _unbindLocalFile(LocalMediaFile file) async {
+    await ref.read(libraryRepositoryProvider).unbindSingleFile(file.filePath);
+    if (ref.read(libraryControllerProvider.exists)) {
+      await ref.read(libraryControllerProvider.notifier).reload();
+    }
+    if (mounted) {
+      BangumiToast.show(
+        context,
+        '已解除本集本地视频绑定',
+        type: BangumiToastType.info,
+      );
+    }
+  }
+
+  Future<void> _toggleEpisodeWatched(BangumiDetailedEpisode episode) async {
+    if (episode.id <= 0) return;
+    final nextStatus = episode.userStatus == BangumiEpisodeStatus.watched
+        ? BangumiEpisodeStatus.none
+        : BangumiEpisodeStatus.watched;
+    await _runMutation(
+      (ctrl) => ctrl.updateSingleEpisode(episode.id, nextStatus),
+      successToast: nextStatus == BangumiEpisodeStatus.watched
+          ? '已点亮 EP ${episode.formattedSort} 为「看过」'
+          : '已撤销 EP ${episode.formattedSort} 的观看记录',
+    );
   }
 
   void _promptConfigureToken() {
@@ -453,69 +492,227 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                     ),
                   ],
 
-                  // 2. 附带项：若本地存在该集视频文件，展示轻量本地播放入口
-                  if (localFile != null) ...[
+                  // 2. 本地视频绑定与快捷播放（支持直接为当前集绑定/更换/解绑单个本地文件）
+                  if (episode.id > 0 || localFile != null) ...[
                     const SizedBox(height: 16),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: BangumiTheme.sakuraSoft,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: BangumiTheme.sakuraBorder),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.video_file_rounded,
-                              size: 20,
-                              color: BangumiTheme.primaryPink,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    localFile.lastPositionMs > 3000
-                                        ? '本地已就绪 · 继续播放 ${_formatMs(localFile.lastPositionMs)}'
-                                        : '本地已就绪',
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: BangumiTheme.onSakuraDark,
-                                    ),
+                    Builder(
+                      builder: (_) {
+                        final subjectTitle =
+                            bundle?.subject.displayTitle ??
+                            widget.initialItem?.title ??
+                            '番剧 #${widget.subjectId}';
+                        final bindSubject = BangumiSubject(
+                          id: widget.subjectId,
+                          name: bundle?.subject.name ??
+                              widget.initialItem?.originalTitle ??
+                              subjectTitle,
+                          nameCn: bundle?.subject.nameCn ??
+                              widget.initialItem?.title,
+                          coverUrl: bundle?.subject.coverUrl ??
+                              widget.initialItem?.coverUrl,
+                          date: bundle?.subject.date,
+                          totalEpisodes: bundle?.subject.totalEpisodes ??
+                              widget.initialItem?.total,
+                        );
+                        final bindEpisode = BangumiEpisode(
+                          id: episode.id,
+                          subjectId: widget.subjectId,
+                          type: episode.type,
+                          sort: episode.sort,
+                          name: episode.name,
+                          nameCn: episode.nameCn,
+                        );
+
+                        if (localFile != null) {
+                          final progress = LocalMediaProgress.of(localFile);
+                          final hasProgress =
+                              progress.ratio != null && progress.ratio! > 0;
+                          return Tooltip(
+                            message: localFile.filePath,
+                            waitDuration: const Duration(milliseconds: 500),
+                            child: Material(
+                              color: hasProgress
+                                  ? BangumiTheme.cardBg
+                                  : BangumiTheme.sakuraSoft,
+                              clipBehavior: Clip.antiAlias,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                side: BorderSide(
+                                  color: progress.isCompleted
+                                      ? const Color(0x66369E68)
+                                      : BangumiTheme.sakuraBorder,
+                                ),
+                              ),
+                              child: RowProgressFillBackdrop(
+                                ratio: progress.ratio,
+                                isCompleted: progress.isCompleted,
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    10,
+                                    12,
+                                    11,
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    localFile.fileName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        progress.isCompleted
+                                            ? Icons.check_circle_rounded
+                                            : Icons.video_file_rounded,
+                                        size: 20,
+                                        color: progress.isCompleted
+                                            ? const Color(0xFF2B8A57)
+                                            : BangumiTheme.primaryPink,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              progress.summaryLabel,
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: progress.isCompleted
+                                                    ? const Color(0xFF2B8A57)
+                                                    : BangumiTheme.onSakuraDark,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              localFile.fileName,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: Theme.of(
+                                                  ctx,
+                                                ).colorScheme.onSurfaceVariant,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (progress.hasStarted)
+                                        IconButton(
+                                          tooltip: '从头播放（重置进度）',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () {
+                                            Navigator.pop(ctx);
+                                            _restartLocalFile(localFile);
+                                          },
+                                          icon: const Icon(
+                                            Icons.replay_rounded,
+                                            size: 18,
+                                          ),
+                                        ),
+                                      if (episode.id > 0) ...[
+                                        IconButton(
+                                          tooltip: '更换本集绑定的本地文件',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () {
+                                            Navigator.pop(ctx);
+                                            showBindFileToEpisodeDialog(
+                                              context,
+                                              ref,
+                                              subject: bindSubject,
+                                              episode: bindEpisode,
+                                              currentFile: localFile,
+                                            );
+                                          },
+                                          icon: const Icon(
+                                            Icons.swap_horiz_rounded,
+                                            size: 18,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: '解除本集本地文件绑定',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () async {
+                                            Navigator.pop(ctx);
+                                            await _unbindLocalFile(localFile);
+                                          },
+                                          icon: const Icon(
+                                            Icons.link_off_rounded,
+                                            size: 18,
+                                          ),
+                                        ),
+                                      ],
+                                      const SizedBox(width: 4),
+                                      FilledButton.icon(
+                                        onPressed: () {
+                                          Navigator.pop(ctx);
+                                          _playLocalFile(localFile);
+                                        },
+                                        icon: const Icon(
+                                          Icons.play_arrow_rounded,
+                                          size: 18,
+                                        ),
+                                        label: const Text('播放本集'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+
+                        return DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFAF5F6),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: BangumiTheme.divider),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.video_file_outlined,
+                                  size: 19,
+                                  color: Theme.of(
+                                    ctx,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    '本集暂未关联本地视频',
                                     style: TextStyle(
-                                      fontSize: 11.5,
+                                      fontSize: 12.5,
                                       color: Theme.of(
                                         ctx,
                                       ).colorScheme.onSurfaceVariant,
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+                                FilledButton.tonalIcon(
+                                  style: FilledButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    showBindFileToEpisodeDialog(
+                                      context,
+                                      ref,
+                                      subject: bindSubject,
+                                      episode: bindEpisode,
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.link_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('绑定本地文件'),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 8),
-                            FilledButton.icon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                _playLocalFile(localFile);
-                              },
-                              icon: const Icon(
-                                Icons.play_arrow_rounded,
-                                size: 18,
-                              ),
-                              label: const Text('播放本集'),
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
                   ],
 
@@ -668,9 +865,20 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                 ? null
                 : () {
                     ref.invalidate(subjectDetailProvider(widget.subjectId));
-                    ref.invalidate(subjectCommentsProvider(widget.subjectId));
-                    ref.invalidate(subjectReviewsProvider(widget.subjectId));
-                    ref.invalidate(subjectTopicsProvider(widget.subjectId));
+                    switch (_communityTab) {
+                      case _CommunityTab.comments:
+                        ref.invalidate(
+                          subjectCommentsProvider(widget.subjectId),
+                        );
+                      case _CommunityTab.reviews:
+                        ref.invalidate(
+                          subjectReviewsProvider(widget.subjectId),
+                        );
+                      case _CommunityTab.topics:
+                        ref.invalidate(
+                          subjectTopicsProvider(widget.subjectId),
+                        );
+                    }
                   },
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -685,6 +893,16 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           36,
         ),
         children: [
+          if (detailAsync.hasError && !detailAsync.isLoading) ...[
+            _DetailErrorBanner(
+              key: const ValueKey('subject_detail_error_banner'),
+              message: 'Bangumi 番剧详情加载失败（网络波动或接口超时），当前仅展示本地或缓存信息。',
+              onRetry: () =>
+                  ref.invalidate(subjectDetailProvider(widget.subjectId)),
+            ),
+            const SizedBox(height: 14),
+          ],
+
           // ==================== 1. 顶部主视觉资讯与进度管理头卡 ====================
           _buildHeroCard(
             context: context,
@@ -1162,50 +1380,150 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     required BangumiSubject bindingSubject,
     required bool isLoading,
   }) {
+    final titleForBind = bundle?.subject.displayTitle ??
+        widget.initialItem?.title ??
+        '番剧 #${widget.subjectId}';
+
     return _SectionCard(
-      title: '章节进度',
-      icon: Icons.grid_view_rounded,
+      title: '章节进度与本地剧集',
+      icon: _episodeViewMode == SubjectEpisodeViewMode.grid
+          ? Icons.grid_view_rounded
+          : Icons.view_agenda_outlined,
       trailing: Wrap(
-        spacing: 10,
+        spacing: 12,
+        runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          const _LegendDot(
-            color: BangumiTheme.primaryPink,
-            label: '看过',
-            filled: true,
-          ),
-          const _LegendDot(
-            color: BangumiTheme.sakuraContainer,
-            label: '想看',
-            filled: true,
-          ),
-          if (localFiles.isNotEmpty)
-            const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.play_arrow_rounded,
-                  size: 14,
-                  color: BangumiTheme.primaryPink,
-                ),
-                SizedBox(width: 2),
-                Text(
-                  '本地有片源',
-                  style: TextStyle(fontSize: 11.5, color: Color(0xFF6E5B5F)),
-                ),
-              ],
+          if (_episodeViewMode == SubjectEpisodeViewMode.grid) ...[
+            const _LegendDot(
+              color: BangumiTheme.primaryPink,
+              label: '看过',
+              filled: true,
             ),
+            const _LegendDot(
+              color: BangumiTheme.sakuraContainer,
+              label: '想看',
+              filled: true,
+            ),
+            if (localFiles.isNotEmpty)
+              const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.play_arrow_rounded,
+                    size: 14,
+                    color: BangumiTheme.primaryPink,
+                  ),
+                  SizedBox(width: 2),
+                  Text(
+                    '本地有片源',
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF6E5B5F)),
+                  ),
+                ],
+              ),
+          ],
+          SegmentedButton<SubjectEpisodeViewMode>(
+            key: const ValueKey('episode_view_mode_toggle'),
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            segments: const [
+              ButtonSegment<SubjectEpisodeViewMode>(
+                value: SubjectEpisodeViewMode.grid,
+                icon: Icon(Icons.grid_view_rounded, size: 15),
+                label: Text('格子', style: TextStyle(fontSize: 12)),
+              ),
+              ButtonSegment<SubjectEpisodeViewMode>(
+                value: SubjectEpisodeViewMode.list,
+                icon: Icon(Icons.format_list_bulleted_rounded, size: 15),
+                label: Text('详单', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+            selected: {_episodeViewMode},
+            onSelectionChanged: (sel) =>
+                setState(() => _episodeViewMode = sel.first),
+          ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (mainEpisodes.isEmpty && extraEpisodes.isEmpty)
+          // 顶部智能续播与本地目录摘要条
+          SubjectLocalResumeBar(
+            mainEpisodes: mainEpisodes,
+            extraEpisodes: extraEpisodes,
+            localFiles: localFiles,
+            matchFile: (ep) => _matchLocalFileForEpisode(ep, localFiles),
+            onPlayFile: _playLocalFile,
+            onGoLibrary: () => GoRouter.of(context).go('/library'),
+            onBindFolder: () => showBindingDialog(
+              context,
+              ref,
+              subject: bindingSubject,
+            ),
+          ),
+          if (bundle != null &&
+              bundle.episodesLoadFailed &&
+              bundle.episodes.isEmpty) ...[
+            const SizedBox(height: 10),
+            _DetailErrorBanner(
+              key: const ValueKey('subject_episodes_error_banner'),
+              message: 'Bangumi 章节列表加载超时，当前仅显示本地/缓存进度。',
+              compact: true,
+              onRetry: () =>
+                  ref.invalidate(subjectDetailProvider(widget.subjectId)),
+            ),
+          ],
+          const SizedBox(height: 14),
+
+          if (mainEpisodes.isEmpty &&
+              extraEpisodes.isEmpty &&
+              localFiles.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: isLoading
                   ? const Center(child: LinearProgressIndicator())
                   : const Text('暂未获取到章节列表。'),
+            )
+          else if (_episodeViewMode == SubjectEpisodeViewMode.list)
+            SubjectEpisodeListView(
+              mainEpisodes: mainEpisodes,
+              extraEpisodes: extraEpisodes,
+              localFiles: localFiles,
+              canSyncBangumi: bundle != null,
+              matchFile: (ep) => _matchLocalFileForEpisode(ep, localFiles),
+              onPlayFile: _playLocalFile,
+              onRestartFile: _restartLocalFile,
+              onToggleWatched: _toggleEpisodeWatched,
+              onOpenEpisodeDialog: (ep, file) => _openEpisodeActionDialog(
+                episode: ep,
+                bundle: bundle,
+                localFile: file,
+              ),
+              onBindFileToEpisode: (ep, currentFile) =>
+                  showBindFileToEpisodeDialog(
+                context,
+                ref,
+                subject: bindingSubject,
+                episode: BangumiEpisode(
+                  id: ep.id,
+                  subjectId: widget.subjectId,
+                  type: ep.type,
+                  sort: ep.sort,
+                  name: ep.name,
+                  nameCn: ep.nameCn,
+                ),
+                currentFile: currentFile,
+              ),
+              onRebindSingleFile: (file) => showSingleFileBindDialog(
+                context,
+                ref,
+                file: file,
+                initialSubjectTitle: titleForBind,
+              ),
+              onUnbindLocalFile: _unbindLocalFile,
             )
           else ...[
             if (mainEpisodes.isNotEmpty)
@@ -1254,117 +1572,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
               ),
             ],
           ],
-
-          // 本地文件附带摘要条（不刷屏罗列文件名，仅说明本地就绪概况并提供快捷续播/关联入口）
-          const SizedBox(height: 16),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xFFFAF5F6),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: BangumiTheme.divider),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: localFiles.isEmpty
-                  ? Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          '本地暂未关联该番剧的视频文件',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            TextButton.icon(
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                              ),
-                              onPressed: () => GoRouter.of(context).go('/library'),
-                              icon: const Icon(
-                                Icons.folder_open_rounded,
-                                size: 16,
-                              ),
-                              label: const Text('去本地媒体库'),
-                            ),
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                              ),
-                              onPressed: () => showBindingDialog(
-                                context,
-                                ref,
-                                subject: bindingSubject,
-                              ),
-                              icon: const Icon(
-                                Icons.create_new_folder_outlined,
-                                size: 16,
-                              ),
-                              label: const Text('关联本地目录'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    )
-                  : _buildLinkedLocalSummaryRow(context, localFiles),
-            ),
-          ),
         ],
       ),
-    );
-  }
-
-  Widget _buildLinkedLocalSummaryRow(
-    BuildContext context,
-    List<LocalMediaFile> localFiles,
-  ) {
-    // 挑出最近播放过（或第一集）的本地文件供一键续播
-    LocalMediaFile target = localFiles.first;
-    for (final f in localFiles) {
-      if ((f.lastPlayedAt != null &&
-              (target.lastPlayedAt == null ||
-                  f.lastPlayedAt!.isAfter(target.lastPlayedAt!))) ||
-          (target.lastPositionMs <= 3000 && f.lastPositionMs > 3000)) {
-        target = f;
-      }
-    }
-    final epNum = target.episodeSort;
-    final epLabel = (epNum != null && epNum.isFinite && epNum > 0)
-        ? '第 ${epNum == epNum.truncateToDouble() ? epNum.toInt() : epNum} 话'
-        : target.fileName;
-    final resumeLabel = target.lastPositionMs > 3000
-        ? '$epLabel · 继续播放 ${_formatMs(target.lastPositionMs)}'
-        : '播放 $epLabel';
-
-    return Row(
-      children: [
-        const Icon(
-          Icons.check_circle_rounded,
-          size: 18,
-          color: BangumiTheme.primaryPink,
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            '本地已关联 ${localFiles.length} 集片源（带 ▶ 角标的章节点击即可点格子或播放）',
-            style: const TextStyle(fontSize: 12.5),
-          ),
-        ),
-        const SizedBox(width: 8),
-        FilledButton.tonalIcon(
-          style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-          onPressed: () => _playLocalFile(target),
-          icon: const Icon(Icons.play_arrow_rounded, size: 17),
-          label: Text(resumeLabel, style: const TextStyle(fontSize: 12)),
-        ),
-      ],
     );
   }
 
@@ -2601,6 +2810,65 @@ class _ManualProgressDialogState extends State<_ManualProgressDialog> {
   }
 }
 
+class _DetailErrorBanner extends StatelessWidget {
+  const _DetailErrorBanner({
+    super.key,
+    required this.message,
+    required this.onRetry,
+    this.compact = false,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: BangumiTheme.sakuraSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: BangumiTheme.sakuraBorder),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 12 : 16,
+          vertical: compact ? 8 : 10,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.cloud_off_rounded,
+              size: compact ? 16 : 18,
+              color: BangumiTheme.primaryPink,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(
+                  fontSize: compact ? 12.5 : 13,
+                  color: BangumiTheme.onSakuraDark,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            TextButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 15),
+              label: const Text('重试'),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _SectionCard extends StatelessWidget {
   const _SectionCard({
     required this.title,
@@ -2682,7 +2950,8 @@ class _LegendDot extends StatelessWidget {
   }
 }
 
-/// 单个 Bangumi 章节「点格子」按钮：右下角以精致小播放三角标识该集在本地已存在片源。
+/// 单个 Bangumi 章节「点格子」按钮：右下角以精致小播放三角标识该集在本地已存在片源，
+/// 底部附带本地播放进度微条。
 class _EpisodeGridCell extends StatelessWidget {
   const _EpisodeGridCell({
     required this.episode,
@@ -2698,6 +2967,8 @@ class _EpisodeGridCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = episode.userStatus;
     final hasLocal = localFile != null;
+    final progress = hasLocal ? LocalMediaProgress.of(localFile!) : null;
+    final progressRatio = progress?.ratio;
 
     final (Color bg, Color fg, Color border) = switch (status) {
       BangumiEpisodeStatus.watched => (
@@ -2727,6 +2998,8 @@ class _EpisodeGridCell extends StatelessWidget {
       if (episode.airdate.isNotEmpty) '首播：${episode.airdate}',
       '状态：${BangumiEpisodeStatus.labelOf(status)}',
       if (hasLocal) '本地已就绪：${localFile!.fileName}',
+      if (progress != null && progress.hasStarted)
+        '播放进度：${progress.summaryLabel}',
     ];
 
     return Tooltip(
@@ -2761,13 +3034,41 @@ class _EpisodeGridCell extends StatelessWidget {
                 if (hasLocal)
                   Positioned(
                     right: 3,
-                    bottom: 2.5,
+                    bottom: progressRatio != null && progressRatio > 0 ? 4.5 : 2.5,
                     child: Icon(
                       Icons.play_arrow_rounded,
                       size: 12,
                       color: status == BangumiEpisodeStatus.watched
                           ? Colors.white
                           : BangumiTheme.primaryPink,
+                    ),
+                  ),
+                if (progressRatio != null && progressRatio > 0)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 3.5,
+                    child: ColoredBox(
+                      color: status == BangumiEpisodeStatus.watched
+                          ? Colors.white.withValues(alpha: 0.25)
+                          : BangumiTheme.sakuraSoft,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: progressRatio,
+                          heightFactor: 1.0,
+                          child: ColoredBox(
+                            color: progress!.isCompleted
+                                ? (status == BangumiEpisodeStatus.watched
+                                    ? Colors.white
+                                    : const Color(0xFF369E68))
+                                : (status == BangumiEpisodeStatus.watched
+                                    ? Colors.white
+                                    : BangumiTheme.primaryPink),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
               ],
