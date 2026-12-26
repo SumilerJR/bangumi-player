@@ -1,3 +1,26 @@
+/// Bangumi API 接口模式：
+/// - [v0]：默认官方 Open API v0（`https://api.bgm.tv`）
+/// - [p1]：Bangumi 新站私有 API p1（`https://next.bgm.tv`）
+enum BangumiApiMode {
+  v0('v0', 'Open API v0', 'api.bgm.tv'),
+  p1('p1', 'Next API p1', 'next.bgm.tv');
+
+  const BangumiApiMode(this.storageValue, this.label, this.hostLabel);
+
+  final String storageValue;
+  final String label;
+  final String hostLabel;
+
+  bool get isP1 => this == BangumiApiMode.p1;
+
+  static BangumiApiMode fromString(String? raw) {
+    if (raw != null && raw.trim().toLowerCase() == 'p1') {
+      return BangumiApiMode.p1;
+    }
+    return BangumiApiMode.v0;
+  }
+}
+
 class BangumiUser {
   const BangumiUser({
     required this.id,
@@ -121,13 +144,16 @@ class BangumiSubject {
     final eps =
         (json['eps'] as num?)?.toInt() ??
         (json['total_episodes'] as num?)?.toInt();
+    final airtime = json['airtime'];
+    final rawDate = (json['date'] as String?) ??
+        (airtime is Map ? airtime['date'] as String? : null);
     return BangumiSubject(
       id: (json['id'] as num?)?.toInt() ?? 0,
       name: (json['name'] as String?) ?? '',
-      nameCn: json['name_cn'] as String?,
+      nameCn: (json['name_cn'] as String?) ?? (json['nameCN'] as String?),
       coverUrl: coverUrl,
       totalEpisodes: eps,
-      date: json['date'] as String?,
+      date: rawDate,
     );
   }
 }
@@ -151,14 +177,44 @@ class BangumiEpisode {
   final String name;
   final String? nameCn;
 
+  /// 优先展示中文集名，缺失时回退原名。
+  String get displayTitle {
+    final cn = nameCn?.trim();
+    if (cn != null && cn.isNotEmpty) return cn;
+    final orig = name.trim();
+    if (orig.isNotEmpty) return orig;
+    return '';
+  }
+
+  /// 当同时存在中文集名与不同的原名（通常为日文名）时，返回该原名供副标题/双语拼接展示。
+  String? get secondaryOriginalTitle {
+    final cn = nameCn?.trim() ?? '';
+    final orig = name.trim();
+    if (cn.isNotEmpty && orig.isNotEmpty && cn != orig) {
+      return orig;
+    }
+    return null;
+  }
+
+  /// 同时存在中文集名与不同原名时返回 `中文名 / 原名`，仅有一个或相同时返回单一名称。
+  String get bilingualTitle {
+    final primary = displayTitle;
+    final secondary = secondaryOriginalTitle;
+    if (primary.isNotEmpty && secondary != null) {
+      return '$primary / $secondary';
+    }
+    return primary;
+  }
+
   factory BangumiEpisode.fromJson(Map<String, dynamic> json) {
     return BangumiEpisode(
       id: (json['id'] as num?)?.toInt() ?? 0,
-      subjectId: (json['subject_id'] as num?)?.toInt() ?? 0,
+      subjectId:
+          ((json['subject_id'] ?? json['subjectID']) as num?)?.toInt() ?? 0,
       type: (json['type'] as num?)?.toInt() ?? 0,
       sort: (json['sort'] as num?)?.toDouble() ?? 0.0,
       name: (json['name'] as String?) ?? '',
-      nameCn: json['name_cn'] as String?,
+      nameCn: (json['name_cn'] as String?) ?? (json['nameCN'] as String?),
     );
   }
 }
@@ -203,4 +259,16 @@ enum BangumiSyncOutcome {
   skippedAlreadySynced,
   skippedNoToken,
   skippedNoMapping,
+}
+
+class BangumiTokenRequiredException implements Exception {
+  const BangumiTokenRequiredException([
+    this.message =
+        '修改 Bangumi 观看进度与收藏状态需先在「设置」中配置 Personal Access Token (PAT)',
+  ]);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }

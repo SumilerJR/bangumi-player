@@ -11,6 +11,7 @@ import 'package:bangumi_player/features/season/data/bangumi_season_repository.da
 import 'package:bangumi_player/features/season/domain/anime_season.dart';
 import 'package:bangumi_player/features/season/presentation/season_controller.dart';
 import 'package:bangumi_player/features/season/presentation/season_page.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -30,6 +31,7 @@ class _FakeSubjectDetailService extends Fake
     int subjectId, {
     String? publicUsername,
     int? fallbackCollectionType,
+    CancelToken? cancelToken,
   }) async {
     return BangumiSubjectDetailBundle(
       subject: BangumiSubjectFullDetail(

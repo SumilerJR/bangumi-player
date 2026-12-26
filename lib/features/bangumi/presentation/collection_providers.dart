@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../settings/data/settings_repository.dart';
+import '../../settings/presentation/settings_controller.dart';
 import '../data/bangumi_api_service.dart';
 import '../data/bangumi_collection_service.dart';
 import '../data/bangumi_local_status_store.dart';
@@ -45,14 +46,23 @@ final collectionAccountProvider =
     AsyncNotifierProvider<CollectionAccount, String?>(CollectionAccount.new);
 
 final collectionServiceProvider = Provider<BangumiCollectionService>((ref) {
-  return BangumiCollectionService(ref.watch(publicBangumiDioProvider));
+  return BangumiCollectionService(
+    ref.watch(publicBangumiDioProvider),
+    apiMode: ref.watch(bangumiApiModeProvider),
+    authDio: ref.watch(bangumiDioProvider),
+    settingsRepo: ref.watch(settingsRepositoryProvider),
+  );
 });
 
-/// 仅缓存当前账号的五个分组，切换账号时全部失效。失败时由用户主动重试。
+/// 仅缓存当前账号的五个分组，切换账号或切换 API 模式时全部失效。失败时由用户主动重试。
 final collectionsProvider = FutureProvider.family<List<AnimeCollection>, int>((
   ref,
   type,
 ) async {
+  final apiMode = ref.watch(bangumiApiModeProvider);
+  if (apiMode.isP1) {
+    return ref.watch(collectionServiceProvider).fetch('', type);
+  }
   final username = ref.watch(collectionAccountProvider).asData?.value;
   if (username == null) return const [];
   return ref.watch(collectionServiceProvider).fetch(username, type);
@@ -72,47 +82,68 @@ final localStoredSubjectStatusesProvider = StreamProvider<Map<int, int>>((ref) {
   return ref.watch(bangumiLocalStatusStoreProvider).watchLocalStatuses();
 });
 
-/// 后台拉取账号全部五种收藏状态（在看 / 想看 / 看过 / 搁置 / 抛弃）并持久化至本地 SQLite。
+/// 后台低并发拉取账号全部五种收藏状态（在看 / 想看 / 看过 / 搁置 / 抛弃）并持久化至本地 SQLite。
 ///
 /// 优先使用「我的追番」配置的公开用户名；若未填公开用户名但「设置」中配置了 PAT 令牌，
-/// 则自动解析令牌所属用户名同步五类状态。
+/// 则通过共享 `/v0/me` 缓存解析用户名。
+/// 为避免冷启动并发打爆 `api.bgm.tv` 连接池，采用按序拉取并让出首屏窗口，
+/// 同时以 `ref.read` 读取已缓存分组，防止单集刷新「在看」时连带重建全五态同步。
 final accountAllCollectionsSyncProvider = FutureProvider<Map<int, int>>(
   (ref) async {
-    String? username = ref.watch(collectionAccountProvider).asData?.value;
-    final usePublicTabs = username != null;
+    final apiMode = ref.watch(bangumiApiModeProvider);
+    String? username;
+    var useCollectionsProvider = false;
 
-    if (username == null) {
-      try {
-        final config =
-            await ref.read(settingsRepositoryProvider).loadBangumiConfig();
-        if (config.hasToken) {
-          final me = await ref.read(bangumiApiServiceProvider).getMe();
-          username = parseBangumiUsername(me.username);
-        }
-      } catch (_) {
-        username = null;
+    if (apiMode.isP1) {
+      // P1 模式统一走鉴权追番接口，未配 PAT 时直接返回空映射，不请求公开接口
+      final resolved =
+          await ref.read(bangumiAuthUsernameCacheProvider).resolve();
+      if (!ref.mounted) return const <int, int>{};
+      if (resolved == null || resolved.isEmpty) {
+        return const <int, int>{};
+      }
+      username = resolved;
+      useCollectionsProvider = true;
+    } else {
+      username = ref.watch(collectionAccountProvider).asData?.value;
+      useCollectionsProvider = username != null;
+      if (username == null) {
+        final resolved =
+            await ref.read(bangumiAuthUsernameCacheProvider).resolve();
+        if (!ref.mounted) return const <int, int>{};
+        username = resolved != null ? parseBangumiUsername(resolved) : null;
       }
     }
 
     if (username == null) return const <int, int>{};
 
     final service = ref.watch(collectionServiceProvider);
-    final entries = await Future.wait(
-      BangumiCollectionType.allTypes.map((type) async {
-        try {
-          final list = usePublicTabs
-              ? await ref.watch(collectionsProvider(type).future)
-              : await service.fetch(username!, type);
-          return MapEntry(type, list);
-        } catch (_) {
-          return MapEntry(type, const <AnimeCollection>[]);
-        }
-      }),
-    );
+    final isTest = Platform.environment.containsKey('FLUTTER_TEST');
+    final byType = <int, List<AnimeCollection>>{};
+    final merged = <int, int>{};
 
-    final byType = <int, List<AnimeCollection>>{
-      for (final e in entries) e.key: e.value,
-    };
+    for (var i = 0; i < BangumiCollectionType.allTypes.length; i++) {
+      if (!ref.mounted) return const <int, int>{};
+      final type = BangumiCollectionType.allTypes[i];
+      // 先同步「在看」；其余 4 态在非测试环境下稍作错峰让出首屏与详情页网络带宽
+      if (i == 1 && !isTest) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!ref.mounted) return const <int, int>{};
+      }
+      try {
+        final list = useCollectionsProvider
+            ? await ref.read(collectionsProvider(type).future)
+            : await service.fetch(username, type);
+        byType[type] = list;
+        for (final item in list) {
+          merged[item.subjectId] = type;
+        }
+      } catch (_) {
+        byType[type] = const <AnimeCollection>[];
+      }
+    }
+
+    if (!ref.mounted) return const <int, int>{};
     final hasAnyFetched = byType.values.any((list) => list.isNotEmpty);
     if (hasAnyFetched) {
       await ref
@@ -120,12 +151,6 @@ final accountAllCollectionsSyncProvider = FutureProvider<Map<int, int>>(
           .persistAllAccountCollections(byType);
     }
 
-    final merged = <int, int>{};
-    for (final entry in entries) {
-      for (final item in entry.value) {
-        merged[item.subjectId] = entry.key;
-      }
-    }
     return Map<int, int>.unmodifiable(merged);
   },
   retry: (_, _) => null,

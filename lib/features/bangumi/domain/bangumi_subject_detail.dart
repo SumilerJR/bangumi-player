@@ -51,11 +51,17 @@ class BangumiRatingInfo {
     final total = (raw['total'] as num?)?.toInt() ?? 0;
     final rankRaw = (raw['rank'] as num?)?.toInt();
     final counts = <int, int>{};
-    final countMap = raw['count'];
-    if (countMap is Map) {
+    final countRaw = raw['count'];
+    if (countRaw is Map) {
       for (var i = 1; i <= 10; i++) {
-        final v = countMap['$i'] ?? countMap[i];
+        final v = countRaw['$i'] ?? countRaw[i];
         counts[i] = (v is num && v > 0) ? v.toInt() : 0;
+      }
+    } else if (countRaw is List) {
+      // Next API p1 返回长度为 10 的数组（索引 0..9 分别对应 1..10 分人数）
+      for (var i = 0; i < 10 && i < countRaw.length; i++) {
+        final v = countRaw[i];
+        counts[i + 1] = (v is num && v > 0) ? v.toInt() : 0;
       }
     }
     return BangumiRatingInfo(
@@ -86,13 +92,16 @@ class BangumiCollectionStats {
 
   factory BangumiCollectionStats.fromJson(Object? raw) {
     if (raw is! Map) return const BangumiCollectionStats();
-    int readInt(String k) => ((raw[k] as num?)?.toInt() ?? 0).clamp(0, 1 << 30);
+    int readInt(String k, [String? p1Key]) {
+      final v = raw[k] ?? (p1Key != null ? raw[p1Key] : null);
+      return ((v as num?)?.toInt() ?? 0).clamp(0, 1 << 30);
+    }
     return BangumiCollectionStats(
-      wish: readInt('wish'),
-      doing: readInt('doing'),
-      collect: readInt('collect'),
-      onHold: readInt('on_hold'),
-      dropped: readInt('dropped'),
+      wish: readInt('wish', '1'),
+      collect: readInt('collect', '2'),
+      doing: readInt('doing', '3'),
+      onHold: readInt('on_hold', '4'),
+      dropped: readInt('dropped', '5'),
     );
   }
 }
@@ -127,6 +136,47 @@ class BangumiCharacterItem {
   final List<String> cvNames;
 
   factory BangumiCharacterItem.fromJson(Map<String, dynamic> json) {
+    // 兼容 Next API p1 嵌套结构 `{character: {...}, casts: [{person: {...}}], type: 1}`
+    if (json['character'] is Map) {
+      final ch = json['character'] as Map;
+      final cvs = <String>[];
+      final castsRaw = json['casts'];
+      if (castsRaw is List) {
+        for (final c in castsRaw.whereType<Map>()) {
+          final person = c['person'];
+          if (person is Map) {
+            final n = ((person['name'] as String?) ?? '').trim();
+            final nCn = ((person['nameCN'] as String?) ?? '').trim();
+            final chosen = n.isNotEmpty ? n : nCn;
+            if (chosen.isNotEmpty && !cvs.contains(chosen)) {
+              cvs.add(chosen);
+            }
+          }
+        }
+      }
+      final roleType = (json['type'] as num?)?.toInt() ?? 0;
+      final relation = switch (roleType) {
+        1 => '主角',
+        2 => '配角',
+        3 => '客串',
+        4 => '闲角',
+        _ => '',
+      };
+      final rawCn = ((ch['nameCN'] as String?) ?? '').trim();
+      final rawName = ((ch['name'] as String?) ?? '').trim();
+      return BangumiCharacterItem(
+        id: (ch['id'] as num?)?.toInt() ?? 0,
+        name: rawCn.isNotEmpty ? rawCn : rawName,
+        relation: relation,
+        avatarUrl: sanitizeBangumiImageUrl(
+          ch['images'],
+          order: const ['medium', 'grid', 'small', 'large'],
+          normalizeCoverToMedium: false,
+        ),
+        cvNames: List.unmodifiable(cvs),
+      );
+    }
+
     final actorsRaw = json['actors'];
     final cvs = <String>[];
     if (actorsRaw is List) {
@@ -181,6 +231,31 @@ class BangumiRelatedSubject {
       };
 
   factory BangumiRelatedSubject.fromJson(Map<String, dynamic> json) {
+    // 兼容 Next API p1 嵌套结构 `{subject: SlimSubject, relation: {cn, jp, en}}`
+    if (json['subject'] is Map) {
+      final sub = json['subject'] as Map;
+      final rel = json['relation'];
+      var relLabel = '';
+      if (rel is Map) {
+        relLabel = ((rel['cn'] as String?) ??
+                (rel['jp'] as String?) ??
+                (rel['en'] as String?) ??
+                '')
+            .trim();
+      } else if (rel is String) {
+        relLabel = rel.trim();
+      }
+      return BangumiRelatedSubject(
+        id: (sub['id'] as num?)?.toInt() ?? 0,
+        type: (sub['type'] as num?)?.toInt() ?? 0,
+        relation: relLabel,
+        name: ((sub['name'] as String?) ?? '').trim(),
+        nameCn:
+            ((sub['nameCN'] as String?) ?? (sub['name_cn'] as String?))?.trim(),
+        coverUrl: sanitizeBangumiImageUrl(sub['images']),
+      );
+    }
+
     return BangumiRelatedSubject(
       id: (json['id'] as num?)?.toInt() ?? 0,
       type: (json['type'] as num?)?.toInt() ?? 0,
@@ -265,22 +340,28 @@ class BangumiDetailedEpisode {
   factory BangumiDetailedEpisode.fromEpisodeJson(
     Map<String, dynamic> json, {
     int? fallbackSubjectId,
-    int userStatus = BangumiEpisodeStatus.none,
+    int? userStatus,
   }) {
+    final collection = json['collection'];
+    final p1Status =
+        collection is Map ? (collection['status'] as num?)?.toInt() : null;
+    final resolvedStatus =
+        userStatus ?? p1Status ?? BangumiEpisodeStatus.none;
     return BangumiDetailedEpisode(
       id: (json['id'] as num?)?.toInt() ?? 0,
-      subjectId:
-          (json['subject_id'] as num?)?.toInt() ?? (fallbackSubjectId ?? 0),
+      subjectId: ((json['subject_id'] ?? json['subjectID']) as num?)?.toInt() ??
+          (fallbackSubjectId ?? 0),
       type: (json['type'] as num?)?.toInt() ?? 0,
       sort: (json['sort'] as num?)?.toDouble() ?? 0.0,
       ep: (json['ep'] as num?)?.toDouble(),
       name: ((json['name'] as String?) ?? '').trim(),
-      nameCn: (json['name_cn'] as String?)?.trim(),
+      nameCn: ((json['name_cn'] as String?) ?? (json['nameCN'] as String?))
+          ?.trim(),
       airdate: ((json['airdate'] as String?) ?? '').trim(),
       duration: ((json['duration'] as String?) ?? '').trim(),
       desc: ((json['desc'] as String?) ?? '').trim(),
       commentCount: ((json['comment'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
-      userStatus: userStatus,
+      userStatus: resolvedStatus,
     );
   }
 }
@@ -318,7 +399,9 @@ class BangumiUserSubjectStatus {
     return BangumiUserSubjectStatus(
       collectionType: (json['type'] as num?)?.toInt() ?? 0,
       rate: ((json['rate'] as num?)?.toInt() ?? 0).clamp(0, 10),
-      epStatus: ((json['ep_status'] as num?)?.toInt() ?? 0).clamp(0, 100000),
+      epStatus: (((json['ep_status'] ?? json['epStatus']) as num?)?.toInt() ??
+              0)
+          .clamp(0, 100000),
       comment: ((json['comment'] as String?) ?? '').trim(),
     );
   }
@@ -388,7 +471,7 @@ class BangumiSubjectFullDetail {
     }
 
     final metaList = <String>[];
-    final rawMeta = json['meta_tags'];
+    final rawMeta = json['meta_tags'] ?? json['metaTags'];
     if (rawMeta is List) {
       for (final m in rawMeta) {
         if (m is String && m.trim().isNotEmpty) {
@@ -397,45 +480,71 @@ class BangumiSubjectFullDetail {
       }
     }
 
+    String formatInfoboxValue(Object? val) {
+      if (val is String) return val.trim();
+      if (val is List) {
+        final parts = <String>[];
+        for (final item in val) {
+          if (item is Map) {
+            final k = (item['k'] as String?)?.trim() ?? '';
+            final v = (item['v'] as String?)?.trim() ?? '';
+            if (v.isNotEmpty) {
+              parts.add(k.isNotEmpty ? '$k: $v' : v);
+            }
+          } else if (item is String && item.trim().isNotEmpty) {
+            parts.add(item.trim());
+          }
+        }
+        return parts.join(' / ');
+      }
+      return '';
+    }
+
     final infoEntries = <BangumiInfoboxEntry>[];
     final rawInfobox = json['infobox'];
     if (rawInfobox is List) {
       for (final entry in rawInfobox.whereType<Map>()) {
         final key = ((entry['key'] as String?) ?? '').trim();
         if (key.isEmpty) continue;
-        final val = entry['value'];
-        String formatted = '';
-        if (val is String) {
-          formatted = val.trim();
-        } else if (val is List) {
-          final parts = <String>[];
-          for (final item in val) {
-            if (item is Map) {
-              final k = (item['k'] as String?)?.trim() ?? '';
-              final v = (item['v'] as String?)?.trim() ?? '';
-              if (v.isNotEmpty) {
-                parts.add(k.isNotEmpty ? '$k: $v' : v);
-              }
-            } else if (item is String && item.trim().isNotEmpty) {
-              parts.add(item.trim());
-            }
-          }
-          formatted = parts.join(' / ');
+        // v0 用 `value`，p1 实测用 `values`
+        final formatted = formatInfoboxValue(entry['value'] ?? entry['values']);
+        if (formatted.isNotEmpty) {
+          infoEntries.add(BangumiInfoboxEntry(key: key, value: formatted));
         }
+      }
+    } else if (rawInfobox is Map) {
+      for (final entry in rawInfobox.entries) {
+        final key = '${entry.key}'.trim();
+        if (key.isEmpty) continue;
+        final formatted = formatInfoboxValue(entry.value);
         if (formatted.isNotEmpty) {
           infoEntries.add(BangumiInfoboxEntry(key: key, value: formatted));
         }
       }
     }
 
-    final rawDate = ((json['date'] as String?) ?? '').trim();
+    final airtime = json['airtime'];
+    final rawDate = ((json['date'] as String?) ??
+            (airtime is Map ? airtime['date'] as String? : null) ??
+            '')
+        .trim();
+    final rawPlatform = json['platform'];
+    final platform = rawPlatform is String
+        ? rawPlatform.trim()
+        : (rawPlatform is Map
+            ? ((rawPlatform['typeCN'] as String?) ??
+                    (rawPlatform['type'] as String?) ??
+                    '')
+                .trim()
+            : '');
     return BangumiSubjectFullDetail(
       id: (json['id'] as num?)?.toInt() ?? 0,
       name: ((json['name'] as String?) ?? '').trim(),
-      nameCn: (json['name_cn'] as String?)?.trim(),
+      nameCn: ((json['name_cn'] as String?) ?? (json['nameCN'] as String?))
+          ?.trim(),
       coverUrl: sanitizeBangumiImageUrl(json['images']),
       date: rawDate.isNotEmpty ? rawDate : null,
-      platform: ((json['platform'] as String?) ?? '').trim(),
+      platform: platform,
       summary: ((json['summary'] as String?) ?? '').trim(),
       epsCount: ((json['eps'] as num?)?.toInt() ?? 0).clamp(0, 100000),
       totalEpisodes:
@@ -457,6 +566,7 @@ class BangumiSubjectDetailBundle {
     this.relatedSubjects = const [],
     this.userStatus,
     this.hasWriteToken = false,
+    this.episodesLoadFailed = false,
   });
 
   final BangumiSubjectFullDetail subject;
@@ -465,6 +575,7 @@ class BangumiSubjectDetailBundle {
   final List<BangumiRelatedSubject> relatedSubjects;
   final BangumiUserSubjectStatus? userStatus;
   final bool hasWriteToken;
+  final bool episodesLoadFailed;
 
   List<BangumiDetailedEpisode> get mainEpisodes =>
       episodes.where((e) => e.type == 0).toList(growable: false);
@@ -492,6 +603,7 @@ class BangumiSubjectDetailBundle {
     List<BangumiRelatedSubject>? relatedSubjects,
     BangumiUserSubjectStatus? userStatus,
     bool? hasWriteToken,
+    bool? episodesLoadFailed,
   }) {
     return BangumiSubjectDetailBundle(
       subject: subject ?? this.subject,
@@ -500,6 +612,7 @@ class BangumiSubjectDetailBundle {
       relatedSubjects: relatedSubjects ?? this.relatedSubjects,
       userStatus: userStatus ?? this.userStatus,
       hasWriteToken: hasWriteToken ?? this.hasWriteToken,
+      episodesLoadFailed: episodesLoadFailed ?? this.episodesLoadFailed,
     );
   }
 }

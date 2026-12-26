@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../settings/data/settings_repository.dart';
 import '../domain/bangumi_models.dart';
 
 final _username = RegExp(r'^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$');
@@ -43,19 +44,38 @@ class AnimeCollection {
 }
 
 class BangumiCollectionService {
-  BangumiCollectionService(this._dio);
+  BangumiCollectionService(
+    this._dio, {
+    BangumiApiMode apiMode = BangumiApiMode.v0,
+    Dio? authDio,
+    SettingsRepository? settingsRepo,
+  })  : _apiMode = apiMode,
+        _authDio = authDio,
+        _settingsRepo = settingsRepo;
 
   final Dio _dio;
+  final BangumiApiMode _apiMode;
+  final Dio? _authDio;
+  final SettingsRepository? _settingsRepo;
   static const _pageSize = 50;
 
   /// 仅查询动画收藏，保留接口顺序，避免把收藏更新时间误当作实际观看时间。
+  ///
+  /// - `v0` 模式：按公开用户名拉取 `GET /v0/users/{name}/collections`；
+  /// - `p1` 模式：统一走鉴权接口 `GET /p1/collections/subjects` 以完整保留总集数与已看进度，
+  ///   未填写 PAT 令牌时抛出 [BangumiTokenRequiredException] 提示前往设置填写。
   Future<List<AnimeCollection>> fetch(String username, int type) async {
-    final name = parseBangumiUsername(username);
-    if (name == null) throw ArgumentError('请输入有效的 Bangumi 用户名或主页链接');
     if (type < BangumiCollectionType.wish ||
         type > BangumiCollectionType.dropped) {
       throw ArgumentError('无效的收藏状态');
     }
+
+    if (_apiMode.isP1) {
+      return _fetchP1Authenticated(type);
+    }
+
+    final name = parseBangumiUsername(username);
+    if (name == null) throw ArgumentError('请输入有效的 Bangumi 用户名或主页链接');
 
     final results = <int, AnimeCollection>{};
     var offset = 0;
@@ -97,6 +117,91 @@ class BangumiCollectionService {
       }
     }
     return List.unmodifiable(results.values);
+  }
+
+  Future<List<AnimeCollection>> _fetchP1Authenticated(int type) async {
+    if (_settingsRepo != null) {
+      final token = (await _settingsRepo.loadBangumiToken()).trim();
+      if (token.isEmpty) {
+        throw const BangumiTokenRequiredException(
+          'Next API (p1) 模式查看追番列表需先在「设置」中填写 Bangumi 个人令牌 (PAT)',
+        );
+      }
+    }
+
+    final dio = _authDio ?? _dio;
+    final results = <int, AnimeCollection>{};
+    var offset = 0;
+    for (var page = 0; ; page++) {
+      if (page >= 1000) throw const FormatException('Bangumi 收藏分页超出上限');
+      final response = await dio.get<Object?>(
+        '/p1/collections/subjects',
+        queryParameters: {
+          'subjectType': 2,
+          'type': type,
+          'limit': _pageSize,
+          'offset': offset,
+        },
+      );
+      final body = response.data;
+      if (body is! Map || body['data'] is! List) {
+        throw const FormatException('Bangumi 未返回有效的收藏列表');
+      }
+      final rows = body['data'] as List;
+      final total = body['total'];
+      if ((total != null && (total is! int || total < 0)) ||
+          rows.length > _pageSize) {
+        throw const FormatException('Bangumi 收藏分页信息异常');
+      }
+      if (rows.isEmpty) break;
+
+      final previousCount = results.length;
+      for (final row in rows) {
+        final item = _parseP1Item(row, type);
+        if (item != null) results.putIfAbsent(item.subjectId, () => item);
+      }
+      offset += rows.length;
+      if (total is int ? offset >= total : rows.length < _pageSize) break;
+      if (results.length == previousCount) {
+        throw const FormatException('Bangumi 收藏分页没有返回新条目');
+      }
+    }
+    return List.unmodifiable(results.values);
+  }
+
+  static AnimeCollection? _parseP1Item(Object? row, int type) {
+    if (row is! Map) return null;
+    if (row['type'] != null && row['type'] != 2) return null;
+    final id = row['id'];
+    if (id is! int || id <= 0) return null;
+    final interest = row['interest'];
+    if (interest is Map &&
+        interest['type'] != null &&
+        interest['type'] != type) {
+      return null;
+    }
+
+    final chinese = _text(row['nameCN']);
+    final original = _text(row['name']);
+    if (chinese.isEmpty && original.isEmpty) return null;
+
+    final rating = row['rating'];
+    final score = rating is Map ? rating['score'] : null;
+    final airtime = row['airtime'];
+    final date = airtime is Map ? _text(airtime['date']) : '';
+    final watched = interest is Map ? _count(interest['epStatus']) : 0;
+
+    return AnimeCollection(
+      subjectId: id,
+      title: chinese.isNotEmpty ? chinese : original,
+      originalTitle: original,
+      coverUrl: _coverUrl(row['images']),
+      summary: _text(row['summary']),
+      watched: watched,
+      total: _count(row['eps']),
+      score: score is num && score > 0 && score <= 10 ? score.toDouble() : null,
+      date: DateTime.tryParse(date) != null ? date : null,
+    );
   }
 
   static AnimeCollection? _parseItem(Object? row, int type) {

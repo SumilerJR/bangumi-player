@@ -9,6 +9,7 @@ import 'package:bangumi_player/features/bangumi/domain/bangumi_subject_detail.da
 import 'package:bangumi_player/features/bangumi/presentation/collection_page.dart';
 import 'package:bangumi_player/features/bangumi/presentation/collection_providers.dart';
 import 'package:bangumi_player/features/library/data/local_anime_index.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -53,6 +54,7 @@ class _DetailService extends Fake implements BangumiSubjectDetailService {
     int subjectId, {
     String? publicUsername,
     int? fallbackCollectionType,
+    CancelToken? cancelToken,
   }) async {
     if (subjectId == 1) {
       return BangumiSubjectDetailBundle(
@@ -239,7 +241,7 @@ void main() {
     final router = await _mount(tester);
     await tester.tap(find.byKey(const ValueKey(1)));
     await tester.pumpAndSettle();
-    expect(find.text('第 1 话 · 继续播放 00:20'), findsOneWidget);
+    expect(find.text('第 1 话 · 继续播放 00:20 (1%)'), findsOneWidget);
     await IOOverrides.runZoned(() async {
       // 点击第 02 话章节格子，打开单集卡片并点击附带的本地播放按钮（02.mkv 模拟不存在）
       await _tap(tester, '02');

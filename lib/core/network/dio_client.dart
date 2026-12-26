@@ -57,10 +57,11 @@ class DioClientFactory {
 
   static Dio createBangumiClient({
     required BangumiTokenLoader tokenLoader,
+    String baseUrl = AppConstants.bangumiBaseUrl,
   }) {
     final dio = Dio(
       BaseOptions(
-        baseUrl: AppConstants.bangumiBaseUrl,
+        baseUrl: baseUrl,
         connectTimeout: const Duration(seconds: 12),
         receiveTimeout: const Duration(seconds: 20),
         headers: const {

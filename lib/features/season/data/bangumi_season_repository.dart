@@ -23,9 +23,13 @@ abstract interface class SeasonRepository {
 /// 2. 封面图片严格白名单校验 `lain.bgm.tv` 并强制升级 HTTPS；
 /// 3. 检索关键词清洗控制字符与本地路径分隔符，防止误把本机路径外发。
 class BangumiSeasonRepository implements SeasonRepository {
-  BangumiSeasonRepository(this._publicDio);
+  BangumiSeasonRepository(
+    this._publicDio, {
+    this.apiMode = BangumiApiMode.v0,
+  });
 
   final Dio _publicDio;
+  final BangumiApiMode apiMode;
 
   static const int minPageSize = 1;
   static const int maxPageSize = 50;
@@ -33,6 +37,10 @@ class BangumiSeasonRepository implements SeasonRepository {
 
   @override
   Future<DailyBroadcastSchedule> fetchDailyCalendar() async {
+    if (apiMode.isP1) {
+      return _fetchDailyCalendarP1();
+    }
+
     final response = await _publicDio.get<Object?>('/calendar');
     final body = response.data;
     if (body is! List) {
@@ -72,6 +80,60 @@ class BangumiSeasonRepository implements SeasonRepository {
     );
   }
 
+  Future<DailyBroadcastSchedule> _fetchDailyCalendarP1() async {
+    final response = await _publicDio.get<Object?>('/p1/calendar');
+    final body = response.data;
+    if (body is! Map) {
+      throw const FormatException('Bangumi 每日放送返回格式异常');
+    }
+
+    final grouped = <int, Map<int, SeasonalAnimeItem>>{
+      for (var day = 1; day <= 7; day++) day: <int, SeasonalAnimeItem>{},
+    };
+
+    for (var day = 1; day <= 7; day++) {
+      final rawList = body['$day'] ?? body[day];
+      if (rawList is! List) continue;
+      final bucket = grouped[day]!;
+      for (final entry in rawList) {
+        if (entry is! Map) continue;
+        final subject = entry['subject'];
+        final parsed = parseSearchSubjectItem(subject);
+        if (parsed == null) continue;
+        final watchers = _positiveInt(entry['watchers']) ?? 0;
+        final enriched = SeasonalAnimeItem(
+          subjectId: parsed.subjectId,
+          title: parsed.title,
+          originalTitle: parsed.originalTitle,
+          coverUrl: parsed.coverUrl,
+          summary: parsed.summary,
+          airDate: parsed.airDate,
+          airWeekday: day,
+          platform: parsed.platform,
+          totalEpisodes: parsed.totalEpisodes,
+          score: parsed.score,
+          ratingTotal: parsed.ratingTotal,
+          rank: parsed.rank,
+          doingCount: watchers > 0 ? watchers : parsed.doingCount,
+          wishCount: parsed.wishCount,
+          collectCount: parsed.collectCount,
+          tags: parsed.tags,
+        );
+        bucket.putIfAbsent(enriched.subjectId, () => enriched);
+      }
+    }
+
+    return DailyBroadcastSchedule(
+      days: List.unmodifiable([
+        for (var day = 1; day <= 7; day++)
+          WeekdayBroadcastGroup(
+            weekday: day,
+            items: List.unmodifiable(grouped[day]!.values),
+          ),
+      ]),
+    );
+  }
+
   @override
   Future<SeasonArchivePage> fetchSeasonArchive(
     SeasonArchiveQuery query, {
@@ -84,11 +146,21 @@ class BangumiSeasonRepository implements SeasonRepository {
     final safeLimit = limit.clamp(minPageSize, maxPageSize);
     final sanitizedKeyword = sanitizeKeyword(query.keyword);
 
+    if (apiMode.isP1) {
+      return _fetchSeasonArchiveP1(
+        query,
+        sanitizedKeyword: sanitizedKeyword,
+        offset: offset,
+        safeLimit: safeLimit,
+      );
+    }
+
+    final dateFilter = query.season.toBangumiAirDateFilter(
+      includeEarlyPremieres: query.includeEarlyPremieres,
+    );
     final filter = <String, Object>{
       'type': const [2],
-      'air_date': query.season.toBangumiAirDateFilter(
-        includeEarlyPremieres: query.includeEarlyPremieres,
-      ),
+      'air_date': dateFilter,
       'nsfw': false,
     };
     if (query.format.metaTag != null) {
@@ -113,6 +185,122 @@ class BangumiSeasonRepository implements SeasonRepository {
       throw const FormatException('Bangumi 季度番剧索引返回格式异常');
     }
 
+    final rows = body['data'] as List;
+    if (rows.length > safeLimit) {
+      throw const FormatException('Bangumi 季度分页条数超出上限');
+    }
+    final rawTotal = body['total'];
+    final total = rawTotal is int && rawTotal >= 0 ? rawTotal : rows.length;
+
+    final parsedItems = <int, SeasonalAnimeItem>{};
+    for (final row in rows) {
+      final item = parseSearchSubjectItem(row);
+      if (item != null) {
+        parsedItems.putIfAbsent(item.subjectId, () => item);
+      }
+    }
+
+    return SeasonArchivePage(
+      items: List.unmodifiable(parsedItems.values),
+      total: total,
+      offset: offset,
+      limit: safeLimit,
+      rawCount: rows.length,
+    );
+  }
+
+  /// Next API (`p1`) 季度索引：
+  /// - 无关键词时走专用浏览接口 `GET /p1/subjects?type=2&year=&month=&cat=&sort=&page=`
+  ///   （避开 `POST /p1/search/subjects` 服务端 `filter.date` 返回空的缺陷）；
+  /// - 有季度内关键词时走 `POST /p1/search/subjects` 并通过 `tags: ["YYYY年M月"]` 过滤季度。
+  Future<SeasonArchivePage> _fetchSeasonArchiveP1(
+    SeasonArchiveQuery query, {
+    required String sanitizedKeyword,
+    required int offset,
+    required int safeLimit,
+  }) async {
+    if (sanitizedKeyword.isEmpty) {
+      const browsePageSize = 24;
+      final page = (offset ~/ browsePageSize) + 1;
+      final sort = switch (query.sort) {
+        SeasonSortOrder.heat => 'trends',
+        SeasonSortOrder.rank || SeasonSortOrder.score => 'rank',
+      };
+      final cat = switch (query.format) {
+        SeasonMediaFormat.all => null,
+        SeasonMediaFormat.tv => 1,
+        SeasonMediaFormat.ova => 2,
+        SeasonMediaFormat.movie => 3,
+        SeasonMediaFormat.web => 5,
+      };
+
+      final response = await _publicDio.get<Object?>(
+        '/p1/subjects',
+        queryParameters: <String, Object>{
+          'type': 2,
+          'sort': sort,
+          'year': query.season.year,
+          'month': query.season.cour.month,
+          'page': page,
+          'cat': ?cat,
+        },
+      );
+
+      final body = response.data;
+      if (body is! Map || body['data'] is! List) {
+        throw const FormatException('Bangumi 季度番剧索引返回格式异常');
+      }
+      final rows = body['data'] as List;
+      final rawTotalPages = body['total'];
+      final totalPages =
+          rawTotalPages is int && rawTotalPages > 0 ? rawTotalPages : 1;
+      final resolvedTotal = page >= totalPages
+          ? offset + rows.length
+          : totalPages * browsePageSize;
+
+      final parsedItems = <int, SeasonalAnimeItem>{};
+      for (final row in rows) {
+        final item = parseSearchSubjectItem(row);
+        if (item != null) {
+          parsedItems.putIfAbsent(item.subjectId, () => item);
+        }
+      }
+
+      return SeasonArchivePage(
+        items: List.unmodifiable(parsedItems.values),
+        total: resolvedTotal,
+        offset: offset,
+        limit: browsePageSize,
+        rawCount: rows.length,
+      );
+    }
+
+    final filter = <String, Object>{
+      'type': const [2],
+      'tags': ['${query.season.year}年${query.season.cour.month}月'],
+      'nsfw': false,
+    };
+    if (query.format.metaTag != null) {
+      filter['metaTags'] = [query.format.metaTag!];
+    }
+
+    final response = await _publicDio.post<Object?>(
+      '/p1/search/subjects',
+      queryParameters: {
+        'limit': safeLimit,
+        'offset': offset,
+      },
+      data: {
+        'keyword': sanitizedKeyword,
+        'sort': query.sort.apiValue,
+        'filter': filter,
+      },
+    );
+
+    final body = response.data;
+    if (body is! Map || body['data'] is! List) {
+      throw const FormatException('Bangumi 季度番剧索引返回格式异常');
+    }
     final rows = body['data'] as List;
     if (rows.length > safeLimit) {
       throw const FormatException('Bangumi 季度分页条数超出上限');
@@ -204,7 +392,7 @@ class BangumiSeasonRepository implements SeasonRepository {
     );
   }
 
-  /// 将 Bangumi `/v0/search/subjects` 或 `/v0/subjects/{id}` 动画条目解析为统一海报卡片实体。
+  /// 将 Bangumi `/v0/search/subjects`、`/v0/subjects/{id}` 或 Next API `p1` 动画条目解析为统一海报卡片实体。
   static SeasonalAnimeItem? parseSearchSubjectItem(Object? raw) {
     if (raw is! Map) return null;
     final type = raw['type'];
@@ -213,7 +401,7 @@ class BangumiSeasonRepository implements SeasonRepository {
     final id = _positiveInt(raw['id']);
     if (id == null) return null;
 
-    final nameCn = _cleanText(raw['name_cn']);
+    final nameCn = _cleanText(raw['name_cn'] ?? raw['nameCN']);
     final name = _cleanText(raw['name']);
     if (nameCn.isEmpty && name.isEmpty) return null;
 
@@ -226,18 +414,32 @@ class BangumiSeasonRepository implements SeasonRepository {
         : _positiveInt(raw['rank']);
 
     final collectionMap = raw['collection'];
-    final doing =
-        collectionMap is Map ? (_positiveInt(collectionMap['doing']) ?? 0) : 0;
-    final wish =
-        collectionMap is Map ? (_positiveInt(collectionMap['wish']) ?? 0) : 0;
+    final doing = collectionMap is Map
+        ? (_positiveInt(collectionMap['doing'] ?? collectionMap['3']) ?? 0)
+        : 0;
+    final wish = collectionMap is Map
+        ? (_positiveInt(collectionMap['wish'] ?? collectionMap['1']) ?? 0)
+        : 0;
     final collect = collectionMap is Map
-        ? (_positiveInt(collectionMap['collect']) ?? 0)
+        ? (_positiveInt(collectionMap['collect'] ?? collectionMap['2']) ?? 0)
         : 0;
 
-    final eps =
-        _positiveInt(raw['eps']) ?? _positiveInt(raw['total_episodes']) ?? 0;
-    final platform = _cleanText(raw['platform']);
-    final airDate = _validIsoDate(raw['date']) ?? _validIsoDate(raw['air_date']);
+    final infoText = _cleanText(raw['info']);
+    final eps = _positiveInt(raw['eps']) ??
+        _positiveInt(raw['total_episodes']) ??
+        _extractEpsFromInfo(infoText) ??
+        0;
+    final rawPlatform = raw['platform'];
+    final platform = rawPlatform is String
+        ? _cleanText(rawPlatform)
+        : (rawPlatform is Map
+            ? _cleanText(rawPlatform['typeCN'] ?? rawPlatform['type'])
+            : '');
+    final airtime = raw['airtime'];
+    final airDate = _validIsoDate(raw['date']) ??
+        _validIsoDate(raw['air_date']) ??
+        (airtime is Map ? _validIsoDate(airtime['date']) : null) ??
+        _extractIsoDateFromInfo(infoText);
     final parsedDate = airDate != null ? DateTime.tryParse(airDate) : null;
 
     return SeasonalAnimeItem(
@@ -260,11 +462,30 @@ class BangumiSeasonRepository implements SeasonRepository {
       wishCount: wish,
       collectCount: collect,
       tags: _extractConciseTags(
-        metaTags: raw['meta_tags'],
+        metaTags: raw['meta_tags'] ?? raw['metaTags'],
         tags: raw['tags'],
         platform: platform,
       ),
     );
+  }
+
+  static int? _extractEpsFromInfo(String info) {
+    if (info.isEmpty) return null;
+    final m = RegExp(r'(?:^|\s|/)(\d{1,4})\s*话').firstMatch(info);
+    if (m == null) return null;
+    return _positiveInt(int.tryParse(m.group(1)!));
+  }
+
+  static String? _extractIsoDateFromInfo(String info) {
+    if (info.isEmpty) return null;
+    final iso = RegExp(r'\b(\d{4}-\d{2}-\d{2})\b').firstMatch(info);
+    if (iso != null) return _validIsoDate(iso.group(1));
+    final cn = RegExp(r'(\d{4})年(\d{1,2})月(\d{1,2})日').firstMatch(info);
+    if (cn == null) return null;
+    final y = cn.group(1)!;
+    final m = cn.group(2)!.padLeft(2, '0');
+    final d = cn.group(3)!.padLeft(2, '0');
+    return _validIsoDate('$y-$m-$d');
   }
 
   static List<String> _extractConciseTags({

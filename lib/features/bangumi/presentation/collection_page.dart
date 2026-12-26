@@ -8,6 +8,7 @@ import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
 import '../../library/data/local_anime_index.dart';
 import '../../library/presentation/library_drop_target.dart';
+import '../../settings/presentation/settings_controller.dart';
 import '../data/bangumi_collection_service.dart';
 import '../domain/bangumi_models.dart';
 import 'collection_poster.dart';
@@ -70,18 +71,29 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
     }
   }
 
+  static bool _isTokenAuthError(Object? error) {
+    if (error is BangumiTokenRequiredException) return true;
+    if (error is DioException) {
+      final code = error.response?.statusCode;
+      return code == 401 || code == 403;
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final apiMode = ref.watch(bangumiApiModeProvider);
+    final isP1 = apiMode.isP1;
     final account = ref.watch(collectionAccountProvider);
     final username = account.asData?.value;
-    if (username != null) {
+    final canFetchList = isP1 || username != null;
+
+    if (canFetchList) {
       // 后台静默同步全部五种收藏状态（在看/想看/看过/搁置/抛弃）至本地 SQLite 缓存。
       ref.watch(accountAllCollectionsSyncProvider);
     }
-    final list = username == null
-        ? null
-        : ref.watch(collectionsProvider(_type));
-    if (username != null) {
+    final list = canFetchList ? ref.watch(collectionsProvider(_type)) : null;
+    if (canFetchList) {
       ref.listen<AsyncValue<List<AnimeCollection>>>(
         collectionsProvider(_type),
         (prev, next) {
@@ -98,6 +110,14 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
         },
       );
     }
+    final p1TokenBlocked =
+        isP1 &&
+        list != null &&
+        !list.hasValue &&
+        !list.isLoading &&
+        list.hasError &&
+        _isTokenAuthError(list.error);
+
     final compact = MediaQuery.sizeOf(context).width < 670;
     final inset = compact ? 16.0 : 32.0;
     return Scaffold(
@@ -123,7 +143,21 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
                     icon: const Icon(Icons.search_rounded),
                     onPressed: () => context.go('/search'),
                   ),
-                  if (username != null) ...[
+                  if (isP1) ...[
+                    TextButton.icon(
+                      onPressed: () => context.go('/settings'),
+                      icon: const Icon(Icons.bolt_rounded, size: 18),
+                      label: Text(compact ? 'p1' : 'Next API p1'),
+                    ),
+                    if (!p1TokenBlocked)
+                      IconButton(
+                        tooltip: '刷新追番',
+                        icon: const Icon(Icons.refresh_rounded),
+                        onPressed: list!.isLoading
+                            ? null
+                            : () => ref.invalidate(collectionsProvider(_type)),
+                      ),
+                  ] else if (username != null) ...[
                     TextButton.icon(
                       onPressed: () => _chooseAccount(username),
                       icon: const Icon(Icons.account_circle_outlined, size: 20),
@@ -154,8 +188,19 @@ class _CollectionPageState extends ConsumerState<CollectionPage> {
                 ],
               ),
             ),
-            if (username != null) ...[
-              _toolbar(username, list!, inset, compact),
+            if (p1TokenBlocked)
+              Expanded(
+                child: _Message(
+                  icon: Icons.key_rounded,
+                  label: list.error is BangumiTokenRequiredException
+                      ? 'Next API (p1) 模式查看追番列表需先配置 Bangumi 个人令牌 (PAT)'
+                      : 'Bangumi 个人令牌 (PAT) 已失效或缺少权限，请前往设置重新填写',
+                  action: '前往设置填写令牌',
+                  onPressed: () => context.go('/settings'),
+                ),
+              )
+            else if (canFetchList) ...[
+              _toolbar(username ?? 'p1', list!, inset, compact),
               Expanded(
                 child: list.when(
                   // 已有缓存列表时刷新保留旧画面可继续浏览；无缓存（首次或失败后重试）时主区域直接切到居中加载态，避免报错与右上角转圈并存。

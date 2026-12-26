@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../bangumi/domain/bangumi_models.dart';
 import '../../season/data/bangumi_season_repository.dart';
 import '../../season/domain/anime_season.dart';
 import '../domain/anime_search_models.dart';
@@ -24,9 +25,13 @@ abstract interface class AnimeSearchRepository {
 /// - 支持纯数字 ID 或 `bgm.tv/subject/<id>` 链接直达精准条目；
 /// - 常规关键词走 `POST /v0/search/subjects`，默认限定 `type: [2]`（动画）并过滤 `nsfw: false`。
 class BangumiSearchRepository implements AnimeSearchRepository {
-  BangumiSearchRepository(this._publicDio);
+  BangumiSearchRepository(
+    this._publicDio, {
+    this.apiMode = BangumiApiMode.v0,
+  });
 
   final Dio _publicDio;
+  final BangumiApiMode apiMode;
 
   static const int minPageSize = 1;
   static const int maxPageSize = 50;
@@ -68,17 +73,22 @@ class BangumiSearchRepository implements AnimeSearchRepository {
       'nsfw': false,
     };
     if (query.format.metaTag != null) {
-      filter['meta_tags'] = [query.format.metaTag!];
+      filter[apiMode.isP1 ? 'metaTags' : 'meta_tags'] = [query.format.metaTag!];
     }
     final year = query.year;
     if (year != null && year >= AnimeSeason.minYear) {
-      final y4 = year.toString().padLeft(4, '0');
-      final nextY4 = (year + 1).toString().padLeft(4, '0');
-      filter['air_date'] = ['>=$y4-01-01', '<$nextY4-01-01'];
+      if (apiMode.isP1) {
+        // Next API p1 服务端 `filter.date` 目前恒返回空，改用官方年份标签 `tags: ["YYYY年"]` 筛选
+        filter['tags'] = ['$year年'];
+      } else {
+        final y4 = year.toString().padLeft(4, '0');
+        final nextY4 = (year + 1).toString().padLeft(4, '0');
+        filter['air_date'] = ['>=$y4-01-01', '<$nextY4-01-01'];
+      }
     }
 
     final response = await _publicDio.post<Object?>(
-      '/v0/search/subjects',
+      apiMode.isP1 ? '/p1/search/subjects' : '/v0/search/subjects',
       queryParameters: {
         'limit': safeLimit,
         'offset': offset,
@@ -121,7 +131,9 @@ class BangumiSearchRepository implements AnimeSearchRepository {
 
   Future<AnimeSearchPage> _lookupDirectSubject(int subjectId) async {
     try {
-      final response = await _publicDio.get<Object?>('/v0/subjects/$subjectId');
+      final response = await _publicDio.get<Object?>(
+        apiMode.isP1 ? '/p1/subjects/$subjectId' : '/v0/subjects/$subjectId',
+      );
       final body = response.data;
       if (body is! Map) {
         throw const FormatException('Bangumi 条目返回格式异常');

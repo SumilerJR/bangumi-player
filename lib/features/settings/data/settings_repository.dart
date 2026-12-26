@@ -10,7 +10,9 @@ import 'package:path_provider/path_provider.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/dandan_auth_interceptor.dart';
 import '../../../core/player/player_engine.dart';
+import '../../bangumi/domain/bangumi_models.dart';
 import '../../danmaku/domain/danmaku_models.dart';
+import '../domain/app_shortcuts.dart';
 
 class SettingsKeys {
   const SettingsKeys._();
@@ -22,6 +24,7 @@ class SettingsKeys {
 
   static const bangumiPat = 'bangumi_pat';
   static const syncThreshold = 'bangumi_sync_threshold';
+  static const bangumiApiMode = 'bangumi_api_mode';
 
   static const videoShaderPreset = 'video_shader_preset';
   static const videoInterpolationMode = 'video_interpolation_mode';
@@ -62,12 +65,26 @@ class BangumiSettingsConfig {
   const BangumiSettingsConfig({
     this.personalAccessToken = '',
     this.syncThreshold = AppConstants.defaultSyncThreshold,
+    this.apiMode = BangumiApiMode.v0,
   });
 
   final String personalAccessToken;
   final double syncThreshold;
+  final BangumiApiMode apiMode;
 
   bool get hasToken => personalAccessToken.trim().isNotEmpty;
+
+  BangumiSettingsConfig copyWith({
+    String? personalAccessToken,
+    double? syncThreshold,
+    BangumiApiMode? apiMode,
+  }) {
+    return BangumiSettingsConfig(
+      personalAccessToken: personalAccessToken ?? this.personalAccessToken,
+      syncThreshold: syncThreshold ?? this.syncThreshold,
+      apiMode: apiMode ?? this.apiMode,
+    );
+  }
 }
 
 /// 播放器通用体验偏好（截图保存目录与播完自动连播下一集开关），异步落盘至独立 JSON 文件。
@@ -269,9 +286,13 @@ class SettingsRepository {
       final threshold =
           double.tryParse(map[SettingsKeys.syncThreshold] ?? '') ??
               AppConstants.defaultSyncThreshold;
+      final apiMode = BangumiApiMode.fromString(
+        map[SettingsKeys.bangumiApiMode],
+      );
       return BangumiSettingsConfig(
         personalAccessToken: token,
         syncThreshold: threshold.clamp(0.5, 0.98),
+        apiMode: apiMode,
       );
     }
 
@@ -279,9 +300,13 @@ class SettingsRepository {
     final thresholdRaw = await _readValue(SettingsKeys.syncThreshold);
     final threshold =
         double.tryParse(thresholdRaw ?? '') ?? AppConstants.defaultSyncThreshold;
+    final apiMode = BangumiApiMode.fromString(
+      await _readValue(SettingsKeys.bangumiApiMode),
+    );
     return BangumiSettingsConfig(
       personalAccessToken: token,
       syncThreshold: threshold.clamp(0.5, 0.98),
+      apiMode: apiMode,
     );
   }
 
@@ -290,6 +315,7 @@ class SettingsRepository {
       SettingsKeys.bangumiPat: config.personalAccessToken.trim(),
       SettingsKeys.syncThreshold:
           config.syncThreshold.clamp(0.5, 0.98).toStringAsFixed(2),
+      SettingsKeys.bangumiApiMode: config.apiMode.storageValue,
     });
   }
 
@@ -423,6 +449,114 @@ class SettingsRepository {
         'autoPlayNextEpisode': config.autoPlayNextEpisode,
       };
       await file.writeAsString(jsonEncode(payload), flush: true);
+    } catch (_) {}
+  }
+
+  Future<File> _shortcutsFile() async {
+    final dir = await _supportDirProvider();
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return File(p.join(dir.path, 'shortcuts_config.json'));
+  }
+
+  /// 应用全局与播放器快捷键配置持久化（独立 JSON 文件，零钥匙串 IPC）。
+  Future<AppShortcutsConfig> loadShortcutsConfig({
+    bool? isMacOSOverride,
+  }) async {
+    try {
+      final file = await _shortcutsFile();
+      if (!file.existsSync()) {
+        return AppShortcutsConfig.defaults(isMacOSOverride: isMacOSOverride);
+      }
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) {
+        return AppShortcutsConfig.defaults(isMacOSOverride: isMacOSOverride);
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return AppShortcutsConfig.fromJson(
+          decoded,
+          isMacOSOverride: isMacOSOverride,
+        );
+      }
+    } catch (_) {}
+    return AppShortcutsConfig.defaults(isMacOSOverride: isMacOSOverride);
+  }
+
+  Future<void> saveShortcutsConfig(AppShortcutsConfig config) async {
+    try {
+      final file = await _shortcutsFile();
+      await file.writeAsString(jsonEncode(config.toJson()), flush: true);
+    } catch (_) {}
+  }
+
+  Future<File> _subtitlePreferencesFile() async {
+    final dir = await _supportDirProvider();
+    if (!dir.existsSync()) {
+      await dir.create(recursive: true);
+    }
+    return File(p.join(dir.path, 'subtitle_preferences.json'));
+  }
+
+  /// 按番剧所在目录读取上次记住的字幕开关/轨道偏好（切集与重启应用后自动延续）。
+  Future<SubtitleTrackPreference?> loadSubtitlePreferenceForDirectory(
+    String directoryPath,
+  ) async {
+    final normDir = p.normalize(directoryPath);
+    try {
+      final file = await _subtitlePreferencesFile();
+      if (!file.existsSync()) return null;
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      return SubtitleTrackPreference.fromJson(decoded[normDir]);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 持久化单个番剧目录的字幕开关/轨道偏好（按最近使用时间最多保留 200 个目录）。
+  Future<void> saveSubtitlePreferenceForDirectory(
+    String directoryPath,
+    SubtitleTrackPreference preference,
+  ) async {
+    final normDir = p.normalize(directoryPath);
+    try {
+      final file = await _subtitlePreferencesFile();
+      final map = <String, Map<String, Object?>>{};
+      if (file.existsSync()) {
+        final raw = await file.readAsString();
+        if (raw.trim().isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            for (final entry in decoded.entries) {
+              if (entry.key is String && entry.value is Map) {
+                map[entry.key as String] = Map<String, Object?>.from(
+                  entry.value as Map,
+                );
+              }
+            }
+          }
+        }
+      }
+      map[normDir] = {
+        ...preference.toJson(),
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
+      };
+      if (map.length > 200) {
+        final sortedKeys = map.keys.toList()
+          ..sort((a, b) {
+            final ta = (map[a]?['updatedAt'] as num?)?.toInt() ?? 0;
+            final tb = (map[b]?['updatedAt'] as num?)?.toInt() ?? 0;
+            return tb.compareTo(ta);
+          });
+        for (final stale in sortedKeys.skip(200)) {
+          map.remove(stale);
+        }
+      }
+      await file.writeAsString(jsonEncode(map), flush: true);
     } catch (_) {}
   }
 }

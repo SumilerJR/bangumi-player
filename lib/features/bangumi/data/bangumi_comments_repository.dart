@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import '../../../core/constants/app_constants.dart';
 import '../../library/data/library_scanner.dart';
 import '../../library/domain/episode_match.dart';
+import '../../settings/presentation/settings_controller.dart';
 import '../domain/bangumi_comment_models.dart';
 import '../domain/bangumi_models.dart';
 import 'bangumi_api_service.dart';
@@ -30,11 +31,13 @@ class BangumiCommentsRepository {
   BangumiCommentsRepository({
     required Dio nextDio,
     required Dio publicV0Dio,
+    this.apiMode = BangumiApiMode.v0,
   })  : _nextDio = nextDio,
         _publicV0Dio = publicV0Dio;
 
   final Dio _nextDio;
   final Dio _publicV0Dio;
+  final BangumiApiMode apiMode;
 
   /// 拉取番剧吐槽箱短评列表（支持分页加载更多，自动过滤仅打分但未写文字的空条目）。
   Future<BangumiPagedList<BangumiSubjectComment>> fetchSubjectComments(
@@ -289,8 +292,9 @@ class BangumiCommentsRepository {
 
   Future<BangumiSubject?> _searchTopAnimeSubject(String keyword) async {
     try {
-      final resp = await _publicV0Dio.post<Map<String, dynamic>>(
-        '/v0/search/subjects',
+      final resp = await (apiMode.isP1 ? _nextDio : _publicV0Dio)
+          .post<Map<String, dynamic>>(
+        apiMode.isP1 ? '/p1/search/subjects' : '/v0/search/subjects',
         queryParameters: const {'limit': 5},
         data: {
           'keyword': keyword.trim(),
@@ -320,10 +324,11 @@ class BangumiCommentsRepository {
     const limit = 100;
     try {
       while (offset < 2000) {
-        final resp = await _publicV0Dio.get<Map<String, dynamic>>(
-          '/v0/episodes',
+        final resp = await (apiMode.isP1 ? _nextDio : _publicV0Dio)
+            .get<Map<String, dynamic>>(
+          apiMode.isP1 ? '/p1/subjects/$subjectId/episodes' : '/v0/episodes',
           queryParameters: {
-            'subject_id': subjectId,
+            if (!apiMode.isP1) 'subject_id': subjectId,
             'type': 0,
             'limit': limit,
             'offset': offset,
@@ -352,6 +357,7 @@ final bangumiCommentsRepositoryProvider =
   return BangumiCommentsRepository(
     nextDio: ref.watch(nextBangumiDioProvider),
     publicV0Dio: ref.watch(publicBangumiDioProvider),
+    apiMode: ref.watch(bangumiApiModeProvider),
   );
 });
 

@@ -13,6 +13,9 @@ import 'app/app.dart';
 import 'core/network/bangumi_image_cache.dart';
 import 'core/network/system_proxy_resolver.dart';
 import 'core/window/desktop_window_persistence.dart';
+import 'features/bangumi/domain/bangumi_models.dart';
+import 'features/settings/data/settings_repository.dart';
+import 'features/settings/presentation/settings_controller.dart';
 
 typedef _MpvSetWakeupNative = ffi.Void Function(
   ffi.Pointer<ffi.Void> ctx,
@@ -124,9 +127,17 @@ Future<void> main() async {
     }
   }
 
+  var initialApiMode = BangumiApiMode.v0;
+  try {
+    initialApiMode = (await SettingsRepository().loadBangumiConfig()).apiMode;
+  } catch (_) {}
+
   runApp(
-    const ProviderScope(
-      child: BangumiPlayerApp(),
+    ProviderScope(
+      overrides: [
+        initialBangumiApiModeProvider.overrideWithValue(initialApiMode),
+      ],
+      child: const BangumiPlayerApp(),
     ),
   );
 }

@@ -2,11 +2,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bangumi/data/bangumi_api_service.dart';
 import '../../season/domain/anime_season.dart';
+import '../../settings/presentation/settings_controller.dart';
 import '../data/bangumi_search_repository.dart';
 import '../domain/anime_search_models.dart';
 
 final animeSearchRepositoryProvider = Provider<AnimeSearchRepository>((ref) {
-  return BangumiSearchRepository(ref.watch(publicBangumiDioProvider));
+  return BangumiSearchRepository(
+    ref.watch(publicBangumiDioProvider),
+    apiMode: ref.watch(bangumiApiModeProvider),
+  );
 });
 
 final searchHistoryStoreProvider = Provider<SearchHistoryStore>((ref) {

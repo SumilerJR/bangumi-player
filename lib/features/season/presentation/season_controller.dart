@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bangumi/data/bangumi_api_service.dart';
+import '../../settings/presentation/settings_controller.dart';
 import '../data/bangumi_season_repository.dart';
 import '../domain/anime_season.dart';
 
@@ -8,7 +9,10 @@ import '../domain/anime_season.dart';
 final seasonClockProvider = Provider<DateTime Function()>((_) => DateTime.now);
 
 final seasonRepositoryProvider = Provider<SeasonRepository>((ref) {
-  return BangumiSeasonRepository(ref.watch(publicBangumiDioProvider));
+  return BangumiSeasonRepository(
+    ref.watch(publicBangumiDioProvider),
+    apiMode: ref.watch(bangumiApiModeProvider),
+  );
 });
 
 /// 新番页面交互筛选状态（同时管理「每日放送」与「季度索引」两套子视图偏好）。
