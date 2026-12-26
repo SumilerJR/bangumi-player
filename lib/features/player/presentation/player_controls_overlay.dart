@@ -11,6 +11,8 @@ import '../../../core/player/vapoursynth_manager.dart';
 import '../../../core/player/video_screenshot_service.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
 import '../../danmaku/presentation/danmaku_settings_sheet.dart';
+import '../../settings/domain/app_shortcuts.dart';
+import '../../settings/presentation/settings_controller.dart';
 import 'player_controller.dart';
 
 class PlayerControlsOverlay extends ConsumerWidget {
@@ -21,6 +23,8 @@ class PlayerControlsOverlay extends ConsumerWidget {
     required this.onBack,
     required this.onUserInteraction,
     required this.onOpenDanmakuSearch,
+    this.episodeLabelOverride,
+    this.episodeTitle,
     this.onOpenDanmakuSettings,
     this.onCaptureScreenshot,
     this.onOpenScreenshotDirectory,
@@ -34,6 +38,8 @@ class PlayerControlsOverlay extends ConsumerWidget {
   final VoidCallback onBack;
   final VoidCallback onUserInteraction;
   final VoidCallback onOpenDanmakuSearch;
+  final String? episodeLabelOverride;
+  final String? episodeTitle;
   final VoidCallback? onOpenDanmakuSettings;
   final ValueChanged<VideoScreenshotMode>? onCaptureScreenshot;
   final VoidCallback? onOpenScreenshotDirectory;
@@ -81,11 +87,16 @@ class PlayerControlsOverlay extends ConsumerWidget {
         danmakuState.animeTitle ??
         viewState.fileName ??
         '本地番剧播放';
-    final epLabel = viewState.formattedEpisodeLabel;
+    final epLabel = episodeLabelOverride ?? viewState.formattedEpisodeLabel;
+    final cleanEpTitle = episodeTitle?.trim() ?? '';
+    final headerTitle = [
+      primaryTitle,
+      if (epLabel != null && epLabel.isNotEmpty) epLabel,
+      if (cleanEpTitle.isNotEmpty) cleanEpTitle,
+    ].join(' · ');
 
     final enhancementBadge = viewState.enhancementBadgeLabel;
     final subtitleParts = <String>[
-      ?epLabel,
       ?enhancementBadge,
       if (danmakuState.isLoading)
         '正在装载弹幕…'
@@ -142,14 +153,18 @@ class PlayerControlsOverlay extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            primaryTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
+                          Tooltip(
+                            message: headerTitle,
+                            waitDuration: const Duration(milliseconds: 500),
+                            child: Text(
+                              headerTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                           if (subtitleParts.isNotEmpty)
@@ -440,33 +455,49 @@ class PlayerControlsOverlay extends ConsumerWidget {
                       if (viewState.filePath != null &&
                           onCaptureScreenshot != null)
                         Builder(
-                          builder: (btnContext) => IconButton(
-                            tooltip: '一键截图（S 纯净 / Shift+S 含弹幕）',
-                            icon: const Icon(
-                              Icons.photo_camera_outlined,
-                              size: 21,
-                            ),
-                            color: Colors.white,
-                            onPressed: () => _openAnchored(
-                              btnContext,
-                              maxWidth: 304,
-                              builder: (popoverCtx) => _ScreenshotPopover(
-                                shaderPreset: viewState.shaderPreset,
-                                interpolationMode: viewState.interpolationMode,
-                                danmakuEnabled: danmakuState.config.enabled,
-                                onSelectMode: (mode) {
-                                  Navigator.of(popoverCtx).pop();
-                                  onCaptureScreenshot!(mode);
-                                },
-                                onOpenFolder: onOpenScreenshotDirectory == null
-                                    ? null
-                                    : () {
-                                        Navigator.of(popoverCtx).pop();
-                                        onOpenScreenshotDirectory!();
-                                      },
+                          builder: (btnContext) {
+                            final shortcuts = ref.watch(appShortcutsProvider);
+                            final cleanShotLabel = shortcuts
+                                .bindingOf(AppShortcutAction.screenshotClean)
+                                .formatDisplayLabel();
+                            final fullShotLabel = shortcuts
+                                .bindingOf(
+                                  AppShortcutAction.screenshotWithDanmaku,
+                                )
+                                .formatDisplayLabel();
+                            return IconButton(
+                              tooltip:
+                                  '一键截图（$cleanShotLabel 纯净 / $fullShotLabel 含弹幕）',
+                              icon: const Icon(
+                                Icons.photo_camera_outlined,
+                                size: 21,
                               ),
-                            ),
-                          ),
+                              color: Colors.white,
+                              onPressed: () => _openAnchored(
+                                btnContext,
+                                maxWidth: 320,
+                                builder: (popoverCtx) => _ScreenshotPopover(
+                                  shaderPreset: viewState.shaderPreset,
+                                  interpolationMode:
+                                      viewState.interpolationMode,
+                                  danmakuEnabled: danmakuState.config.enabled,
+                                  cleanShortcutLabel: cleanShotLabel,
+                                  fullShortcutLabel: fullShotLabel,
+                                  onSelectMode: (mode) {
+                                    Navigator.of(popoverCtx).pop();
+                                    onCaptureScreenshot!(mode);
+                                  },
+                                  onOpenFolder:
+                                      onOpenScreenshotDirectory == null
+                                          ? null
+                                          : () {
+                                              Navigator.of(popoverCtx).pop();
+                                              onOpenScreenshotDirectory!();
+                                            },
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       if (viewState.filePath != null &&
                           viewState.subtitleTracks.length > 1)
@@ -486,7 +517,7 @@ class PlayerControlsOverlay extends ConsumerWidget {
                                 : BangumiTheme.stageAccentPink,
                             onPressed: () => _openAnchored(
                               btnContext,
-                              maxWidth: 248,
+                              maxWidth: 320,
                               builder: (_) => const _SubtitleTracksPopover(),
                             ),
                           ),
@@ -933,14 +964,18 @@ class _SubtitleTracksPopover extends ConsumerWidget {
             ),
           ),
           for (final sub in viewState.subtitleTracks)
-            BangumiSelectableRow(
-              label: sub.label,
-              checked: viewState.activeSubtitleId == sub.id,
-              leadingIcon: sub.id == PlayerSubtitleOption.off.id
-                  ? Icons.closed_caption_off_outlined
-                  : Icons.closed_caption_rounded,
-              dark: true,
-              onTap: () => controller.selectSubtitleTrack(sub.id),
+            Tooltip(
+              message: sub.externalPath ?? sub.label,
+              waitDuration: const Duration(milliseconds: 500),
+              child: BangumiSelectableRow(
+                label: sub.label,
+                checked: viewState.activeSubtitleId == sub.id,
+                leadingIcon: sub.id == PlayerSubtitleOption.off.id
+                    ? Icons.closed_caption_off_outlined
+                    : Icons.closed_caption_rounded,
+                dark: true,
+                onTap: () => controller.selectSubtitleTrack(sub.id),
+              ),
             ),
         ],
       ),
@@ -1011,6 +1046,8 @@ class _ScreenshotPopover extends StatelessWidget {
     required this.shaderPreset,
     required this.interpolationMode,
     required this.danmakuEnabled,
+    required this.cleanShortcutLabel,
+    required this.fullShortcutLabel,
     required this.onSelectMode,
     this.onOpenFolder,
   });
@@ -1018,6 +1055,8 @@ class _ScreenshotPopover extends StatelessWidget {
   final ShaderPreset shaderPreset;
   final InterpolationMode interpolationMode;
   final bool danmakuEnabled;
+  final String cleanShortcutLabel;
+  final String fullShortcutLabel;
   final ValueChanged<VideoScreenshotMode> onSelectMode;
   final VoidCallback? onOpenFolder;
 
@@ -1065,7 +1104,7 @@ class _ScreenshotPopover extends StatelessWidget {
           ),
           BangumiSelectableRow(
             label: '纯净截图（无弹幕）',
-            trailingText: 'S',
+            trailingText: cleanShortcutLabel,
             checked: false,
             leadingIcon: Icons.crop_original_rounded,
             dark: true,
@@ -1073,7 +1112,7 @@ class _ScreenshotPopover extends StatelessWidget {
           ),
           BangumiSelectableRow(
             label: danmakuEnabled ? '完整截图（含弹幕）' : '完整截图（弹幕已关）',
-            trailingText: 'Shift+S',
+            trailingText: fullShortcutLabel,
             checked: false,
             leadingIcon: Icons.subtitles_rounded,
             dark: true,

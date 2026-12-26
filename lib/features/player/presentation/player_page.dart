@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,8 +14,11 @@ import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/player/video_screenshot_service.dart';
 import '../../../core/utils/external_url_launcher.dart';
+import '../../bangumi/data/bangumi_api_service.dart';
 import '../../bangumi/data/bangumi_comments_repository.dart';
+import '../../bangumi/data/bangumi_subject_detail_service.dart';
 import '../../bangumi/domain/bangumi_comment_models.dart';
+import '../../bangumi/domain/bangumi_models.dart';
 import '../../bangumi/presentation/bangumi_comment_widgets.dart';
 import '../../danmaku/data/danmaku_repository.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
@@ -24,6 +26,8 @@ import '../../danmaku/presentation/danmaku_filter_dialog.dart';
 import '../../danmaku/presentation/danmaku_overlay.dart';
 import '../../danmaku/presentation/danmaku_search_dialog.dart';
 import '../../danmaku/presentation/danmaku_settings_sheet.dart';
+import '../../library/presentation/local_episode_tile.dart';
+import '../../settings/domain/app_shortcuts.dart';
 import '../../settings/presentation/settings_controller.dart';
 import 'player_controller.dart';
 import 'player_controls_overlay.dart';
@@ -55,6 +59,46 @@ final _playerEpisodeDiscussionProvider = FutureProvider.autoDispose
           filePath: key.filePath,
           episodeSort: key.episodeSort,
         );
+  },
+  retry: (_, _) => null,
+);
+
+/// 按 Bangumi 条目 ID 懒加载并内存缓存正片与 SP 章节列表，
+/// 供播放页右侧「选集」工作台展示每集官方中文/原名集名。
+/// 优先复用番剧详情页已缓存的章节数据（零网络请求）；未命中时单次拉取全部分类避免发两次请求。
+final playerPlaylistEpisodesProvider =
+    FutureProvider.family<List<BangumiEpisode>, int>(
+  (ref, subjectId) async {
+    if (subjectId <= 0) return const <BangumiEpisode>[];
+    if (ref.read(subjectDetailProvider(subjectId).exists)) {
+      final cached = ref.read(subjectDetailProvider(subjectId)).asData?.value;
+      if (cached != null && cached.episodes.isNotEmpty) {
+        return List<BangumiEpisode>.unmodifiable([
+          for (final ep in cached.episodes)
+            if (ep.type == 0 || ep.type == 1)
+              BangumiEpisode(
+                id: ep.id,
+                subjectId: ep.subjectId,
+                type: ep.type,
+                sort: ep.sort,
+                name: ep.name,
+                nameCn: ep.nameCn,
+              ),
+        ]);
+      }
+    }
+    final api = BangumiApiService(
+      ref.watch(publicBangumiDioProvider),
+      apiMode: ref.watch(bangumiApiModeProvider),
+    );
+    try {
+      final all = await api.getAllEpisodes(subjectId);
+      return List<BangumiEpisode>.unmodifiable(
+        all.where((ep) => ep.type == 0 || ep.type == 1),
+      );
+    } catch (_) {
+      return const <BangumiEpisode>[];
+    }
   },
   retry: (_, _) => null,
 );
@@ -392,10 +436,43 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     }
   }
 
+  static BangumiEpisode? _matchCurrentEpisode(
+    PlayerViewState viewState,
+    List<BangumiEpisode> episodes,
+  ) {
+    if (episodes.isEmpty) return null;
+    final epId = viewState.bgmEpisodeId;
+    if (epId != null && epId > 0) {
+      for (final ep in episodes) {
+        if (ep.id == epId) return ep;
+      }
+    }
+    final sort = viewState.parsedEpisode;
+    if (sort != null && sort.isFinite) {
+      for (final ep in episodes) {
+        if (ep.type == 0 && (ep.sort - sort).abs() < 1e-4) return ep;
+      }
+    }
+    return null;
+  }
+
+  static String? _formatCurrentEpisodeLabel(
+    PlayerViewState viewState,
+    BangumiEpisode? matchedEp,
+  ) {
+    if (matchedEp != null && matchedEp.type == 1) {
+      final s = matchedEp.sort;
+      return 'SP ${s.truncateToDouble() == s ? s.toInt() : s}';
+    }
+    return viewState.formattedEpisodeLabel;
+  }
+
   Widget _buildVideoStage({
     required PlayerViewState viewState,
     required DanmakuState danmakuState,
     required bool isFullscreen,
+    String? currentEpisodeLabel,
+    String? currentEpisodeTitle,
   }) {
     final engine = ref.watch(playerEngineProvider);
     final controller = ref.read(playerControllerProvider.notifier);
@@ -626,6 +703,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             PlayerControlsOverlay(
               visible: _controlsVisible && !viewState.isPreparing,
               showTopBar: isFullscreen,
+              episodeLabelOverride: currentEpisodeLabel,
+              episodeTitle: currentEpisodeTitle,
               onUserInteraction: _showControlsTemporarily,
               onOpenDanmakuSearch: _openDanmakuSearch,
               onCaptureScreenshot: _captureScreenshot,
@@ -703,14 +782,29 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final windowSize = MediaQuery.sizeOf(context);
     final canDockSideWorkbench = windowSize.width >= 860 && !isFullscreen;
 
+    final effectiveSubjectId = viewState.bgmSubjectId ??
+        viewState.playlist.map((f) => f.bgmSubjectId).nonNulls.firstOrNull;
+    final bgmEpisodes = (effectiveSubjectId != null && effectiveSubjectId > 0)
+        ? (ref
+                .watch(playerPlaylistEpisodesProvider(effectiveSubjectId))
+                .asData
+                ?.value ??
+            const <BangumiEpisode>[])
+        : const <BangumiEpisode>[];
+    final currentEpisode = _matchCurrentEpisode(viewState, bgmEpisodes);
+    final currentEpisodeLabel =
+        _formatCurrentEpisodeLabel(viewState, currentEpisode);
+    final currentEpisodeTitle = currentEpisode?.bilingualTitle ?? '';
+
     final mainTitle = [
       viewState.subjectTitle ??
           danmakuState.animeTitle ??
           (viewState.fileName != null
               ? p.basenameWithoutExtension(viewState.fileName!)
               : '播放工作台'),
-      if (viewState.formattedEpisodeLabel != null)
-        viewState.formattedEpisodeLabel!,
+      if (currentEpisodeLabel != null && currentEpisodeLabel.isNotEmpty)
+        currentEpisodeLabel,
+      if (currentEpisodeTitle.isNotEmpty) currentEpisodeTitle,
     ].join(' · ');
 
     final subCaption = viewState.fileName == null
@@ -733,45 +827,61 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             viewState.fileName!,
           ].join('  ·  ');
 
+    final shortcuts = ref.watch(appShortcutsProvider);
+
+    void guardTextInput(AppShortcutAction action, VoidCallback run) {
+      final binding = shortcuts.bindingOf(action);
+      if (_isEditingTextInput && !binding.hasPrimaryModifier) return;
+      run();
+    }
+
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.space): () {
-          _showControlsTemporarily();
-          controller.togglePlayOrPause();
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
-          _showControlsTemporarily();
-          controller.seekRelative(const Duration(seconds: -5));
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () {
-          _showControlsTemporarily();
-          controller.seekRelative(const Duration(seconds: 5));
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-          _showControlsTemporarily();
-          controller.adjustVolume(5);
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-          _showControlsTemporarily();
-          controller.adjustVolume(-5);
-        },
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          _showControlsTemporarily();
-          controller.exitFullscreen();
-        },
-        const SingleActivator(LogicalKeyboardKey.keyF): () {
-          if (_isEditingTextInput) return;
-          _showControlsTemporarily();
-          controller.toggleFullscreen();
-        },
-        const SingleActivator(LogicalKeyboardKey.keyS): () {
-          if (_isEditingTextInput) return;
-          unawaited(_captureScreenshot(VideoScreenshotMode.cleanVideo));
-        },
-        const SingleActivator(LogicalKeyboardKey.keyS, shift: true): () {
-          if (_isEditingTextInput) return;
-          unawaited(_captureScreenshot(VideoScreenshotMode.withDanmaku));
-        },
+        shortcuts.bindingOf(AppShortcutAction.togglePlayPause).toActivator():
+            () => guardTextInput(AppShortcutAction.togglePlayPause, () {
+                  _showControlsTemporarily();
+                  controller.togglePlayOrPause();
+                }),
+        shortcuts.bindingOf(AppShortcutAction.seekBackward).toActivator():
+            () => guardTextInput(AppShortcutAction.seekBackward, () {
+                  _showControlsTemporarily();
+                  controller.seekRelative(const Duration(seconds: -5));
+                }),
+        shortcuts.bindingOf(AppShortcutAction.seekForward).toActivator():
+            () => guardTextInput(AppShortcutAction.seekForward, () {
+                  _showControlsTemporarily();
+                  controller.seekRelative(const Duration(seconds: 5));
+                }),
+        shortcuts.bindingOf(AppShortcutAction.volumeUp).toActivator():
+            () => guardTextInput(AppShortcutAction.volumeUp, () {
+                  _showControlsTemporarily();
+                  controller.adjustVolume(5);
+                }),
+        shortcuts.bindingOf(AppShortcutAction.volumeDown).toActivator():
+            () => guardTextInput(AppShortcutAction.volumeDown, () {
+                  _showControlsTemporarily();
+                  controller.adjustVolume(-5);
+                }),
+        shortcuts.bindingOf(AppShortcutAction.exitFullscreen).toActivator():
+            () {
+              _showControlsTemporarily();
+              controller.exitFullscreen();
+            },
+        shortcuts.bindingOf(AppShortcutAction.toggleFullscreen).toActivator():
+            () => guardTextInput(AppShortcutAction.toggleFullscreen, () {
+                  _showControlsTemporarily();
+                  controller.toggleFullscreen();
+                }),
+        shortcuts.bindingOf(AppShortcutAction.screenshotClean).toActivator():
+            () => guardTextInput(AppShortcutAction.screenshotClean, () {
+                  unawaited(_captureScreenshot(VideoScreenshotMode.cleanVideo));
+                }),
+        shortcuts
+            .bindingOf(AppShortcutAction.screenshotWithDanmaku)
+            .toActivator(): () =>
+            guardTextInput(AppShortcutAction.screenshotWithDanmaku, () {
+              unawaited(_captureScreenshot(VideoScreenshotMode.withDanmaku));
+            }),
       },
       child: Focus(
         focusNode: _focusNode,
@@ -789,6 +899,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     viewState: viewState,
                     danmakuState: danmakuState,
                     isFullscreen: true,
+                    currentEpisodeLabel: currentEpisodeLabel,
+                    currentEpisodeTitle: currentEpisodeTitle,
                   )
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -809,13 +921,19 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      mainTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w700,
+                                    Tooltip(
+                                      message: mainTitle,
+                                      waitDuration: const Duration(
+                                        milliseconds: 500,
+                                      ),
+                                      child: Text(
+                                        mainTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(height: 2),
@@ -899,6 +1017,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                       viewState: viewState,
                                       danmakuState: danmakuState,
                                       isFullscreen: false,
+                                      currentEpisodeLabel: currentEpisodeLabel,
+                                      currentEpisodeTitle: currentEpisodeTitle,
                                     ),
                                   ),
                                 ),
@@ -1240,6 +1360,8 @@ class _PlayerSideWorkbench extends ConsumerWidget {
                     child: _PlaylistEpisodesTab(
                       playlist: viewState.playlist,
                       activeFilePath: viewState.filePath,
+                      bgmSubjectId: viewState.bgmSubjectId,
+                      active: activeTab == _SideTab.episodes,
                     ),
                   ),
                 ),
@@ -1576,17 +1698,65 @@ class _MiniStepButton extends StatelessWidget {
   }
 }
 
-class _PlaylistEpisodesTab extends ConsumerWidget {
+class _PlaylistEpisodesTab extends ConsumerStatefulWidget {
   const _PlaylistEpisodesTab({
     required this.playlist,
     required this.activeFilePath,
+    required this.bgmSubjectId,
+    required this.active,
   });
 
   final List<LocalMediaFile> playlist;
   final String? activeFilePath;
+  final int? bgmSubjectId;
+  final bool active;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_PlaylistEpisodesTab> createState() =>
+      _PlaylistEpisodesTabState();
+}
+
+class _PlaylistEpisodesTabState extends ConsumerState<_PlaylistEpisodesTab> {
+  bool _hasActivated = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _hasActivated = widget.active;
+  }
+
+  @override
+  void didUpdateWidget(covariant _PlaylistEpisodesTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !_hasActivated) {
+      _hasActivated = true;
+    }
+  }
+
+  static BangumiEpisode? _matchEpisode(
+    LocalMediaFile item,
+    List<BangumiEpisode> episodes,
+  ) {
+    if (episodes.isEmpty) return null;
+    if (item.bgmEpisodeId != null && item.bgmEpisodeId! > 0) {
+      for (final ep in episodes) {
+        if (ep.id == item.bgmEpisodeId) return ep;
+      }
+    }
+    final sort = item.episodeSort;
+    if (sort != null && sort.isFinite && sort >= 0) {
+      for (final ep in episodes) {
+        if (ep.type == 0 && (ep.sort - sort).abs() < 1e-4) {
+          return ep;
+        }
+      }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final playlist = widget.playlist;
     if (playlist.isEmpty) {
       return Center(
         child: Padding(
@@ -1604,6 +1774,18 @@ class _PlaylistEpisodesTab extends ConsumerWidget {
       );
     }
 
+    final effectiveSubjectId = widget.bgmSubjectId ??
+        playlist.map((f) => f.bgmSubjectId).nonNulls.firstOrNull;
+    final episodes = (_hasActivated &&
+            effectiveSubjectId != null &&
+            effectiveSubjectId > 0)
+        ? (ref
+                .watch(playerPlaylistEpisodesProvider(effectiveSubjectId))
+                .asData
+                ?.value ??
+            const <BangumiEpisode>[])
+        : const <BangumiEpisode>[];
+
     final controller = ref.read(playerControllerProvider.notifier);
     return ListView.separated(
       padding: const EdgeInsets.all(12),
@@ -1611,66 +1793,136 @@ class _PlaylistEpisodesTab extends ConsumerWidget {
       separatorBuilder: (_, _) => const SizedBox(height: 6),
       itemBuilder: (context, index) {
         final item = playlist[index];
-        final active = item.filePath == activeFilePath;
+        final active = item.filePath == widget.activeFilePath;
+        final matchedEp = _matchEpisode(item, episodes);
+        final epTitle = matchedEp?.displayTitle ?? '';
+        final epOriginalTitle = matchedEp?.secondaryOriginalTitle;
         final epNum = item.episodeSort;
-        final epText = (epNum != null && epNum.isFinite && epNum > 0)
-            ? '第 ${epNum.truncateToDouble() == epNum ? epNum.toInt().toString().padLeft(2, '0') : epNum} 话'
-            : item.fileName;
+        final String epLabel;
+        if (matchedEp != null && matchedEp.type == 1) {
+          final s = matchedEp.sort;
+          epLabel =
+              'SP ${s.truncateToDouble() == s ? s.toInt() : s}';
+        } else if (epNum != null && epNum.isFinite && epNum > 0) {
+          epLabel =
+              '第 ${epNum.truncateToDouble() == epNum ? epNum.toInt().toString().padLeft(2, '0') : epNum} 话';
+        } else {
+          epLabel = item.fileName;
+        }
 
-        return Material(
-          color: active ? BangumiTheme.sakuraSoft : BangumiTheme.cardBg,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-              color: active ? BangumiTheme.sakuraBorder : BangumiTheme.divider,
+        final progress = LocalMediaProgress.of(item);
+        final progressTag = progress.isCompleted
+            ? '已看完'
+            : (progress.isInProgress && progress.percent != null
+                ? '已看 ${progress.percent}%'
+                : null);
+
+        final tooltipLines = <String>[
+          if (epTitle.isNotEmpty) '$epLabel · $epTitle' else epLabel,
+          if (matchedEp != null &&
+              matchedEp.name.trim().isNotEmpty &&
+              matchedEp.name.trim() != epTitle)
+            matchedEp.name.trim(),
+          item.fileName,
+          if (progress.hasStarted) progress.summaryLabel,
+        ];
+
+        return Tooltip(
+          message: tooltipLines.join('\n'),
+          waitDuration: const Duration(milliseconds: 500),
+          child: Material(
+            color: active ? BangumiTheme.sakuraSoft : BangumiTheme.cardBg,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: active ? BangumiTheme.sakuraBorder : BangumiTheme.divider,
+              ),
             ),
-          ),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: active ? null : () => controller.openEpisodeFromPlaylist(item),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  Icon(
-                    active
-                        ? Icons.equalizer_rounded
-                        : (item.bgmSynced
-                            ? Icons.check_circle_outline_rounded
-                            : Icons.play_circle_outline_rounded),
-                    size: 18,
-                    color: active
-                        ? BangumiTheme.primaryPink
-                        : const Color(0xFF8C6D73),
+            child: RowProgressFillBackdrop(
+              ratio: active ? null : progress.ratio,
+              isCompleted: progress.isCompleted,
+              child: InkWell(
+                onTap: active
+                    ? null
+                    : () => controller.openEpisodeFromPlaylist(item),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          epText,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight:
-                                active ? FontWeight.w700 : FontWeight.w600,
-                            color: active ? BangumiTheme.onSakuraDark : null,
-                          ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        active
+                            ? Icons.equalizer_rounded
+                            : (progress.isCompleted || item.bgmSynced
+                                ? Icons.check_circle_outline_rounded
+                                : Icons.play_circle_outline_rounded),
+                        size: 18,
+                        color: active
+                            ? BangumiTheme.primaryPink
+                            : (progress.isCompleted
+                                ? const Color(0xFF2B8A57)
+                                : const Color(0xFF8C6D73)),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              epTitle.isNotEmpty
+                                  ? '$epLabel · $epTitle'
+                                  : epLabel,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                height: 1.3,
+                                fontWeight:
+                                    active ? FontWeight.w700 : FontWeight.w600,
+                                color:
+                                    active ? BangumiTheme.onSakuraDark : null,
+                              ),
+                            ),
+                            if (epOriginalTitle != null) ...[
+                              const SizedBox(height: 1.5),
+                              Text(
+                                epOriginalTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  height: 1.25,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 2),
+                            Text(
+                              progressTag != null
+                                  ? '$progressTag · ${item.fileName}'
+                                  : item.fileName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: progress.isInProgress && !active
+                                    ? BangumiTheme.primaryPink
+                                    : Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          item.fileName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),

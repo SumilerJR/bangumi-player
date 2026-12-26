@@ -168,13 +168,19 @@ class _NoopDanmakuRepo extends Fake implements DanmakuRepository {
 }
 
 class _NoopBangumiRepo extends Fake implements BangumiRepository {
+  final List<String> syncedPaths = <String>[];
+
   @override
   Future<BangumiSyncOutcome> trySyncEpisodeWatched({
     required String filePath,
     required double progressRatio,
   }) async {
-    return BangumiSyncOutcome.skippedNoToken;
+    syncedPaths.add(filePath);
+    return BangumiSyncOutcome.synced;
   }
+
+  @override
+  Future<int> replaySyncQueue() async => 0;
 }
 
 void main() {
@@ -239,6 +245,7 @@ void main() {
 
       final engine = _AutoNextFakeEngine();
       addTearDown(engine.closeAll);
+      final bangumiSpy = _NoopBangumiRepo();
       final settingsRepo = SettingsRepository(
         supportDirProvider: () async => tempDir,
       );
@@ -266,8 +273,27 @@ void main() {
             appDatabaseProvider.overrideWithValue(db),
             playerEngineProvider.overrideWithValue(engine),
             danmakuRepositoryProvider.overrideWithValue(_NoopDanmakuRepo()),
-            bangumiRepositoryProvider.overrideWithValue(_NoopBangumiRepo()),
+            bangumiRepositoryProvider.overrideWithValue(bangumiSpy),
             settingsRepositoryProvider.overrideWithValue(settingsRepo),
+            playerPlaylistEpisodesProvider(100).overrideWith(
+              (_) async => const [
+                BangumiEpisode(
+                  id: 1001,
+                  subjectId: 100,
+                  type: 0,
+                  sort: 1,
+                  name: 'FXって、なぁに?',
+                  nameCn: 'FX…是什么?',
+                ),
+                BangumiEpisode(
+                  id: 1002,
+                  subjectId: 100,
+                  type: 0,
+                  sort: 2,
+                  name: '2000万円を取り戻せ',
+                ),
+              ],
+            ),
           ],
           child: MaterialApp.router(routerConfig: router),
         ),
@@ -278,7 +304,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(engine.openedPaths, [ep1.path]);
 
-      // 1. 推进到本集最后 10 秒 -> 右下角弹出「即将播放 · 第 02 话」卡片
+      // 0. 验证播放页左上角标题栏直接展示双语集名，且右侧「选集 (3)」页签同时展示中文集名与日文原名
+      expect(
+        find.textContaining('第 01 话 · FX…是什么? / FXって、なぁに?'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('选集 (3)'));
+      await tester.pumpAndSettle();
+      expect(find.text('第 01 话 · FX…是什么?'), findsOneWidget);
+      expect(find.text('FXって、なぁに?'), findsOneWidget);
+      expect(find.text('第 02 话 · 2000万円を取り戻せ'), findsOneWidget);
+      expect(find.text('第 03 话'), findsOneWidget);
+
+      // 1. 推进到本集最后 10 秒 -> 右下角立即弹出「即将播放 · 第 02 话」卡片，
+      // 随后连续播放满 3 秒通过防误拖稳态校验并触发第 1 话自动点格子
       engine.emitPosition(const Duration(minutes: 23, seconds: 50));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
@@ -286,25 +325,53 @@ void main() {
       expect(find.text('即将播放 · 第 02 话'), findsOneWidget);
       expect(find.text('立即播放下一集'), findsOneWidget);
 
-      // 2. 点击「立即播放下一集」 -> 切至第 2 话并弹出顶部 Toast 播报
+      engine.emitPosition(const Duration(minutes: 23, seconds: 51));
+      engine.emitPosition(const Duration(minutes: 23, seconds: 52));
+      engine.emitPosition(const Duration(minutes: 23, seconds: 53));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // 2. 点击「立即播放下一集」 -> 切至第 2 话并弹出顶部 Toast 播报；
+      // 模拟旧集切集瞬间仍残留高频 position tick，验证绝不会误吞新集自动点格子！
       await tester.tap(find.text('立即播放下一集'));
+      engine.emitPosition(const Duration(minutes: 23, seconds: 54));
+      engine.emitPosition(const Duration(minutes: 23, seconds: 55));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(engine.openedPaths.last, ep2.path);
+      expect(bangumiSpy.syncedPaths, contains(ep1.path));
       expect(find.text('已切换到下一集 · 当前是第 02 话'), findsOneWidget);
 
       // 等待 Toast 自动消失并确保第 2 话初始化完成
       await tester.pump(const Duration(seconds: 4));
 
-      // 3. 第 2 话播放结束触发 completed -> 自动连播第 3 话并弹出自动切集 Toast
+      // 第 2 话单帧突跳至 88%（21:10 / 24:00）-> 防误拖稳态门禁拦截，不会瞬间误点格子；
+      // 继续正向播放 3 秒（21:11 -> 21:13）后必须正常触发第 2 话自动点格子！
+      engine.emitPosition(const Duration(minutes: 21, seconds: 10));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(bangumiSpy.syncedPaths, isNot(contains(ep2.path)));
+
+      engine.emitPosition(const Duration(minutes: 21, seconds: 11));
+      engine.emitPosition(const Duration(minutes: 21, seconds: 12));
+      engine.emitPosition(const Duration(minutes: 21, seconds: 13));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(bangumiSpy.syncedPaths, contains(ep2.path));
+
+      // 3. 第 2 话播放结束触发 completed -> 自动连播第 3 话并弹出自动切集 Toast，且不重复点亮第 2 话
       engine.emitCompleted();
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(engine.openedPaths.last, ep3.path);
+      expect(
+        bangumiSpy.syncedPaths.where((p) => p == ep2.path),
+        hasLength(1),
+      );
       expect(find.text('已自动切换到下一集 · 当前是第 03 话'), findsOneWidget);
 
       // 排空 Toast 内部 3s 定时器，防止测试结束时残留未清理 Timer

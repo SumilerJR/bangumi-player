@@ -16,8 +16,11 @@ import '../../../core/player/player_engine.dart';
 import '../../../core/utils/episode_parser.dart';
 import '../../../core/utils/file_hash_util.dart';
 import '../../bangumi/data/bangumi_repository.dart';
+import '../../bangumi/data/bangumi_subject_detail_service.dart';
 import '../../bangumi/domain/bangumi_models.dart';
+import '../../bangumi/presentation/collection_providers.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
+import '../../library/presentation/library_controller.dart';
 import '../../settings/data/settings_repository.dart';
 import '../../settings/presentation/settings_controller.dart';
 
@@ -41,6 +44,164 @@ class EpisodeSwitchNotice {
       return '$prefix · 当前是$episodeLabel';
     }
     return '$prefix · $fileName';
+  }
+}
+
+/// 单集 Bangumi 自动点格子状态机的显式阶段。
+enum EpisodeSyncPhase {
+  /// 尚未达到点格子条件，或尚未触发过同步。
+  idle,
+
+  /// 正在请求 Bangumi 接口（并发互斥锁，防止多触发源重入）。
+  syncing,
+
+  /// 本集已在远端成功点亮（终态）。
+  synced,
+
+  /// 因网络离线或瞬时故障已落盘 `sync_queue` 等待重放（终态）。
+  queuedOffline,
+
+  /// 远端/本地已点亮，无需重复同步（终态）。
+  skippedTerminal,
+
+  /// 因映射尚未落库、未登录、未到阈值或当时非「在看」而跳过；
+  /// 不再被高频 `positionStream` 重试，但允许在映射补齐、播完或离场等低频离散节点重试一次。
+  skippedRetryable,
+}
+
+/// 驱动单集自动点格子状态机的显式触发源。
+enum EpisodeSyncTrigger {
+  /// 正常播放期间跨越进度阈值（高频流，仅在 `idle` 阶段响应）。
+  threshold,
+
+  /// 后台异步 Bangumi 映射补齐落库后回写触发（低频离散节点）。
+  mappingReady,
+
+  /// 播放到达结尾 `completed` 事件（低频离散节点，绕过防误触稳态门禁）。
+  completed,
+
+  /// 切集或离开播放页时的收尾结算（低频离散节点）。
+  leave,
+}
+
+/// 绑定到单次 `(session, filePath)` 播放实例的独立点格子状态追踪器。
+///
+/// 切集后旧集 tracker 与新集完全物理隔离，避免切集竞态与旧集回包覆盖新集状态；
+/// 同时基于同步播放位置增量实现防误拖进度条稳态校验（无异步墙钟 Timer，测试完全确定性）。
+class EpisodeSyncTracker {
+  EpisodeSyncTracker({
+    required this.session,
+    required this.filePath,
+    Duration? initialPosition,
+  })  : _lastObservedPosition = initialPosition ?? Duration.zero,
+        _pendingPostJumpSettle =
+            initialPosition != null && initialPosition > Duration.zero;
+
+  static const int maxContinuousDeltaMs = 5000;
+  static const int postJumpSettleMs = 3000;
+
+  final int session;
+  final String filePath;
+
+  EpisodeSyncPhase _phase = EpisodeSyncPhase.idle;
+  Duration _lastObservedPosition;
+  bool _pendingPostJumpSettle;
+  int _postJumpForwardMs = 0;
+  bool _completedTriggered = false;
+
+  EpisodeSyncPhase get phase => _phase;
+  bool get isPendingPostJumpSettle => _pendingPostJumpSettle;
+
+  bool get isTerminal =>
+      _phase == EpisodeSyncPhase.synced ||
+      _phase == EpisodeSyncPhase.queuedOffline ||
+      _phase == EpisodeSyncPhase.skippedTerminal;
+
+  /// 根据当前阶段与触发源判断是否允许发起一次同步请求。
+  bool canAttempt(EpisodeSyncTrigger trigger) {
+    if (_phase == EpisodeSyncPhase.syncing || isTerminal) {
+      return false;
+    }
+    if (trigger == EpisodeSyncTrigger.threshold) {
+      return _phase == EpisodeSyncPhase.idle;
+    }
+    if (trigger == EpisodeSyncTrigger.leave && _completedTriggered) {
+      return false;
+    }
+    return _phase == EpisodeSyncPhase.idle ||
+        _phase == EpisodeSyncPhase.skippedRetryable;
+  }
+
+  /// 同步记录一次播放位置并判断是否达到安全阈值触发条件。
+  ///
+  /// 连续正向播放跨越阈值时立即放行；仅在发生超过 5 秒跳变（拖进度条/跳 OP）
+  /// 或从高进度续播打开时，要求继续正向播放累计满 3 秒后再允许触发，防止误拖/截图误点格子。
+  bool recordPositionAndCheckThreshold({
+    required Duration position,
+    required Duration duration,
+    required double threshold,
+  }) {
+    if (duration <= Duration.zero) return false;
+
+    final deltaMs =
+        position.inMilliseconds - _lastObservedPosition.inMilliseconds;
+    _lastObservedPosition = position;
+
+    if (deltaMs < 0 || deltaMs > maxContinuousDeltaMs) {
+      _pendingPostJumpSettle = true;
+      _postJumpForwardMs = 0;
+    } else if (deltaMs > 0 && _pendingPostJumpSettle) {
+      _postJumpForwardMs += deltaMs;
+      if (_postJumpForwardMs >= postJumpSettleMs) {
+        _pendingPostJumpSettle = false;
+      }
+    }
+
+    if (!canAttempt(EpisodeSyncTrigger.threshold)) return false;
+    if (_pendingPostJumpSettle) return false;
+
+    final ratio = position.inMilliseconds / duration.inMilliseconds;
+    return ratio >= threshold;
+  }
+
+  /// 离场收尾 (`leave`) 触发前校验：必须达到阈值且已通过跳变后的 3 秒连续播放稳态校验。
+  bool canAttemptLeave({
+    required Duration position,
+    required Duration duration,
+    required double threshold,
+  }) {
+    if (!canAttempt(EpisodeSyncTrigger.leave)) return false;
+    if (duration <= Duration.zero) return false;
+    if (_pendingPostJumpSettle) return false;
+    final ratio = position.inMilliseconds / duration.inMilliseconds;
+    return ratio >= threshold;
+  }
+
+  void markSyncing(EpisodeSyncTrigger trigger) {
+    _phase = EpisodeSyncPhase.syncing;
+    if (trigger == EpisodeSyncTrigger.completed) {
+      _completedTriggered = true;
+    }
+  }
+
+  void applyOutcome(BangumiSyncOutcome outcome) {
+    _phase = switch (outcome) {
+      BangumiSyncOutcome.synced => EpisodeSyncPhase.synced,
+      BangumiSyncOutcome.queuedOffline => EpisodeSyncPhase.queuedOffline,
+      BangumiSyncOutcome.skippedAlreadySynced =>
+        EpisodeSyncPhase.skippedTerminal,
+      BangumiSyncOutcome.skippedNoMapping ||
+      BangumiSyncOutcome.skippedNotWatching ||
+      BangumiSyncOutcome.skippedNoToken ||
+      BangumiSyncOutcome.skippedBelowThreshold =>
+        EpisodeSyncPhase.skippedRetryable,
+    };
+  }
+
+  void markRetryableAfterError() {
+    if (_phase == EpisodeSyncPhase.syncing) {
+      _phase = EpisodeSyncPhase.skippedRetryable;
+    }
   }
 }
 
@@ -255,7 +416,8 @@ class PlayerController extends Notifier<PlayerViewState> {
   StreamSubscription<String>? _activeSubtitleSub;
   ListenerId? _windowFullscreenListenerId;
   DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
-  bool _syncAttemptedForCurrentFile = false;
+  EpisodeSyncTracker? _activeSyncTracker;
+  double _syncThresholdForCurrentFile = AppConstants.defaultSyncThreshold;
   bool _autoNextTriggeredForCurrentFile = false;
   int _openSessionId = 0;
   int _episodeSwitchSeq = 0;
@@ -264,6 +426,9 @@ class PlayerController extends Notifier<PlayerViewState> {
   bool _enhancementPrefsLoaded = false;
   bool _playbackPrefsLoaded = false;
   bool _disposed = false;
+
+  @visibleForTesting
+  EpisodeSyncTracker? get activeSyncTrackerForTesting => _activeSyncTracker;
 
   /// 计算临近播完弹出「下一集提示」的提前量窗口（标准番剧为最后 15 秒，极短视频自适应为 20% 时长）。
   static Duration computeUpNextLeadWindow(Duration duration) {
@@ -540,10 +705,44 @@ class PlayerController extends Notifier<PlayerViewState> {
     bool notifyNextEpisodeSwitch = false,
     bool switchedByAutoNext = false,
   }) async {
+    // 切集前先完整快照旧集独立 tracker 与播放进度，再递増 session 并立即摘除旧集监听
+    final outgoingTracker = _activeSyncTracker;
+    final outgoingPos = _engine.currentPosition;
+    final outgoingDur = _engine.currentDuration;
+    final outgoingSubjectId = state.bgmSubjectId;
+    final outgoingThreshold = _syncThresholdForCurrentFile;
+    final outgoingWasPreparing = state.isPreparing;
+
     final session = ++_openSessionId;
+    _activeSyncTracker = null;
     _userSkippedPrep = false;
     _pausedByExit = false;
     _autoNextTriggeredForCurrentFile = false;
+
+    _positionSub?.cancel();
+    _positionSub = null;
+    _completedSub?.cancel();
+    _completedSub = null;
+
+    if (!outgoingWasPreparing &&
+        outgoingTracker != null &&
+        outgoingTracker.filePath != filePath &&
+        outgoingTracker.canAttemptLeave(
+          position: outgoingPos,
+          duration: outgoingDur,
+          threshold: outgoingThreshold,
+        )) {
+      final outgoingRatio =
+          outgoingPos.inMilliseconds / outgoingDur.inMilliseconds;
+      unawaited(
+        _requestEpisodeSync(
+          tracker: outgoingTracker,
+          ratio: outgoingRatio,
+          trigger: EpisodeSyncTrigger.leave,
+          bgmSubjectIdHint: outgoingSubjectId,
+        ),
+      );
+    }
 
     await saveCurrentPlaybackPosition();
     if (session != _openSessionId) return;
@@ -552,9 +751,17 @@ class PlayerController extends Notifier<PlayerViewState> {
     await _ensurePlaybackPrefsLoaded();
     if (session != _openSessionId) return;
 
+    try {
+      _syncThresholdForCurrentFile =
+          (await ref.read(settingsRepositoryProvider).loadBangumiConfig())
+              .syncThreshold;
+    } catch (_) {
+      _syncThresholdForCurrentFile = AppConstants.defaultSyncThreshold;
+    }
+    if (session != _openSessionId) return;
+
     final fileName = p.basename(filePath);
     final rawParsedEpisode = EpisodeParser.parse(fileName);
-    _syncAttemptedForCurrentFile = false;
 
     ref.read(danmakuControllerProvider.notifier).resetForNewFile();
 
@@ -616,7 +823,18 @@ class PlayerController extends Notifier<PlayerViewState> {
       clearError: true,
     );
 
-    // 阶段 1：预先同步画质增强偏好至引擎，再以暂停模式打开媒体流定位至续播位置（避免首帧先分配 1080p 再切 4K 产生冗余缓冲）
+    // 阶段 1：预先同步画质增强与该目录记住的字幕偏好至引擎，再以暂停模式打开媒体流定位至续播位置
+    try {
+      final dirPath = p.dirname(filePath);
+      final persistedSubPref = await ref
+          .read(settingsRepositoryProvider)
+          .loadSubtitlePreferenceForDirectory(dirPath);
+      if (session != _openSessionId) return;
+      if (persistedSubPref != null) {
+        _engine.setPreferredSubtitleForDirectory(dirPath, persistedSubPref);
+      }
+    } catch (_) {}
+
     try {
       await _engine.applyHardwareDecode(state.hardwareDecodeMode);
       await _engine.applyShaderPreset(state.shaderPreset);
@@ -658,8 +876,14 @@ class PlayerController extends Notifier<PlayerViewState> {
       state = state.copyWith(playlist: refreshed.playlist);
     }
 
-    _attachProgressWatcher(filePath);
-    _attachCompletedWatcher(filePath);
+    final tracker = EpisodeSyncTracker(
+      session: session,
+      filePath: filePath,
+      initialPosition: resumePosition,
+    );
+    _activeSyncTracker = tracker;
+    _attachProgressWatcher(tracker);
+    _attachCompletedWatcher(tracker);
     _attachSubtitleWatcher();
     final resolvedDuration = await _waitForKnownDuration(
       cachedDurationMs: cachedDurationMs,
@@ -694,7 +918,7 @@ class PlayerController extends Notifier<PlayerViewState> {
       if (session != _openSessionId) return;
 
       // 弹幕加载完后异步补充 Bangumi 映射（仅针对未走媒体库目录绑定的独立文件）
-      unawaited(_syncBangumiMappingIfNeeded(session, filePath, effectiveEpisode));
+      unawaited(_syncBangumiMappingIfNeeded(tracker, effectiveEpisode));
     } catch (_) {
       if (session == _openSessionId) {
         state = state.copyWith(isHashing: false);
@@ -731,19 +955,71 @@ class PlayerController extends Notifier<PlayerViewState> {
   }
 
   Future<void> _syncBangumiMappingIfNeeded(
-    int session,
-    String filePath,
+    EpisodeSyncTracker tracker,
     double? parsedEpisode,
   ) async {
     final dandanAnimeId = ref.read(danmakuControllerProvider).dandanAnimeId;
-    if (dandanAnimeId != null && session == _openSessionId) {
-      try {
-        await ref.read(bangumiRepositoryProvider).resolveAndCacheMapping(
-              filePath: filePath,
-              dandanAnimeId: dandanAnimeId,
-              episodeSort: parsedEpisode,
-            );
-      } catch (_) {}
+    if (dandanAnimeId == null ||
+        _disposed ||
+        _openSessionId != tracker.session) {
+      return;
+    }
+    try {
+      await ref.read(bangumiRepositoryProvider).resolveAndCacheMapping(
+            filePath: tracker.filePath,
+            dandanAnimeId: dandanAnimeId,
+            episodeSort: parsedEpisode,
+          );
+    } catch (_) {
+      return;
+    }
+
+    if (_disposed) return;
+
+    int? updatedSubjectId;
+    int? updatedEpisodeId;
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final updated = await (db.select(db.localMediaFiles)
+            ..where((t) => t.filePath.equals(tracker.filePath)))
+          .getSingleOrNull();
+      updatedSubjectId = updated?.bgmSubjectId;
+      updatedEpisodeId = updated?.bgmEpisodeId;
+    } catch (_) {}
+
+    if (_disposed ||
+        _openSessionId != tracker.session ||
+        state.filePath != tracker.filePath) {
+      return;
+    }
+
+    if (updatedSubjectId != state.bgmSubjectId ||
+        updatedEpisodeId != state.bgmEpisodeId) {
+      state = state.copyWith(
+        bgmSubjectId: updatedSubjectId,
+        bgmEpisodeId: updatedEpisodeId,
+      );
+    }
+
+    if (updatedSubjectId != null &&
+        updatedEpisodeId != null &&
+        !state.isPreparing &&
+        !tracker.isPendingPostJumpSettle) {
+      final duration = _engine.currentDuration;
+      if (duration > Duration.zero) {
+        final ratio =
+            _engine.currentPosition.inMilliseconds / duration.inMilliseconds;
+        if (ratio >= _syncThresholdForCurrentFile) {
+          unawaited(
+            _requestEpisodeSync(
+              tracker: tracker,
+              ratio: ratio,
+              trigger: EpisodeSyncTrigger.mappingReady,
+              bgmSubjectIdHint: updatedSubjectId,
+            ),
+          );
+        }
+      }
     }
   }
 
@@ -754,10 +1030,17 @@ class PlayerController extends Notifier<PlayerViewState> {
     await _engine.play();
   }
 
-  /// 离开播放页（点返回或切换到左侧导航其它栏目）时显式暂停、保存进度并休眠释放 GPU 视频显存，防止后台常驻占用与误点格子。
+  /// 离开播放页（点返回或切换到左侧导航其它栏目）时显式暂停、保存进度、收尾点格子并休眠释放 GPU 视频显存。
   Future<void> pauseForNavigationExit() async {
     _pausedByExit = true;
-    if (state.isPreparing) {
+    final outgoingTracker = _activeSyncTracker;
+    final outgoingPos = _engine.currentPosition;
+    final outgoingDur = _engine.currentDuration;
+    final outgoingSubjectId = state.bgmSubjectId;
+    final outgoingThreshold = _syncThresholdForCurrentFile;
+    final wasPreparing = state.isPreparing;
+
+    if (wasPreparing) {
       state = state.copyWith(isPreparing: false, clearPrepStatus: true);
     }
     if (_engine.isPlaying) {
@@ -765,6 +1048,26 @@ class PlayerController extends Notifier<PlayerViewState> {
     }
     await ref.read(playbackWakelockProvider).setPlaying(false);
     await saveCurrentPlaybackPosition();
+
+    if (!wasPreparing &&
+        outgoingTracker != null &&
+        outgoingTracker.canAttemptLeave(
+          position: outgoingPos,
+          duration: outgoingDur,
+          threshold: outgoingThreshold,
+        )) {
+      final outgoingRatio =
+          outgoingPos.inMilliseconds / outgoingDur.inMilliseconds;
+      unawaited(
+        _requestEpisodeSync(
+          tracker: outgoingTracker,
+          ratio: outgoingRatio,
+          trigger: EpisodeSyncTrigger.leave,
+          bgmSubjectIdHint: outgoingSubjectId,
+        ),
+      );
+    }
+
     try {
       await _engine.hibernate();
     } on UnimplementedError catch (_) {
@@ -913,6 +1216,7 @@ class PlayerController extends Notifier<PlayerViewState> {
       subtitleTracks: _engine.currentSubtitleTracks,
       activeSubtitleId: _engine.activeSubtitleId,
     );
+    _persistCurrentDirectorySubtitlePreference();
   }
 
   Future<PlayerSubtitleOption?> loadExternalSubtitleFile(
@@ -923,41 +1227,68 @@ class PlayerController extends Notifier<PlayerViewState> {
       subtitleTracks: _engine.currentSubtitleTracks,
       activeSubtitleId: _engine.activeSubtitleId,
     );
+    if (added != null) {
+      _persistCurrentDirectorySubtitlePreference();
+    }
     return added;
   }
 
-  void _attachCompletedWatcher(String filePath) {
+  void _persistCurrentDirectorySubtitlePreference() {
+    final activePath = state.filePath;
+    if (activePath == null || activePath.isEmpty) return;
+    final dirPath = p.dirname(activePath);
+    try {
+      final pref = _engine.preferredSubtitleForDirectory(dirPath);
+      if (pref == null) return;
+      unawaited(
+        ref
+            .read(settingsRepositoryProvider)
+            .saveSubtitlePreferenceForDirectory(dirPath, pref),
+      );
+    } catch (_) {}
+  }
+
+  void _attachCompletedWatcher(EpisodeSyncTracker tracker) {
     _completedSub?.cancel();
     try {
       _completedSub = _engine.completedStream.listen((completed) {
-        if (!completed || _disposed) return;
-        unawaited(_handlePlaybackCompleted(filePath));
+        if (!completed ||
+            _disposed ||
+            _openSessionId != tracker.session ||
+            !identical(_activeSyncTracker, tracker)) {
+          return;
+        }
+        unawaited(_handlePlaybackCompleted(tracker));
       });
     } catch (_) {
       // 兼容单元测试中未实现 completedStream 的轻量 FakeEngine
     }
   }
 
-  Future<void> _handlePlaybackCompleted(String filePath) async {
-    if (state.filePath != filePath ||
+  Future<void> _handlePlaybackCompleted(EpisodeSyncTracker tracker) async {
+    if (_disposed ||
+        _openSessionId != tracker.session ||
+        state.filePath != tracker.filePath ||
         _pausedByExit ||
         _autoNextTriggeredForCurrentFile) {
       return;
     }
     final duration = _engine.currentDuration;
     if (duration > Duration.zero) {
-      await _persistPosition(filePath, duration, duration);
-      if (!_syncAttemptedForCurrentFile) {
-        _syncAttemptedForCurrentFile = true;
-        try {
-          await ref.read(bangumiRepositoryProvider).trySyncEpisodeWatched(
-                filePath: filePath,
-                progressRatio: 1.0,
-              );
-        } catch (_) {}
-      }
+      await _persistPosition(tracker.filePath, duration, duration);
+      await _requestEpisodeSync(
+        tracker: tracker,
+        ratio: 1.0,
+        trigger: EpisodeSyncTrigger.completed,
+        bgmSubjectIdHint: state.bgmSubjectId,
+      );
     }
-    if (state.filePath != filePath || _pausedByExit) return;
+    if (_disposed ||
+        _openSessionId != tracker.session ||
+        state.filePath != tracker.filePath ||
+        _pausedByExit) {
+      return;
+    }
     if (state.hasNextEpisode &&
         state.autoPlayNextEpisode &&
         !state.autoNextCanceledForCurrent) {
@@ -966,10 +1297,15 @@ class PlayerController extends Notifier<PlayerViewState> {
     }
   }
 
-  void _attachProgressWatcher(String filePath) {
+  void _attachProgressWatcher(EpisodeSyncTracker tracker) {
     _positionSub?.cancel();
     _positionSub = _engine.positionStream.listen((position) async {
-      if (state.filePath != filePath) return;
+      if (_disposed ||
+          _openSessionId != tracker.session ||
+          state.filePath != tracker.filePath ||
+          !identical(_activeSyncTracker, tracker)) {
+        return;
+      }
       final duration = _engine.currentDuration;
       if (duration <= Duration.zero) return;
 
@@ -997,40 +1333,130 @@ class PlayerController extends Notifier<PlayerViewState> {
         }
       }
 
+      // 起播准备门禁未放行前不计入进度稳态，放行后通过单集状态机同步校验并触发点格子
+      if (!state.isPreparing &&
+          tracker.recordPositionAndCheckThreshold(
+            position: position,
+            duration: duration,
+            threshold: _syncThresholdForCurrentFile,
+          )) {
+        final ratio = position.inMilliseconds / duration.inMilliseconds;
+        unawaited(
+          _requestEpisodeSync(
+            tracker: tracker,
+            ratio: ratio,
+            trigger: EpisodeSyncTrigger.threshold,
+            bgmSubjectIdHint: state.bgmSubjectId,
+          ),
+        );
+      }
+
       final now = DateTime.now();
       if (now.difference(_lastProgressSave) >= const Duration(seconds: 5)) {
         _lastProgressSave = now;
-        await _persistPosition(filePath, position, duration);
-      }
-
-      if (!_syncAttemptedForCurrentFile) {
-        final ratio = position.inMilliseconds / duration.inMilliseconds;
-        final threshold =
-            (await ref.read(settingsRepositoryProvider).loadBangumiConfig())
-                .syncThreshold;
-        if (ratio >= threshold) {
-          _syncAttemptedForCurrentFile = true;
-          final outcome = await ref
-              .read(bangumiRepositoryProvider)
-              .trySyncEpisodeWatched(
-                filePath: filePath,
-                progressRatio: ratio,
-              );
-
-          if (state.filePath != filePath) return;
-          final msg = switch (outcome) {
-            BangumiSyncOutcome.synced => '已自动在 Bangumi 点亮本集（看过）',
-            BangumiSyncOutcome.queuedOffline => '网络异常，本集已加入离线点格子队列',
-            BangumiSyncOutcome.skippedNotWatching =>
-              '该番剧在 Bangumi 非「在看」状态，已跳过点格子',
-            _ => null,
-          };
-          if (msg != null) {
-            state = state.copyWith(syncStatusMessage: msg);
-          }
-        }
+        await _persistPosition(tracker.filePath, position, duration);
       }
     });
+  }
+
+  /// 全控制器唯一的自动点格子状态机调度入口。
+  ///
+  /// - 同步进入 `syncing` 互斥态，避免并发重入与 `completed` + `leave` 双发；
+  /// - 切集后的旧集回包依然完成数据库落盘、上游 Provider 刷新与离线队列顺带重放；
+  /// - 仅在仍停留在当前 `(session, filePath)` 时更新播放器顶部状态提示文案。
+  Future<void> _requestEpisodeSync({
+    required EpisodeSyncTracker tracker,
+    required double ratio,
+    required EpisodeSyncTrigger trigger,
+    int? bgmSubjectIdHint,
+  }) async {
+    if (_disposed || !tracker.canAttempt(trigger)) return;
+    tracker.markSyncing(trigger);
+
+    BangumiSyncOutcome outcome;
+    try {
+      outcome = await ref
+          .read(bangumiRepositoryProvider)
+          .trySyncEpisodeWatched(
+            filePath: tracker.filePath,
+            progressRatio: ratio,
+          );
+      tracker.applyOutcome(outcome);
+    } catch (_) {
+      tracker.markRetryableAfterError();
+      return;
+    }
+
+    if (outcome == BangumiSyncOutcome.synced && !_disposed) {
+      await _notifySyncSucceeded(
+        filePath: tracker.filePath,
+        subjectIdHint: bgmSubjectIdHint,
+      );
+    }
+
+    if (_disposed ||
+        _openSessionId != tracker.session ||
+        state.filePath != tracker.filePath) {
+      return;
+    }
+
+    final msg = switch (outcome) {
+      BangumiSyncOutcome.synced => '已自动在 Bangumi 点亮本集（看过）',
+      BangumiSyncOutcome.queuedOffline => '网络异常，本集已加入离线点格子队列',
+      BangumiSyncOutcome.skippedNotWatching =>
+        '该番剧在 Bangumi 非「在看」状态，已跳过点格子',
+      _ => null,
+    };
+    if (msg != null) {
+      state = state.copyWith(syncStatusMessage: msg);
+    }
+  }
+
+  Future<void> _notifySyncSucceeded({
+    required String filePath,
+    int? subjectIdHint,
+  }) async {
+    var subjectId = subjectIdHint;
+    if (subjectId == null) {
+      try {
+        final db = ref.read(appDatabaseProvider);
+        final media = await (db.select(db.localMediaFiles)
+              ..where((t) => t.filePath.equals(filePath)))
+            .getSingleOrNull();
+        subjectId = media?.bgmSubjectId;
+      } catch (_) {}
+    }
+    if (_disposed) return;
+
+    if (subjectId != null) {
+      try {
+        ref.invalidate(subjectDetailProvider(subjectId));
+      } catch (_) {}
+    }
+
+    try {
+      ref.invalidate(collectionsProvider(BangumiCollectionType.doing));
+    } catch (_) {}
+
+    try {
+      if (ref.read(libraryControllerProvider.exists)) {
+        unawaited(
+          ref
+              .read(libraryControllerProvider.notifier)
+              .reload()
+              .catchError((_) {}),
+        );
+      }
+    } catch (_) {}
+
+    try {
+      unawaited(
+        ref
+            .read(bangumiRepositoryProvider)
+            .replaySyncQueue()
+            .catchError((_) => 0),
+      );
+    } catch (_) {}
   }
 
   Future<void> saveCurrentPlaybackPosition() async {
