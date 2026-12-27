@@ -399,30 +399,58 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SizedBox(
-                width: compact ? 240 : 290,
-                height: 38,
-                child: TextField(
-                  key: const ValueKey('calendar_keyword_field'),
-                  controller: _calendarSearchCtrl,
-                  onChanged: filterCtrl.setCalendarKeyword,
-                  style: const TextStyle(fontSize: 13.5),
-                  decoration: InputDecoration(
-                    hintText: '搜索当季放送番剧...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                    suffixIcon: filter.calendarKeyword.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: '清空搜索',
-                            icon: const Icon(Icons.close_rounded, size: 16),
-                            onPressed: () {
-                              _calendarSearchCtrl.clear();
-                              filterCtrl.setCalendarKeyword('');
-                            },
-                          ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: compact ? 220 : 270,
+                    height: 38,
+                    child: TextField(
+                      key: const ValueKey('calendar_keyword_field'),
+                      controller: _calendarSearchCtrl,
+                      onChanged: filterCtrl.setCalendarKeyword,
+                      style: const TextStyle(fontSize: 13.5),
+                      decoration: InputDecoration(
+                        hintText: '搜索当季放送番剧...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        contentPadding:
+                            const EdgeInsets.symmetric(horizontal: 10),
+                        suffixIcon: filter.calendarKeyword.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: '清空搜索',
+                                icon: const Icon(Icons.close_rounded, size: 16),
+                                onPressed: () {
+                                  _calendarSearchCtrl.clear();
+                                  filterCtrl.setCalendarKeyword('');
+                                },
+                              ),
+                      ),
+                    ),
                   ),
-                ),
+                  PopupMenuButton<SeasonSortOrder>(
+                    key: const ValueKey('calendar_sort_button'),
+                    tooltip: '切换每日放送排序方式',
+                    offset: const Offset(0, 6),
+                    onSelected: filterCtrl.setCalendarSort,
+                    itemBuilder: (_) => [
+                      for (final option in SeasonSortOrder.values)
+                        BangumiPopupItem<SeasonSortOrder>(
+                          value: option,
+                          label: option.label,
+                          checked: filter.calendarSort == option,
+                          leadingIcon: _sortOrderIcon(option),
+                        ),
+                    ],
+                    child: BangumiDropdownPill(
+                      label: filter.calendarSort.label,
+                      icon: Icons.sort_rounded,
+                      iconColor: BangumiTheme.primaryPink,
+                    ),
+                  ),
+                ],
               ),
               TextButton.icon(
                 onPressed: () => filterCtrl.selectSeason(currentSeason),
@@ -650,7 +678,9 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
 
         if (filter.selectedWeekday >= 1 && filter.selectedWeekday <= 7) {
           final group = schedule.groupOf(filter.selectedWeekday);
-          final visible = group.items.where(matchesFilters).toList();
+          final visible = filter.calendarSort.sortItems(
+            group.items.where(matchesFilters).toList(),
+          );
           if (visible.isEmpty) {
             return _SeasonStatePrompt(
               icon: Icons.event_busy_rounded,
@@ -669,7 +699,11 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
             );
           }
           return _ResponsivePosterGrid(
-            gridKey: ValueKey(('cal_single', filter.selectedWeekday)),
+            gridKey: ValueKey((
+              'cal_single',
+              filter.selectedWeekday,
+              filter.calendarSort,
+            )),
             items: visible,
             localIndex: localIndex,
             statusMap: statusMap,
@@ -677,10 +711,12 @@ class _SeasonPageState extends ConsumerState<SeasonPage> {
           );
         }
 
-        // 整周总览：按周一至周日分栏展示，今日所在栏高亮置显樱花粉标识。
+        // 整周总览：按周一至周日分栏展示，各日内部同步应用当前排序，今日所在栏高亮置显樱花粉标识。
         final nonEmptyGroups = <WeekdayBroadcastGroup>[];
         for (final day in schedule.days) {
-          final filtered = day.items.where(matchesFilters).toList();
+          final filtered = filter.calendarSort.sortItems(
+            day.items.where(matchesFilters).toList(),
+          );
           if (filtered.isNotEmpty) {
             nonEmptyGroups.add(
               WeekdayBroadcastGroup(weekday: day.weekday, items: filtered),

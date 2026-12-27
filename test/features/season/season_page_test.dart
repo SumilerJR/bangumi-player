@@ -73,7 +73,19 @@ class _FakeSeasonRepository implements SeasonRepository {
                     airWeekday: 3,
                     totalEpisodes: 12,
                     score: 8.2,
+                    rank: 350,
                     doingCount: 4200,
+                  ),
+                  SeasonalAnimeItem(
+                    subjectId: 102,
+                    title: '周三高分神作',
+                    originalTitle: 'Wed Top Rated Anime',
+                    airDate: '2026-04-08',
+                    airWeekday: 3,
+                    totalEpisodes: 12,
+                    score: 9.1,
+                    rank: 25,
+                    doingCount: 1800,
                   ),
                 ],
               6 => const [
@@ -238,18 +250,45 @@ Future<void> _mountSeasonApp(
 void main() {
   setUpDesktopDropForTests();
 
-  testWidgets('每日放送视图展示今日高亮、本地已入库集数标识、单日聚焦与仅看本地过滤',
+  testWidgets('每日放送默认选中今日，支持排序切换、整周总览、单日聚焦与仅看本地过滤',
       (tester) async {
     final repo = _FakeSeasonRepository();
     await _mountSeasonApp(tester, repo: repo);
 
     expect(find.text('新番放送'), findsOneWidget);
-    expect(find.text('今日放送'), findsOneWidget);
+    // 默认聚焦今日（周三）：直接展示今日新番，而不默认摊开整周
     expect(find.text('周三 · 今日'), findsOneWidget);
     expect(find.text('周三入库新番'), findsOneWidget);
+    expect(find.text('周三高分神作'), findsOneWidget);
+    expect(find.text('周六热门新番'), findsNothing);
     expect(find.text('本地 2 集'), findsOneWidget);
-    // 同时展示本地已入库与「看过 / 想看」等非在看收藏状态
     expect(find.text('看过'), findsOneWidget);
+
+    // 默认按「追番热度」排序：4200 人在看的「周三入库新番」排在 1800 人在看的「周三高分神作」前面
+    expect(
+      tester.getTopLeft(find.text('周三入库新番')).dx,
+      lessThan(tester.getTopLeft(find.text('周三高分神作')).dx),
+    );
+
+    // 切换每日放送排序为「大众评分」：9.1 分的「周三高分神作」排到首位
+    await tester.tap(find.byKey(const ValueKey('calendar_sort_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(
+        of: find.text('大众评分'),
+        matching: find.byWidgetPredicate((w) => w is CheckedPopupMenuItem),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('周三高分神作')).dx,
+      lessThan(tester.getTopLeft(find.text('周三入库新番')).dx),
+    );
+
+    // 切换到「整周」总览 -> 同时展示周三与周六新番与「今日放送」分栏
+    await tester.tap(find.byKey(const ValueKey('weekday_0')));
+    await tester.pumpAndSettle();
+    expect(find.text('今日放送'), findsOneWidget);
     expect(find.text('想看'), findsOneWidget);
     expect(find.text('周六热门新番'), findsOneWidget);
 

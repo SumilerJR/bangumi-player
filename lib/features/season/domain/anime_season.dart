@@ -178,6 +178,39 @@ enum SeasonSortOrder {
 
   final String apiValue;
   final String label;
+
+  /// 对本地番剧列表（如每日放送结果）按当前排序方式执行稳定排序。
+  List<SeasonalAnimeItem> sortItems(List<SeasonalAnimeItem> items) {
+    if (items.length <= 1) return List<SeasonalAnimeItem>.of(items);
+    final copy = List<SeasonalAnimeItem>.of(items);
+    copy.sort((a, b) {
+      switch (this) {
+        case SeasonSortOrder.heat:
+          final byDoing = b.doingCount.compareTo(a.doingCount);
+          if (byDoing != 0) return byDoing;
+          final byRating = b.ratingTotal.compareTo(a.ratingTotal);
+          if (byRating != 0) return byRating;
+          return (b.score ?? -1.0).compareTo(a.score ?? -1.0);
+        case SeasonSortOrder.rank:
+          final ra = (a.rank != null && a.rank! > 0) ? a.rank! : 1 << 30;
+          final rb = (b.rank != null && b.rank! > 0) ? b.rank! : 1 << 30;
+          final byRank = ra.compareTo(rb);
+          if (byRank != 0) return byRank;
+          final byScore = (b.score ?? -1.0).compareTo(a.score ?? -1.0);
+          if (byScore != 0) return byScore;
+          return b.doingCount.compareTo(a.doingCount);
+        case SeasonSortOrder.score:
+          final sa = a.score ?? -1.0;
+          final sb = b.score ?? -1.0;
+          final byScore = sb.compareTo(sa);
+          if (byScore != 0) return byScore;
+          final byRating = b.ratingTotal.compareTo(a.ratingTotal);
+          if (byRating != 0) return byRating;
+          return b.doingCount.compareTo(a.doingCount);
+      }
+    });
+    return copy;
+  }
 }
 
 enum SeasonMediaFormat {

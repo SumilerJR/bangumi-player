@@ -21,6 +21,7 @@ class SeasonFilterState {
     required this.mode,
     required this.selectedWeekday,
     required this.selectedSeason,
+    this.calendarSort = SeasonSortOrder.heat,
     this.sort = SeasonSortOrder.heat,
     this.format = SeasonMediaFormat.all,
     this.collectionFilter = SeasonCollectionFilter.all,
@@ -32,9 +33,10 @@ class SeasonFilterState {
 
   final SeasonBrowseMode mode;
 
-  /// `0` 表示整周周一至周日总览；`1..7` 表示单日视图。
+  /// `0` 表示整周周一至周日总览；`1..7` 表示单日视图（默认选中今日）。
   final int selectedWeekday;
   final AnimeSeason selectedSeason;
+  final SeasonSortOrder calendarSort;
   final SeasonSortOrder sort;
   final SeasonMediaFormat format;
   final SeasonCollectionFilter collectionFilter;
@@ -55,6 +57,7 @@ class SeasonFilterState {
     SeasonBrowseMode? mode,
     int? selectedWeekday,
     AnimeSeason? selectedSeason,
+    SeasonSortOrder? calendarSort,
     SeasonSortOrder? sort,
     SeasonMediaFormat? format,
     SeasonCollectionFilter? collectionFilter,
@@ -67,6 +70,7 @@ class SeasonFilterState {
       mode: mode ?? this.mode,
       selectedWeekday: selectedWeekday ?? this.selectedWeekday,
       selectedSeason: selectedSeason ?? this.selectedSeason,
+      calendarSort: calendarSort ?? this.calendarSort,
       sort: sort ?? this.sort,
       format: format ?? this.format,
       collectionFilter: collectionFilter ?? this.collectionFilter,
@@ -85,7 +89,7 @@ class SeasonFilterNotifier extends Notifier<SeasonFilterState> {
     final now = ref.watch(seasonClockProvider)();
     return SeasonFilterState(
       mode: SeasonBrowseMode.calendar,
-      selectedWeekday: 0,
+      selectedWeekday: now.weekday,
       selectedSeason: AnimeSeason.fromDate(now),
     );
   }
@@ -148,6 +152,11 @@ class SeasonFilterNotifier extends Notifier<SeasonFilterState> {
       selectedSeason: currentSeason,
       archiveKeyword: '',
     );
+  }
+
+  void setCalendarSort(SeasonSortOrder sort) {
+    if (state.calendarSort == sort) return;
+    state = state.copyWith(calendarSort: sort);
   }
 
   void setSort(SeasonSortOrder sort) {
