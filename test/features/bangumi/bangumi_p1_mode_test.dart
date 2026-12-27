@@ -779,6 +779,28 @@ void main() {
 
       expect(container.read(bangumiApiModeProvider), equals(BangumiApiMode.p1));
       expect(repo.savedConfig?.apiMode, equals(BangumiApiMode.p1));
+
+      // 验证设置页顶部 5 个分类 Tab 归属清晰并支持左右滑动切换
+      expect(find.text('Bangumi'), findsOneWidget);
+      expect(find.text('弹幕'), findsOneWidget);
+      expect(find.text('播放与画质'), findsOneWidget);
+      expect(find.text('快捷键'), findsOneWidget);
+      expect(find.text('关于与更新'), findsOneWidget);
+
+      await tester.tap(find.text('弹幕'));
+      await tester.pumpAndSettle();
+      expect(find.text('弹弹play 开放 API v2'), findsOneWidget);
+      expect(find.text('弹幕文本与屏蔽规则'), findsOneWidget);
+
+      await tester.tap(find.text('播放与画质'));
+      await tester.pumpAndSettle();
+      expect(find.text('播放体验与截图'), findsOneWidget);
+      expect(find.text('隐藏控制栏时底部显示细进度条'), findsOneWidget);
+
+      await tester.tap(find.text('快捷键'));
+      await tester.pumpAndSettle();
+      expect(find.text('全局导航'), findsOneWidget);
+      expect(find.text('播放控制'), findsOneWidget);
     });
   });
 }

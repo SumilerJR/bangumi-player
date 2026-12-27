@@ -33,19 +33,31 @@ import 'settings_controller.dart';
 import 'shortcuts_settings_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({
+    super.key,
+    this.initialTabIndex = 0,
+  });
+
+  /// 默认选中的设置分类 Tab 索引（0=Bangumi, 1=弹幕, 2=播放与画质, 3=快捷键, 4=关于与更新）。
+  final int initialTabIndex;
 
   @override
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends ConsumerState<SettingsPage> {
+class _SettingsPageState extends ConsumerState<SettingsPage>
+    with SingleTickerProviderStateMixin {
+  static const int _tabCount = 5;
+
+  late final TabController _tabController;
   final _appIdController = TextEditingController();
   final _appSecretController = TextEditingController();
   final _proxyUrlController = TextEditingController();
   final _bangumiPatController = TextEditingController();
   final _vapourSynthPathController = TextEditingController();
   final _screenshotDirController = TextEditingController();
+  final _smallSeekController = TextEditingController();
+  final _largeSeekController = TextEditingController();
 
   bool _skipSignatureOnProxy = true;
   bool _obscureSecret = true;
@@ -55,6 +67,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   bool _enhancementInitialized = false;
   bool _playbackPrefsInitialized = false;
   bool _autoPlayNextEpisode = true;
+  bool _showMiniProgressBar = true;
+  int _smallSeekSeconds = PlaybackPreferencesConfig.defaultSmallSeekSeconds;
+  int _largeSeekSeconds = PlaybackPreferencesConfig.defaultLargeSeekSeconds;
+  double _holdSpeedRate = PlaybackPreferencesConfig.defaultHoldSpeedRate;
   double _syncThreshold = AppConstants.defaultSyncThreshold;
   BangumiApiMode _bangumiApiMode = BangumiApiMode.v0;
 
@@ -71,6 +87,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(
+      length: _tabCount,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, _tabCount - 1),
+    );
     _probeVapourSynthEnv();
     Future.microtask(() {
       if (mounted) {
@@ -131,12 +152,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   @override
   void dispose() {
+    _tabController.dispose();
     _appIdController.dispose();
     _appSecretController.dispose();
     _proxyUrlController.dispose();
     _bangumiPatController.dispose();
     _vapourSynthPathController.dispose();
     _screenshotDirController.dispose();
+    _smallSeekController.dispose();
+    _largeSeekController.dispose();
     super.dispose();
   }
 
@@ -170,26 +194,74 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (_playbackPrefsInitialized) return;
     _screenshotDirController.text = config.screenshotDirectory;
     _autoPlayNextEpisode = config.autoPlayNextEpisode;
+    _showMiniProgressBar = config.showMiniProgressBar;
+    _smallSeekSeconds = config.smallSeekSeconds;
+    _largeSeekSeconds = config.largeSeekSeconds;
+    _holdSpeedRate = config.holdSpeedRate;
+    _smallSeekController.text = '${config.smallSeekSeconds}';
+    _largeSeekController.text = '${config.largeSeekSeconds}';
     _playbackPrefsInitialized = true;
   }
 
-  Future<void> _savePlaybackPreferences({bool resetScreenshotDir = false}) async {
+  Future<void> _savePlaybackPreferences({
+    bool resetScreenshotDir = false,
+    bool resetSeekAndSpeed = false,
+    String? toastMessage,
+  }) async {
     final nextDir =
         resetScreenshotDir ? '' : _screenshotDirController.text.trim();
     if (resetScreenshotDir) {
       _screenshotDirController.clear();
     }
+
+    int nextSmall;
+    int nextLarge;
+    double nextHoldRate;
+    if (resetSeekAndSpeed) {
+      nextSmall = PlaybackPreferencesConfig.defaultSmallSeekSeconds;
+      nextLarge = PlaybackPreferencesConfig.defaultLargeSeekSeconds;
+      nextHoldRate = PlaybackPreferencesConfig.defaultHoldSpeedRate;
+    } else {
+      final parsedSmall = int.tryParse(_smallSeekController.text.trim());
+      final parsedLarge = int.tryParse(_largeSeekController.text.trim());
+      nextSmall = PlaybackPreferencesConfig.clampSmallSeek(
+        parsedSmall ?? _smallSeekSeconds,
+      );
+      nextLarge = PlaybackPreferencesConfig.clampLargeSeek(
+        parsedLarge ?? _largeSeekSeconds,
+      );
+      nextHoldRate =
+          PlaybackPreferencesConfig.clampHoldSpeedRate(_holdSpeedRate);
+    }
+
+    if (mounted) {
+      setState(() {
+        _smallSeekSeconds = nextSmall;
+        _largeSeekSeconds = nextLarge;
+        _holdSpeedRate = nextHoldRate;
+        _smallSeekController.text = '$nextSmall';
+        _largeSeekController.text = '$nextLarge';
+      });
+    }
+
     final config = PlaybackPreferencesConfig(
       screenshotDirectory: nextDir,
       autoPlayNextEpisode: _autoPlayNextEpisode,
+      showMiniProgressBar: _showMiniProgressBar,
+      smallSeekSeconds: nextSmall,
+      largeSeekSeconds: nextLarge,
+      holdSpeedRate: nextHoldRate,
     );
     await ref.read(playbackPreferencesProvider.notifier).save(config);
-    ref
-        .read(playerControllerProvider.notifier)
-        .setAutoPlayNextEpisode(_autoPlayNextEpisode);
+    ref.read(playerControllerProvider.notifier).applyPlaybackPreferences(config);
     if (mounted) {
       _showToast(
-        resetScreenshotDir ? '已恢复默认截图保存目录' : '已保存截图与连播偏好',
+        toastMessage ??
+            (resetScreenshotDir
+                ? '已恢复默认截图保存目录'
+                : resetSeekAndSpeed
+                    ? '已恢复默认快进时长与长按倍速'
+                    : '已保存播放体验与截图偏好'),
         type: BangumiToastType.success,
       );
     }
@@ -656,6 +728,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       danmakuControllerProvider.select((s) => s.config),
     );
     final shortcuts = ref.watch(appShortcutsProvider);
+    final hasActionableUpdate = ref.watch(
+      appUpdateControllerProvider.select((s) => s.hasActionableUpdate),
+    );
     final cleanShotKey = shortcuts
         .bindingOf(AppShortcutAction.screenshotClean)
         .formatDisplayLabel();
@@ -670,43 +745,36 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final targetInterpFps =
         MpvPlayerEngine.computeEffectiveInterpolationFps(detectedRefreshRate);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('设置'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.sync_rounded),
-                      const SizedBox(width: 10),
-                      Text(
-                        'Bangumi 开放 API v0（只读少写模式）',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '策略：Bangumi 优先。仅当番剧在 Bangumi 处于「在看」状态且观看进度达到阈值时，才自动点亮该单集为「看过」；绝不自动修改整部番剧的收藏状态。',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 14),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: BangumiTheme.sakuraSoft,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: BangumiTheme.sakuraBorder),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+    final bangumiCard = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.sync_rounded),
+                const SizedBox(width: 10),
+                Text(
+                  'Bangumi 同步与接口（只读少写模式）',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '策略：Bangumi 优先。仅当番剧在 Bangumi 处于「在看」状态且观看进度达到阈值时，才自动点亮该单集为「看过」；绝不自动修改整部番剧的收藏状态。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 14),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: BangumiTheme.sakuraSoft,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: BangumiTheme.sakuraBorder),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -953,9 +1021,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          Card(
+          );
+
+    final dandanApiCard = Card(
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -1056,9 +1124,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          Card(
+          );
+
+    final enhancementCard = Card(
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -1307,9 +1375,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          Card(
+          );
+
+    final playbackAndScreenshotCard = Card(
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -1317,11 +1385,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.photo_camera_outlined),
+                      const Icon(Icons.tune_rounded),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          '截图、连播与弹幕过滤',
+                          '播放体验与截图',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
@@ -1339,6 +1407,179 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       setState(() => _autoPlayNextEpisode = v);
                       _savePlaybackPreferences();
                     },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('隐藏控制栏时底部显示细进度条'),
+                    subtitle: const Text(
+                      '不悬停呼出播放状态栏时，在视频最底边常驻一条极细进度条（不会被截进画面截图）',
+                    ),
+                    value: _showMiniProgressBar,
+                    onChanged: (v) {
+                      setState(() => _showMiniProgressBar = v);
+                      _savePlaybackPreferences();
+                    },
+                  ),
+                  const Divider(height: 24),
+                  Text(
+                    '快进快退步长与长按倍速',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '单击 ${shortcuts.bindingOf(AppShortcutAction.seekBackward).formatDisplayLabel()} / ${shortcuts.bindingOf(AppShortcutAction.seekForward).formatDisplayLabel()} 执行小跳；${shortcuts.bindingOf(AppShortcutAction.seekLargeBackward).formatDisplayLabel()} / ${shortcuts.bindingOf(AppShortcutAction.seekLargeForward).formatDisplayLabel()} 执行大跳（跳 OP）；按住 ${shortcuts.bindingOf(AppShortcutAction.seekForward).formatDisplayLabel()} 临时倍速快进，松手自动恢复原速。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TextField(
+                              key: const Key('settings_small_seek_field'),
+                              controller: _smallSeekController,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              decoration: const InputDecoration(
+                                labelText: '小跳时长（秒）',
+                                helperText: '范围 1 ~ 60 秒（默认 5 秒）',
+                                suffixText: '秒',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                              onSubmitted: (_) => _savePlaybackPreferences(),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final sec in const [3, 5, 10, 15])
+                                  ChoiceChip(
+                                    label: Text('${sec}s'),
+                                    selected: _smallSeekSeconds == sec,
+                                    visualDensity: VisualDensity.compact,
+                                    onSelected: (_) {
+                                      setState(() {
+                                        _smallSeekSeconds = sec;
+                                        _smallSeekController.text = '$sec';
+                                      });
+                                      _savePlaybackPreferences(
+                                        toastMessage: '小跳时长已设为 $sec 秒',
+                                      );
+                                    },
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TextField(
+                              key: const Key('settings_large_seek_field'),
+                              controller: _largeSeekController,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              decoration: const InputDecoration(
+                                labelText: '大跳 / 跳 OP 时长（秒）',
+                                helperText: '范围 10 ~ 300 秒（默认 85 秒）',
+                                suffixText: '秒',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                              onSubmitted: (_) => _savePlaybackPreferences(),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final sec in const [30, 60, 85, 90, 120])
+                                  ChoiceChip(
+                                    label: Text('${sec}s'),
+                                    selected: _largeSeekSeconds == sec,
+                                    visualDensity: VisualDensity.compact,
+                                    onSelected: (_) {
+                                      setState(() {
+                                        _largeSeekSeconds = sec;
+                                        _largeSeekController.text = '$sec';
+                                      });
+                                      _savePlaybackPreferences(
+                                        toastMessage: '大跳时长已设为 $sec 秒',
+                                      );
+                                    },
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      const Text(
+                        '长按右键临时快进倍速',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            for (final rate in PlaybackPreferencesConfig
+                                .holdSpeedRateOptions)
+                              ChoiceChip(
+                                label: Text('${rate}x'),
+                                selected: (_holdSpeedRate - rate).abs() < 0.01,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) {
+                                  setState(() => _holdSpeedRate = rate);
+                                  _savePlaybackPreferences(
+                                    toastMessage: '长按快进倍速已设为 ${rate}x',
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _savePlaybackPreferences,
+                        icon: const Icon(Icons.save_outlined, size: 18),
+                        label: const Text('保存跳转时长'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () =>
+                            _savePlaybackPreferences(resetSeekAndSpeed: true),
+                        icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                        label: const Text('恢复默认（5s / 85s / 3.0x）'),
+                      ),
+                    ],
                   ),
                   const Divider(height: 24),
                   TextField(
@@ -1372,161 +1613,247 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                     ],
                   ),
-                  const Divider(height: 28),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      '繁体弹幕本地转简体',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    subtitle: const Text(
-                      '基于本地 OpenCC 词库实时将巴哈姆特、Animeko 等来源及本地弹幕中的繁体中文转为简体，切换立即生效',
-                    ),
-                    value: danmakuCfg.convertToSimplified,
-                    onChanged: (_) => ref
-                        .read(danmakuControllerProvider.notifier)
-                        .toggleConvertToSimplified(),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
+                ],
+              ),
+            ),
+          );
+
+    final danmakuFilterCard = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.filter_alt_outlined),
+                const SizedBox(width: 10),
+                Text(
+                  '弹幕文本与屏蔽规则',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                '繁体弹幕本地转简体',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: const Text(
+                '基于本地 OpenCC 词库实时将巴哈姆特、Animeko 等来源及本地弹幕中的繁体中文转为简体，切换立即生效',
+              ),
+              value: danmakuCfg.convertToSimplified,
+              onChanged: (_) => ref
+                  .read(danmakuControllerProvider.notifier)
+                  .toggleConvertToSimplified(),
+            ),
+            const Divider(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '弹幕过滤与剧透屏蔽规则',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              [
-                                '已启用 ${danmakuCfg.activeBlockRuleCount} 条关键词/正则规则',
-                                if (danmakuCfg.hideColor) '已屏蔽彩色弹幕',
-                                if (danmakuCfg.hideTop) '已屏蔽顶部',
-                                if (danmakuCfg.hideBottom) '已屏蔽底部',
-                                if (danmakuCfg.hideScroll) '已屏蔽滚动',
-                              ].join(' · '),
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
+                      const Text(
+                        '弹幕过滤与剧透屏蔽规则',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      FilledButton.tonalIcon(
-                        onPressed: () => showDialog<void>(
-                          context: context,
-                          builder: (_) => const DanmakuFilterDialog(),
-                        ),
-                        icon: const Icon(Icons.filter_alt_outlined, size: 18),
-                        label: const Text('管理过滤规则'),
+                      const SizedBox(height: 4),
+                      Text(
+                        [
+                          '已启用 ${danmakuCfg.activeBlockRuleCount} 条关键词/正则规则',
+                          if (danmakuCfg.hideColor) '已屏蔽彩色弹幕',
+                          if (danmakuCfg.hideTop) '已屏蔽顶部',
+                          if (danmakuCfg.hideBottom) '已屏蔽底部',
+                          if (danmakuCfg.hideScroll) '已屏蔽滚动',
+                        ].join(' · '),
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                FilledButton.tonalIcon(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => const DanmakuFilterDialog(),
+                  ),
+                  icon: const Icon(Icons.filter_alt_outlined, size: 18),
+                  label: const Text('管理过滤规则'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    Widget buildTabLabel({
+      required IconData icon,
+      required String label,
+      bool showDot = false,
+    }) {
+      return Tab(
+        height: 44,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 17),
+            const SizedBox(width: 6),
+            Text(label),
+            if (showDot) ...[
+              const SizedBox(width: 6),
+              Container(
+                width: 7,
+                height: 7,
+                decoration: const BoxDecoration(
+                  color: BangumiTheme.primaryPink,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('设置'),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(48),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              width: double.infinity,
+              decoration: const BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: BangumiTheme.divider),
+                ),
+              ),
+              child: TabBar(
+                controller: _tabController,
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                dividerColor: Colors.transparent,
+                indicatorSize: TabBarIndicatorSize.tab,
+                indicatorWeight: 2.5,
+                indicatorColor: BangumiTheme.primaryPink,
+                labelColor: BangumiTheme.primaryPink,
+                unselectedLabelColor: const Color(0xFF6B595D),
+                labelStyle: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+                unselectedLabelStyle: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                ),
+                tabs: [
+                  buildTabLabel(icon: Icons.sync_rounded, label: 'Bangumi'),
+                  buildTabLabel(icon: Icons.subtitles_outlined, label: '弹幕'),
+                  buildTabLabel(icon: Icons.tune_rounded, label: '播放与画质'),
+                  buildTabLabel(
+                    icon: Icons.keyboard_alt_outlined,
+                    label: '快捷键',
+                  ),
+                  buildTabLabel(
+                    icon: Icons.system_update_alt_rounded,
+                    label: '关于与更新',
+                    showDot: hasActionableUpdate,
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.keyboard_alt_outlined),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '快捷键一览与自定义',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const ShortcutsSettingsPage(),
-                          ),
-                        ),
-                        icon: const Icon(Icons.tune_rounded, size: 17),
-                        label: const Text('查看与自定义'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '查看全部全局、截图、播放控制快捷键及鼠标手势，支持录制任意单键或组合快捷键。',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: [
-                      for (final action in const [
-                        AppShortcutAction.openGlobalSearch,
-                        AppShortcutAction.screenshotClean,
-                        AppShortcutAction.screenshotWithDanmaku,
-                        AppShortcutAction.togglePlayPause,
-                        AppShortcutAction.toggleFullscreen,
-                      ])
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFAF5F6),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: BangumiTheme.divider),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  action.label,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF5D4A4E),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                ShortcutKeycaps(
-                                  binding: shortcuts.bindingOf(action),
-                                  compact: true,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          // 1. Bangumi 同步与接口
+          _KeepAliveTabBody(
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              children: [bangumiCard],
             ),
           ),
-          const SizedBox(height: 16),
-          _buildAppUpdateCard(context),
-          const SizedBox(height: 8),
-          const ListTile(
-            dense: true,
-            leading: Icon(Icons.info_outline_rounded, size: 18),
-            title: Text(
-              AppConstants.bangumiUserAgent,
-              style: TextStyle(fontSize: 12),
+          // 2. 弹幕源与过滤规则
+          _KeepAliveTabBody(
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                dandanApiCard,
+                const SizedBox(height: 16),
+                danmakuFilterCard,
+              ],
+            ),
+          ),
+          // 3. 播放体验、截图与画质增强
+          _KeepAliveTabBody(
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                playbackAndScreenshotCard,
+                const SizedBox(height: 16),
+                enhancementCard,
+              ],
+            ),
+          ),
+          // 4. 快捷键与鼠标手势（直接嵌入可录制自定义视图）
+          const _KeepAliveTabBody(
+            child: ShortcutsSettingsBody(showInlineResetAll: true),
+          ),
+          // 5. 应用版本、自动更新与关于
+          _KeepAliveTabBody(
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                _buildAppUpdateCard(context),
+                const SizedBox(height: 8),
+                const ListTile(
+                  dense: true,
+                  leading: Icon(Icons.info_outline_rounded, size: 18),
+                  title: Text(
+                    AppConstants.bangumiUserAgent,
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
+  }
+}
+
+class _KeepAliveTabBody extends StatefulWidget {
+  const _KeepAliveTabBody({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveTabBody> createState() => _KeepAliveTabBodyState();
+}
+
+class _KeepAliveTabBodyState extends State<_KeepAliveTabBody>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

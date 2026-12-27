@@ -773,8 +773,8 @@ short_hash  broken.dmg
       );
       await tester.pumpAndSettle();
 
-      // 滚动到底部定位「应用版本与自动更新」卡片
-      await tester.drag(find.byType(ListView), const Offset(0, -1600));
+      // 切换至「关于与更新」顶部 Tab 展示自动更新卡片
+      await tester.tap(find.text('关于与更新'));
       await tester.pumpAndSettle();
 
       expect(find.text('应用版本与自动更新'), findsOneWidget);

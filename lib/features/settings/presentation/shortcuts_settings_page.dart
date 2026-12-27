@@ -11,9 +11,54 @@ import 'settings_controller.dart';
 class ShortcutsSettingsPage extends ConsumerWidget {
   const ShortcutsSettingsPage({super.key});
 
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final config = ref.watch(appShortcutsProvider);
+    final notifier = ref.read(appShortcutsProvider.notifier);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('快捷键一览与自定义'),
+        actions: [
+          if (config.hasAnyCustomization)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: TextButton.icon(
+                onPressed: () async {
+                  await notifier.resetAll();
+                  if (context.mounted) {
+                    BangumiToast.show(
+                      context,
+                      '已将全部快捷键恢复为默认值',
+                      type: BangumiToastType.success,
+                    );
+                  }
+                },
+                icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                label: const Text('全部恢复默认'),
+              ),
+            ),
+        ],
+      ),
+      body: const ShortcutsSettingsBody(),
+    );
+  }
+}
+
+/// 可嵌入设置页「快捷键」Tab 或独立二级页的快捷键配置主体。
+class ShortcutsSettingsBody extends ConsumerWidget {
+  const ShortcutsSettingsBody({
+    super.key,
+    this.showInlineResetAll = false,
+  });
+
+  /// 嵌入 Tab 页（无独立 AppBar）时，在顶部横幅右侧提供「全部恢复默认」按钮。
+  final bool showInlineResetAll;
+
   static const _mouseGestures = [
     ('单击视频画面', '播放 / 暂停（同时保持控制栏可见）'),
     ('双击视频画面', '进入 / 退出全屏播放'),
+    ('长按右键（默认 →）', '临时高倍速快进，松手即刻恢复原速'),
     ('拖入视频文件', '在任意页面直接打开并立即播放'),
     ('拖入番剧文件夹', '自动切换至「本地」媒体库并静默扫描刮削'),
     ('播放页拖入 .xml / .json', '叠加挂载本地弹幕文件'),
@@ -63,138 +108,130 @@ class ShortcutsSettingsPage extends ConsumerWidget {
     final config = ref.watch(appShortcutsProvider);
     final notifier = ref.read(appShortcutsProvider.notifier);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('快捷键一览与自定义'),
-        actions: [
-          if (config.hasAnyCustomization)
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: TextButton.icon(
-                onPressed: () async {
-                  await notifier.resetAll();
-                  if (context.mounted) {
-                    BangumiToast.show(
-                      context,
-                      '已将全部快捷键恢复为默认值',
-                      type: BangumiToastType.success,
-                    );
-                  }
-                },
-                icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                label: const Text('全部恢复默认'),
-              ),
-            ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: BangumiTheme.sakuraSoft,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: BangumiTheme.sakuraBorder),
-            ),
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.keyboard_alt_outlined,
-                    size: 20,
-                    color: BangumiTheme.primaryPink,
-                  ),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '点击任意快捷键右侧的键帽即可直接按下录制单键或组合键（支持 ⌘ / Ctrl / Shift / Alt 组合）；保存后即时生效，无需重启。',
-                      style: TextStyle(
-                        fontSize: 12.8,
-                        height: 1.45,
-                        color: BangumiTheme.onSakuraDark,
-                      ),
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: BangumiTheme.sakuraSoft,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: BangumiTheme.sakuraBorder),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.keyboard_alt_outlined,
+                  size: 20,
+                  color: BangumiTheme.primaryPink,
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    '点击任意快捷键右侧的键帽即可直接按下录制单键或组合键（支持 ⌘ / Ctrl / Shift / Alt 组合）；保存后即时生效，无需重启。',
+                    style: TextStyle(
+                      fontSize: 12.8,
+                      height: 1.45,
+                      color: BangumiTheme.onSakuraDark,
                     ),
                   ),
+                ),
+                if (showInlineResetAll && config.hasAnyCustomization) ...[
+                  const SizedBox(width: 10),
+                  TextButton.icon(
+                    onPressed: () async {
+                      await notifier.resetAll();
+                      if (context.mounted) {
+                        BangumiToast.show(
+                          context,
+                          '已将全部快捷键恢复为默认值',
+                          type: BangumiToastType.success,
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                    label: const Text('全部恢复默认'),
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
+        ),
+        const SizedBox(height: 16),
+        for (final group in AppShortcutGroup.values) ...[
+          _ShortcutGroupCard(
+            group: group,
+            config: config,
+            onEdit: (action) => _openRecorder(context, ref, action),
+            onReset: (action) async {
+              await notifier.resetAction(action);
+              if (context.mounted) {
+                BangumiToast.show(
+                  context,
+                  '已将「${action.label}」恢复默认快捷键',
+                  type: BangumiToastType.info,
+                );
+              }
+            },
+          ),
           const SizedBox(height: 16),
-          for (final group in AppShortcutGroup.values) ...[
-            _ShortcutGroupCard(
-              group: group,
-              config: config,
-              onEdit: (action) => _openRecorder(context, ref, action),
-              onReset: (action) async {
-                await notifier.resetAction(action);
-                if (context.mounted) {
-                  BangumiToast.show(
-                    context,
-                    '已将「${action.label}」恢复默认快捷键',
-                    type: BangumiToastType.info,
-                  );
-                }
-              },
-            ),
-            const SizedBox(height: 16),
-          ],
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+        ],
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.mouse_outlined, size: 20),
+                    const SizedBox(width: 10),
+                    Text(
+                      '鼠标与拖放快捷操作',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                for (var i = 0; i < _mouseGestures.length; i++) ...[
+                  if (i > 0) const Divider(height: 16),
                   Row(
                     children: [
-                      const Icon(Icons.mouse_outlined, size: 20),
-                      const SizedBox(width: 10),
-                      Text(
-                        '鼠标与拖放快捷操作',
-                        style: Theme.of(context).textTheme.titleMedium,
+                      Expanded(
+                        child: Text(
+                          _mouseGestures[i].$2,
+                          style: const TextStyle(fontSize: 13.5),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: BangumiTheme.mutedCardBg,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: BangumiTheme.divider),
+                        ),
+                        child: Text(
+                          _mouseGestures[i].$1,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF4A383C),
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  for (var i = 0; i < _mouseGestures.length; i++) ...[
-                    if (i > 0) const Divider(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _mouseGestures[i].$2,
-                            style: const TextStyle(fontSize: 13.5),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: BangumiTheme.mutedCardBg,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: BangumiTheme.divider),
-                          ),
-                          child: Text(
-                            _mouseGestures[i].$1,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF4A383C),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                 ],
-              ),
+              ],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
