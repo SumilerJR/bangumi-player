@@ -1,44 +1,164 @@
-# bangumi-player
+<div align="center">
 
-基于 Flutter 与 `libmpv` 开发的开源、轻量级本地番剧播放器，面向高码率本地番剧（10-bit HEVC MKV、内封/外挂 ASS 特效字幕），深度打通弹弹play 开放 API v2、Bangumi Open API v0 / Next API p1、实时 Anime4K GLSL 超分与 VapourSynth 补帧，并内置跨平台 GitHub Releases 自动更新。
+<h1>Bangumi Player</h1>
 
-## 从追番列表播放本地视频
+<img src="macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.png" width="144" alt="Bangumi Player Logo" />
 
-首次进入「我的追番」时，在默认的 `Open API v0` 模式下输入 Bangumi 用户名或动画收藏页链接即可匿名浏览；若遇到 `api.bgm.tv` 拥堵，可在「设置 → Bangumi」一键全局切换至 `Next API p1`（统一通过个人令牌 PAT 鉴权读取完整追番进度）。
+<br /><br />
 
-海报下方的已看话数来自 Bangumi。点击番剧海报可直接进入融合了「格子 / 详单」双视图的番剧详情页，支持逐行观看进度条、单集/整番目录绑定与一键续播，也可以直接把视频拖到窗口播放。
+<a href="https://github.com/SumilerJR/bangumi-player/releases/latest">
+  <img src="https://img.shields.io/github/v/release/SumilerJR/bangumi-player?style=for-the-badge&color=F06292&label=Release" alt="Latest Release" />
+</a>
+<img src="https://img.shields.io/badge/Flutter-03A9F4?style=for-the-badge&logo=flutter&logoColor=white" alt="Flutter" />
+<img src="https://img.shields.io/badge/Dart-00B4AB?style=for-the-badge&logo=dart&logoColor=white" alt="Dart" />
+<img src="https://img.shields.io/badge/libmpv-6C3483?style=for-the-badge&logo=mpv&logoColor=white" alt="libmpv" />
+<a href="LICENSE">
+  <img src="https://img.shields.io/github/license/SumilerJR/bangumi-player?style=for-the-badge&color=E91E63" alt="MIT License" />
+</a>
 
-## 关联文件夹与静默刮削
+<p>
+  基于 <code>Flutter</code> 与 <code>libmpv</code> 开发的开源、轻量级<strong>本地番剧桌面播放器</strong>。<br />
+  面向高码率本地番剧（10-bit HEVC MKV、内封/外挂 ASS 特效字幕），深度整合 <strong>Bangumi 追番与自动点格子</strong>、<strong>多源弹幕</strong>、<strong>Anime4K 实时超分</strong>与 <strong>VapourSynth 补帧</strong>，并内置跨平台自动更新。
+</p>
 
-- **静默自动刮削与失效清理**：在「本地」添加或刷新目录时，后台自动清理已从硬盘移除的失效记录并对新增未关联组静默刮削，全程无弹窗打扰；未关联的特典 / OP / ED 按目录树分组展示完整路径。
-- **三路手动绑定工作流**：支持在番剧详情页将整部作品绑定到本地目录、在章节详单/弹窗为指定集绑定本地文件，或在本地媒体库将单个文件匹配到指定作品的某一集（支持正片与 SP 特别篇，支持集数偏移量）。
+</div>
 
-刮削通过 Bangumi 搜索与剧集接口完成，不需要弹弹play 密钥；播放时的弹幕匹配采用「先匹配 Bangumi 条目 → 再精确拉取弹幕」两层策略，并支持自定义反向代理防串番缓存隔离。
+## 支持平台
 
-## 观影增强与交互特性
+- **macOS**（Apple Silicon `arm64`，提供 `.dmg` 安装包，自包含支持 VapourSynth 滤镜的完整 `libmpv`）
+- **Windows 10 / 11**（`x64` 便携版 `.zip`，自动更新时完整保留用户自置的 `vapoursynth64/` 插件目录）
 
-- **全局番剧搜索 & Bangumi API v0 / p1 双模式**：左侧「搜索」栏目或全局快捷键 `⌘K` / `Ctrl+K` 检索 Bangumi 条目；设置页支持在 `Open API v0` 与 `Next API p1` 间一键全局切换并即时清缓存生效。
-- **可靠单集自动点格子状态机**：按单次播放会话独立追踪同步状态，内置防误拖进度条稳态校验（防回看截图或误拖触发点格子）、切集/离开自动收尾、断网入队与启动后后台空闲重放。
-- **双语集名、选集进度条与外挂字幕记忆**：播放页左上角（窗口/全屏）与右侧「选集」列表直接展示中/日双语集名与整行播放进度；外挂字幕去重防叠加，并按目录记忆字幕开关与轨道偏好。
-- **本地弹幕繁转简、过滤与缓存维护**：内置纯 Dart OpenCC 繁转简开关（实时无损生效）、屏蔽彩色/位置/关键词/正则规则持久化，以及弹幕缓存 Gzip 压缩、24 小时过期自动清理与 100 条 LRU 上限维护。
-- **双模式一键视频帧截图**：支持截取保留 Anime4K 超分与 ASS 字幕的**纯净画面（`S`）**与**含弹幕完整画面（`Shift + S`）**，默认保存至 `Pictures/BangumiPlayer`，可在设置页自定义保存目录。
-- **快捷键总览与自定义**：在「设置 → 快捷键设置」查看全应用快捷键与鼠标手势，支持录制自定义组合键与冲突拦截；macOS 顶部菜单栏完整汉化并支持 `⌘,` 直达设置。
-- **自动连播与切集播报**：多集番剧临近片尾时弹出切集卡片，支持一键切换或播完自动连播下一集，切集后顶部弹出当前集数提示；可在设置页开关总开关。
-- **内置跨平台自动更新**：在「设置 → 应用版本与自动更新」中可一键检查更新，支持启动自动检查与后台静默下载：
-  - 通过 GitHub Releases `302 Location` 重定向零限流检测最新正式版，复用系统代理；
-  - 支持 HTTP `Range` 断点续传与独立线程 `sha256sums.txt` 校验；
-  - **macOS (`.dmg`)** 与 **Windows 便携版 (`.zip`)** 均支持原地安全替换、失败自动回滚并重启（Windows 便携版替换时自动保留用户自放的 `vapoursynth64/` 插件目录；若处于只读目录或安全隔离路径则安全降级为打开安装包/解压目录）。
+## 屏幕截图
 
-## 开发路线图
+<table>
+  <tr>
+    <td colspan="2" align="center">
+      <img alt="播放页（4K 超分与多源弹幕）" src="docs/screenshots/player.jpg" />
+      <br />
+      <sub>高画质弹幕播放页（Anime4K 实时超分 · 多源彩色弹幕 · 双语集名）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img alt="我的追番" src="docs/screenshots/collection.jpg" />
+      <br />
+      <sub>我的追番（支持 Bangumi Open API v0 / Next API p1）</sub>
+    </td>
+    <td align="center">
+      <img alt="新番放送与季度索引" src="docs/screenshots/season.jpg" />
+      <br />
+      <sub>新番放送与季度索引</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img alt="本地媒体库" src="docs/screenshots/library.jpg" />
+      <br />
+      <sub>本地媒体库（静默刮削 · 续播进度 · 特典折叠）</sub>
+    </td>
+    <td align="center">
+      <img alt="全局番剧搜索" src="docs/screenshots/search.jpg" />
+      <br />
+      <sub>全局番剧搜索（⌘K / Ctrl+K）</sub>
+    </td>
+  </tr>
+</table>
 
-- **M1（已完成）**：工程架构搭建、Drift 本地数据库、`media_kit`（`libmpv`）播放内核封装、拖拽本地视频即播、基础 OSD 控条、全屏与快捷键、Isolate 异步前 16MB MD5 计算器、文件名话数解析器、核心单元测试与 macOS/Windows 双端 GitHub Actions CI。
-- **M2（已完成）**：弹弹play 开放 API v2 鉴权（直连签名与自定义反向代理切换）、文件指纹自动匹配、手动搜索重绑弹窗、弹幕缓存与 `canvas_danmaku` 渲染层。
-- **M3（已完成）**：Bangumi 风格双端应用图标、Bangumi 开放 API v0 个人令牌安全存储与连通性测试、**Bangumi 优先只读少写状态机**（仅对「在看」状态番剧达到阈值自动点亮单集，不改动整部番剧收藏状态，含离线补偿队列）、本地媒体库 Isolate 扫描、海报墙与断点续播。
-- **M4（已完成）**：内置官方 Anime4K v4.0.1 GLSL 超分预设资产释放、4K 离屏纹理动态扩容与播放中零中断热切换（默认关闭，按需手动开启）、物理屏幕刷新率注入的 mpv/VapourSynth 补帧与脚本挂载、硬解策略切换、macOS 沉浸式隐藏标题栏、窗口最小尺寸与防抖尺寸坐标记忆，以及视频播放期间防息屏锁。
-- **M5（已完成）**：左侧导航方向感知上下切换动效、Bangumi 全局搜索入口、保留超分与字幕的双模式一键视频截图、弹幕关键词/正则/彩色屏蔽与持久化、临近播完切集提示与自动连播下一集、无缓存/有缓存加载状态统一，以及零限流跨平台自动更新与 GitHub Releases 自动发布流水线。
-- **M6（已完成）**：Bangumi `Open API v0` / `Next API p1` 全局切换与详情页并发容错去重、显式单集自动点格子状态机与离线重放加固、媒体库静默刮削与融合详单进度视图、播放页与选集双语集名、外挂字幕去重与目录偏好记忆、纯 Dart OpenCC 弹幕繁转简与 Gzip 缓存自动维护、可自定义快捷键管理页及 macOS 原生中文菜单栏。
+## 功能特性
 
-## 本地开发、测试与发布
+### 本地播放与画质增强
+- [x] `libmpv` 硬件解码与 10-bit HEVC MKV / 内封及外挂 ASS 特效字幕渲染
+- [x] 自动发现同目录及 `Subs/` / `Fonts/` 外挂字幕与字体，按目录记忆字幕开关与轨道偏好
+- [x] 内置 **Anime4K v4.0.1** GLSL 实时超分辨率（4K 离屏纹理动态扩容，播放中零中断热切换）
+- [x] **mpv / VapourSynth** 实时补帧与自定义脚本挂载，适配高刷屏幕
+- [x] 保留超分与字幕的双模式一键真帧截图（纯净画面 / 含弹幕完整画面，支持自定义保存目录）
+- [x] 倍速播放、跳 OP（`+85s`）、断点续播、防息屏锁与窗口尺寸位置记忆
+- [x] 临近片尾切集提示、播完自动连播下一集与切集播报
+- [x] 拖拽本地视频即播
+
+### Bangumi 追番与自动点格子
+- [x] **Open API v0** 与 **Next API p1** 一键全局切换（应对 `api.bgm.tv` 拥堵）
+- [x] 我的追番海报墙、每日放送、季度索引与全库番剧搜索（`⌘K` / `Ctrl+K`）
+- [x] 融合「格子 / 详单」双视图的番剧详情页，展示中/日双语集名、逐集本地观看进度条与社区吐槽/长评/讨论
+- [x] **Bangumi 只读少写自动点格子状态机**：仅对「在看」番剧达到进度阈值后自动点亮单集，不误改整番收藏状态；内置防误拖 3 秒稳态校验、切集收尾与断网离线补点队列
+
+### 本地媒体库与弹幕系统
+- [x] 文件夹静默自动刮削与失效文件自动清理，未关联特典 / OP / ED 按目录树折叠展示
+- [x] 三路手动绑定工作流（整番绑定目录 / 指定集绑定文件 / 单文件匹配正片与 SP 并支持集数偏移）
+- [x] 弹弹play 开放 API v2 直连鉴权与自定义反向代理切换（含反代缓存隔离防串番）
+- [x] 「先匹配 Bangumi 条目 → 再精确拉取弹幕」两层匹配，支持多弹幕源合并与按源配色区分
+- [x] 内置纯 Dart **OpenCC 弹幕繁转简**、时间偏移微调、彩色/位置/关键词/正则屏蔽规则持久化
+- [x] 弹幕池 Gzip 压缩存储、24 小时过期自动清理与 100 条 LRU 上限维护
+
+### 桌面体验与自动更新
+- [x] 全应用快捷键总览、组合键自定义录制与冲突拦截
+- [x] macOS 沉浸式标题栏与原生中文菜单栏（支持 `⌘,` 直达设置）
+- [x] 内置零限流 GitHub Releases 自动更新：HTTP `Range` 断点续传、独立线程 SHA-256 校验、macOS `.dmg` 与 Windows 便携版 `.zip` 原地替换与失败自动回滚
+- [ ] Linux 桌面端打包支持
+- [ ] 更多功能持续开发中
+
+## 下载与安装
+
+前往本仓库的 [Releases](https://github.com/SumilerJR/bangumi-player/releases/latest) 页面下载对应平台的最新安装包：
+
+- **macOS (`arm64`)**：下载 `bangumi-player-<version>-macos.dmg`，将 `BangumiPlayer.app` 拖入「应用程序」文件夹。
+- **Windows (`x64`)**：下载 `bangumi-player-<version>-windows-x64.zip`，解压后直接运行即可。
+
+> [!TIP]
+> **macOS 首次打开提示“已损坏 / 无法验证开发者”**
+> 本项目为开源个人维护，暂未购入 Apple Developer 付费签名证书。如遇系统 Gatekeeper 拦截，在终端执行以下命令移除隔离属性后即可正常打开：
+> ```bash
+> xattr -cr /Applications/BangumiPlayer.app
+> ```
+> 安装完成后，后续新版本可直接在应用内「设置 → 检查更新」一键完成下载、校验与原地升级。
+
+## 快捷键速览
+
+以下为默认键位，均可在 **「设置 → 快捷键设置」** 中查看鼠标手势并录制自定义组合键：
+
+| 快捷键 | 功能说明 |
+| :--- | :--- |
+| `⌘K` / `Ctrl + K` | 打开全局番剧搜索 |
+| `⌘,` | 打开应用设置（macOS 菜单栏） |
+| `Space` | 播放 / 暂停 |
+| `←` / `→` | 快退 / 快进 5 秒 |
+| `↑` / `↓` | 音量增大 / 减小 5% |
+| `S` | 纯净截图（保留超分与字幕，不含弹幕） |
+| `Shift + S` | 完整截图（保留超分、字幕与弹幕） |
+| `F` / 双击画面 | 切换全屏 |
+| `Esc` | 退出全屏 |
+
+## Q&A
+
+<details>
+<summary>使用相关 Q&A</summary>
+
+#### Q: 为什么没有内置在线番剧源？
+A: 本项目的定位是**本地高画质番剧桌面播放器**，专注于服务本地收藏党（10-bit HEVC MKV、特效字幕、超分/补帧、Bangumi 点格子与弹幕同步），不内置任何在线流媒体采集规则。
+
+#### Q: Bangumi 追番列表或详情页加载很慢甚至超时怎么办？
+A: 当 `api.bgm.tv` 出现拥堵时，前往「设置 → Bangumi」填入你的 Bangumi 个人访问令牌（PAT），并将接口模式一键切换为 **`Next API p1`**，切换后会自动清理旧缓存并立即全局生效。
+
+#### Q: 自动点格子会不会把我「想看」的番误改成「在看」，或拖进度条时误点亮？
+A: 不会。状态机严格遵循**只读少写原则**：仅当番剧本身处于「在看」状态且连续正向播放达到进度阈值时才会点亮单集，绝不自动修改整部作品的收藏状态；拖动进度条跳入高进度区需连续正向播放满 3 秒才放行，防止回看或截图误触发。
+
+#### Q: 如何启用弹幕？支持自建弹幕反代吗？
+A: 前往「设置 → 弹幕」配置弹弹play 开放平台 AppId / AppSecret，或直接填入兼容弹弹play 协议的自定义反向代理地址即可使用。播放时会优先基于 Bangumi 条目信息精确定位对应剧集的弹幕源。
+
+#### Q: 开启 Anime4K 超分或 VapourSynth 补帧后发热/掉帧怎么办？
+A: 实时超分与补帧对 GPU 算力要求较高，因此软件**默认关闭**画质增强。建议按设备显卡性能在播放页按需选择效率档（如 Mode A / A+）或关闭超分；补帧依赖系统已安装的 VapourSynth 及对应插件。
+
+</details>
+
+<details>
+<summary>开发与构建 Q&A</summary>
+
+#### Q: 如何在本地运行开发版本或执行测试？
+A: 确保已安装 Flutter（Dart SDK `^3.10.0`）及对应桌面端构建工具链，执行下方「本地开发与构建」命令即可。更多模块划分与底层实现细节请参阅 [架构文档](docs/ARCHITECTURE.md)。
+
+</details>
+
+## 本地开发与构建
 
 ```bash
 flutter pub get
@@ -48,19 +168,23 @@ flutter test
 flutter run -d macos # 或 -d windows
 ```
 
-推送形如 `v0.1.0` 的 Git Tag 后，GitHub Actions（[build.yml](.github/workflows/build.yml)）会自动运行静态检查与测试、编译带版本号注入的 macOS `.dmg` 与 Windows 便携版 `.zip`、生成 `sha256sums.txt`，并自动发布对应的 GitHub Release。
+推送形如 `v0.1.2` 的 Git Tag 后，GitHub Actions（[build.yml](.github/workflows/build.yml)）会自动执行静态分析与单元测试、构建 macOS `.dmg` 与 Windows 便携版 `.zip`、生成 `sha256sums.txt`，并自动发布对应的 GitHub Release。
 
-## 快捷键说明
+## 隐私说明
 
-- `⌘K` / `Ctrl + K`：跳转到全局番剧搜索
-- `Space`：播放 / 暂停
-- `←` / `→`：快退 / 快进 5 秒
-- `↑` / `↓`：音量增减
-- `S`：纯净截图（保留超分与字幕，不含弹幕）
-- `Shift + S`：完整截图（保留超分、字幕与弹幕）
-- `F` / 双击画面：切换全屏
-- `Esc`：退出全屏
+本项目不收集任何用户行为数据，不集成任何第三方统计或遥测 SDK。你填写的 Bangumi 令牌、弹弹play 密钥及观影记录均仅保存在本机。
+
+## 致谢
+
+- [Bangumi](https://bgm.tv/) — 提供番剧条目、剧集元数据、社区讨论与收藏同步 API
+- [弹弹play](https://www.dandanplay.com/) — 提供弹幕匹配与弹幕池开放 API
+- [Anime4K](https://github.com/bloc97/Anime4K) — 提供开源实时动漫超分辨率 GLSL 着色器
+- [media-kit](https://github.com/media-kit/media-kit) & [mpv](https://mpv.io/) — 提供跨平台高性能桌面媒体播放内核
+- [canvas_danmaku](https://pub.dev/packages/canvas_danmaku) — 提供轻量高性能的 Flutter Canvas 弹幕渲染组件
+- [Drift](https://drift.simonbinder.eu/) — 提供类型安全的本地 SQLite 持久化层
+- [OpenCC](https://github.com/BYVoid/OpenCC) — 繁简转换词表与规则参考
+- [Bettbox](https://github.com/appshubcc/Bettbox) — 跨平台零限流自更新架构参考
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [MIT License](LICENSE) 开源。使用本项目时请遵守所在地法律法规，所有本地媒体文件均由用户自行管理。
