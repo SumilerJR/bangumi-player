@@ -43,14 +43,26 @@ enum AppShortcutAction {
   seekBackward(
     id: 'seek_backward',
     group: AppShortcutGroup.playback,
-    label: '快退 5 秒',
-    description: '视频播放进度向后回退 5 秒',
+    label: '小跳快退',
+    description: '视频播放进度向后小跳（默认 5 秒，可在设置中修改时长）',
   ),
   seekForward(
     id: 'seek_forward',
     group: AppShortcutGroup.playback,
-    label: '快进 5 秒',
-    description: '视频播放进度向前快进 5 秒',
+    label: '小跳快进 / 长按临时倍速',
+    description: '短按向前小跳（默认 5 秒），长按临时高倍速快进并在松手后恢复原速',
+  ),
+  seekLargeBackward(
+    id: 'seek_large_backward',
+    group: AppShortcutGroup.playback,
+    label: '大跳快退',
+    description: '视频播放进度向后大跳（默认 85 秒，可在设置中修改时长）',
+  ),
+  seekLargeForward(
+    id: 'seek_large_forward',
+    group: AppShortcutGroup.playback,
+    label: '大跳快进（跳 OP）',
+    description: '视频播放进度向前大跳（默认 85 秒，适合跳过片头 OP，可在设置中修改时长）',
   ),
   volumeUp(
     id: 'volume_up',
@@ -295,6 +307,16 @@ class AppShortcutsConfig {
         ),
         AppShortcutAction.seekForward: ShortcutBinding.fromKey(
           LogicalKeyboardKey.arrowRight,
+        ),
+        AppShortcutAction.seekLargeBackward: ShortcutBinding.fromKey(
+          LogicalKeyboardKey.arrowLeft,
+          meta: isMac,
+          control: !isMac,
+        ),
+        AppShortcutAction.seekLargeForward: ShortcutBinding.fromKey(
+          LogicalKeyboardKey.arrowRight,
+          meta: isMac,
+          control: !isMac,
         ),
         AppShortcutAction.volumeUp: ShortcutBinding.fromKey(
           LogicalKeyboardKey.arrowUp,

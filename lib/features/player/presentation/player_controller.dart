@@ -9,6 +9,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/logging/app_logger.dart';
 import '../../../core/player/local_sidecar_scanner.dart';
 import '../../../core/player/mpv_player_engine.dart';
 import '../../../core/player/playback_wakelock.dart';
@@ -229,6 +230,10 @@ class PlayerViewState {
     this.activeSubtitleId = 'auto',
     this.isFullscreen = false,
     this.autoPlayNextEpisode = true,
+    this.showMiniProgressBar = true,
+    this.smallSeekSeconds = PlaybackPreferencesConfig.defaultSmallSeekSeconds,
+    this.largeSeekSeconds = PlaybackPreferencesConfig.defaultLargeSeekSeconds,
+    this.holdSpeedRate = PlaybackPreferencesConfig.defaultHoldSpeedRate,
     this.showUpNextPrompt = false,
     this.upNextRemainingSeconds,
     this.autoNextCanceledForCurrent = false,
@@ -263,6 +268,10 @@ class PlayerViewState {
 
   final bool isFullscreen;
   final bool autoPlayNextEpisode;
+  final bool showMiniProgressBar;
+  final int smallSeekSeconds;
+  final int largeSeekSeconds;
+  final double holdSpeedRate;
   final bool showUpNextPrompt;
   final int? upNextRemainingSeconds;
   final bool autoNextCanceledForCurrent;
@@ -342,6 +351,10 @@ class PlayerViewState {
     String? activeSubtitleId,
     bool? isFullscreen,
     bool? autoPlayNextEpisode,
+    bool? showMiniProgressBar,
+    int? smallSeekSeconds,
+    int? largeSeekSeconds,
+    double? holdSpeedRate,
     bool? showUpNextPrompt,
     int? upNextRemainingSeconds,
     bool clearUpNextRemaining = false,
@@ -382,6 +395,10 @@ class PlayerViewState {
       activeSubtitleId: activeSubtitleId ?? this.activeSubtitleId,
       isFullscreen: isFullscreen ?? this.isFullscreen,
       autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
+      showMiniProgressBar: showMiniProgressBar ?? this.showMiniProgressBar,
+      smallSeekSeconds: smallSeekSeconds ?? this.smallSeekSeconds,
+      largeSeekSeconds: largeSeekSeconds ?? this.largeSeekSeconds,
+      holdSpeedRate: holdSpeedRate ?? this.holdSpeedRate,
       showUpNextPrompt: showUpNextPrompt ?? this.showUpNextPrompt,
       upNextRemainingSeconds: clearUpNextRemaining
           ? null
@@ -427,6 +444,9 @@ class PlayerController extends Notifier<PlayerViewState> {
   bool _playbackPrefsLoaded = false;
   bool _disposed = false;
 
+  /// 播放期间续播进度兜底写盘间隔（暂停、切集、返回、播完及退出应用均会立即落盘，此间隔仅作异常崩溃兜底）。
+  static const Duration progressSaveInterval = Duration(seconds: 10);
+
   @visibleForTesting
   EpisodeSyncTracker? get activeSyncTrackerForTesting => _activeSyncTracker;
 
@@ -464,12 +484,19 @@ class PlayerController extends Notifier<PlayerViewState> {
   void _attachPlayingWakelockWatcher(PlaybackWakelockManager wakelock) {
     _playingSub?.cancel();
     try {
-      if (_engine.isPlaying) {
+      var wasPlaying = _engine.isPlaying;
+      if (wasPlaying) {
         unawaited(wakelock.setPlaying(true));
       }
       _playingSub = _engine.playingStream.listen((playing) {
         if (_disposed) return;
         unawaited(wakelock.setPlaying(playing));
+        // 播放暂停瞬间立即落盘续播进度，保证暂停后关闭窗口或切换页面零秒误差
+        if (wasPlaying && !playing && !state.isPreparing && state.filePath != null) {
+          _lastProgressSave = DateTime.now();
+          unawaited(saveCurrentPlaybackPosition());
+        }
+        wasPlaying = playing;
       });
     } catch (_) {}
   }
@@ -536,12 +563,34 @@ class PlayerController extends Notifier<PlayerViewState> {
           .loadPlaybackPreferences();
       if (_disposed || _playbackPrefsLoaded) return;
       _playbackPrefsLoaded = true;
-      if (prefs.autoPlayNextEpisode != state.autoPlayNextEpisode) {
-        state = state.copyWith(autoPlayNextEpisode: prefs.autoPlayNextEpisode);
-      }
+      applyPlaybackPreferences(prefs);
     } catch (_) {
       _playbackPrefsLoaded = true;
     }
+  }
+
+  void applyPlaybackPreferences(PlaybackPreferencesConfig prefs) {
+    _playbackPrefsLoaded = true;
+    final nextSmall =
+        PlaybackPreferencesConfig.clampSmallSeek(prefs.smallSeekSeconds);
+    final nextLarge =
+        PlaybackPreferencesConfig.clampLargeSeek(prefs.largeSeekSeconds);
+    final nextHold =
+        PlaybackPreferencesConfig.clampHoldSpeedRate(prefs.holdSpeedRate);
+    if (prefs.autoPlayNextEpisode == state.autoPlayNextEpisode &&
+        prefs.showMiniProgressBar == state.showMiniProgressBar &&
+        nextSmall == state.smallSeekSeconds &&
+        nextLarge == state.largeSeekSeconds &&
+        nextHold == state.holdSpeedRate) {
+      return;
+    }
+    state = state.copyWith(
+      autoPlayNextEpisode: prefs.autoPlayNextEpisode,
+      showMiniProgressBar: prefs.showMiniProgressBar,
+      smallSeekSeconds: nextSmall,
+      largeSeekSeconds: nextLarge,
+      holdSpeedRate: nextHold,
+    );
   }
 
   void setAutoPlayNextEpisode(bool enabled) {
@@ -852,7 +901,13 @@ class PlayerController extends Notifier<PlayerViewState> {
         startPosition: resumePosition,
         autoPlay: false,
       );
-    } catch (e) {
+    } catch (e, st) {
+      AppLogger.e(
+        'player.open',
+        () => '打开本地视频失败: $filePath',
+        error: e,
+        stackTrace: st,
+      );
       if (session != _openSessionId) return;
       state = state.copyWith(
         isHashing: false,
@@ -1189,7 +1244,19 @@ class PlayerController extends Notifier<PlayerViewState> {
     );
   }
 
-  Future<void> skipIntro85s() => seekRelative(const Duration(seconds: 85));
+  Future<void> seekSmallBackward() =>
+      seekRelative(Duration(seconds: -state.smallSeekSeconds));
+
+  Future<void> seekSmallForward() =>
+      seekRelative(Duration(seconds: state.smallSeekSeconds));
+
+  Future<void> seekLargeBackward() =>
+      seekRelative(Duration(seconds: -state.largeSeekSeconds));
+
+  Future<void> seekLargeForward() =>
+      seekRelative(Duration(seconds: state.largeSeekSeconds));
+
+  Future<void> skipIntro85s() => seekLargeForward();
 
   void _attachSubtitleWatcher() {
     _subtitleTracksSub?.cancel();
@@ -1352,7 +1419,7 @@ class PlayerController extends Notifier<PlayerViewState> {
       }
 
       final now = DateTime.now();
-      if (now.difference(_lastProgressSave) >= const Duration(seconds: 5)) {
+      if (now.difference(_lastProgressSave) >= progressSaveInterval) {
         _lastProgressSave = now;
         await _persistPosition(tracker.filePath, position, duration);
       }

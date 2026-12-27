@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
 import '../../../app/bangumi_toast.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/player/player_engine.dart';
 import '../../../core/player/video_screenshot_service.dart';
 import '../../../core/utils/external_url_launcher.dart';
 import '../../bangumi/data/bangumi_api_service.dart';
@@ -117,6 +119,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   final GlobalKey _videoCaptureKey = GlobalKey();
   final GlobalKey _danmakuCaptureKey = GlobalKey();
   Timer? _hideTimer;
+  static const Duration _holdForwardThreshold = Duration(milliseconds: 250);
+
   bool _controlsVisible = false;
   bool _isPointerInsideStage = false;
   bool _isDragging = false;
@@ -126,10 +130,16 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   int _centerFeedbackSeq = 0;
   IconData? _centerFeedbackIcon;
   int _shutterFlashSeq = 0;
+  Timer? _holdForwardTimer;
+  bool _holdForwardKeyDown = false;
+  bool _holdForwardActive = false;
+  double? _rateBeforeHoldForward;
+  bool _pausedBeforeHoldForward = false;
 
   @override
   void initState() {
     super.initState();
+    _focusNode.addListener(_handleStageFocusChanged);
     final path = widget.initialFilePath;
     if (path != null && path.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -155,9 +165,131 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   @override
   void dispose() {
+    _holdForwardTimer?.cancel();
+    _holdForwardTimer = null;
+    if (_holdForwardActive) {
+      final restoreRate = _rateBeforeHoldForward ?? 1.0;
+      final restorePaused = _pausedBeforeHoldForward;
+      _holdForwardActive = false;
+      _holdForwardKeyDown = false;
+      _rateBeforeHoldForward = null;
+      _pausedBeforeHoldForward = false;
+      try {
+        final engine = ref.read(playerEngineProvider);
+        unawaited(engine.setRate(restoreRate));
+        if (restorePaused) {
+          unawaited(engine.pause());
+        }
+      } catch (_) {}
+    }
+    _focusNode.removeListener(_handleStageFocusChanged);
     _hideTimer?.cancel();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _handleStageFocusChanged() {
+    if (!_focusNode.hasFocus && (_holdForwardKeyDown || _holdForwardActive)) {
+      _endHoldForward();
+    }
+  }
+
+  bool _matchesBindingModifiers(ShortcutBinding binding) {
+    final kb = HardwareKeyboard.instance;
+    return kb.isControlPressed == binding.control &&
+        kb.isShiftPressed == binding.shift &&
+        kb.isAltPressed == binding.alt &&
+        kb.isMetaPressed == binding.meta;
+  }
+
+  void _beginHoldForward() {
+    _holdForwardTimer = null;
+    if (!mounted || !_holdForwardKeyDown) return;
+    final viewState = ref.read(playerControllerProvider);
+    if (viewState.filePath == null || viewState.isPreparing) {
+      _holdForwardKeyDown = false;
+      return;
+    }
+    final engine = ref.read(playerEngineProvider);
+    final controller = ref.read(playerControllerProvider.notifier);
+    _rateBeforeHoldForward =
+        engine.currentRate > 0 ? engine.currentRate : 1.0;
+    _pausedBeforeHoldForward = !engine.isPlaying;
+    setState(() => _holdForwardActive = true);
+    unawaited(controller.setRate(viewState.holdSpeedRate));
+    if (_pausedBeforeHoldForward) {
+      unawaited(engine.play());
+    }
+  }
+
+  void _endHoldForward() {
+    _holdForwardTimer?.cancel();
+    _holdForwardTimer = null;
+    _holdForwardKeyDown = false;
+    if (!_holdForwardActive) return;
+    final restoreRate = _rateBeforeHoldForward ?? 1.0;
+    final restorePaused = _pausedBeforeHoldForward;
+    _rateBeforeHoldForward = null;
+    _pausedBeforeHoldForward = false;
+    if (mounted) {
+      setState(() => _holdForwardActive = false);
+    } else {
+      _holdForwardActive = false;
+    }
+    final controller = ref.read(playerControllerProvider.notifier);
+    unawaited(controller.setRate(restoreRate));
+    if (restorePaused) {
+      unawaited(ref.read(playerEngineProvider).pause());
+    }
+  }
+
+  KeyEventResult _handleStageKeyEvent(FocusNode node, KeyEvent event) {
+    final shortcuts = ref.read(appShortcutsProvider);
+    final forwardBinding = shortcuts.bindingOf(AppShortcutAction.seekForward);
+
+    if (event is KeyUpEvent &&
+        _holdForwardKeyDown &&
+        event.logicalKey == forwardBinding.trigger) {
+      _holdForwardTimer?.cancel();
+      _holdForwardTimer = null;
+      _holdForwardKeyDown = false;
+      if (_holdForwardActive) {
+        _endHoldForward();
+      } else {
+        _showControlsTemporarily();
+        unawaited(
+          ref.read(playerControllerProvider.notifier).seekSmallForward(),
+        );
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (event is KeyRepeatEvent &&
+        _holdForwardKeyDown &&
+        event.logicalKey == forwardBinding.trigger) {
+      return KeyEventResult.handled;
+    }
+
+    if (event is KeyDownEvent &&
+        event.logicalKey == forwardBinding.trigger &&
+        _matchesBindingModifiers(forwardBinding)) {
+      if (_isEditingTextInput && !forwardBinding.hasPrimaryModifier) {
+        return KeyEventResult.ignored;
+      }
+      final viewState = ref.read(playerControllerProvider);
+      if (viewState.filePath == null || viewState.isPreparing) {
+        return KeyEventResult.ignored;
+      }
+      if (!_holdForwardKeyDown) {
+        _holdForwardKeyDown = true;
+        _holdForwardActive = false;
+        _holdForwardTimer?.cancel();
+        _holdForwardTimer = Timer(_holdForwardThreshold, _beginHoldForward);
+      }
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
   }
 
   void _onStagePointerEnterOrHover() {
@@ -700,6 +832,84 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
               ),
 
+            if (viewState.showMiniProgressBar &&
+                viewState.filePath != null &&
+                !viewState.isPreparing)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: AnimatedOpacity(
+                      opacity: _controlsVisible ? 0.0 : 1.0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      child: _MiniBottomProgressBar(engine: engine),
+                    ),
+                  ),
+                ),
+              ),
+
+            if (_holdForwardActive)
+              Positioned(
+                top: isFullscreen && _controlsVisible ? 72 : 18,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: Center(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: const Color(0xD91A1316),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: BangumiTheme.stageAccentPink
+                                .withValues(alpha: 0.72),
+                            width: 1.1,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x45000000),
+                              blurRadius: 12,
+                              offset: Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.fast_forward_rounded,
+                                size: 17,
+                                color: BangumiTheme.stageAccentPink,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${viewState.holdSpeedRate}x 临时快进中',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
             PlayerControlsOverlay(
               visible: _controlsVisible && !viewState.isPreparing,
               showTopBar: isFullscreen,
@@ -775,6 +985,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       },
     );
 
+    ref.listen<String?>(
+      playerControllerProvider.select((s) => s.filePath),
+      (prev, next) {
+        if (prev != next && (_holdForwardKeyDown || _holdForwardActive)) {
+          _endHoldForward();
+        }
+      },
+    );
+
     final viewState = ref.watch(playerControllerProvider);
     final danmakuState = ref.watch(danmakuControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
@@ -845,12 +1064,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         shortcuts.bindingOf(AppShortcutAction.seekBackward).toActivator():
             () => guardTextInput(AppShortcutAction.seekBackward, () {
                   _showControlsTemporarily();
-                  controller.seekRelative(const Duration(seconds: -5));
+                  controller.seekSmallBackward();
                 }),
-        shortcuts.bindingOf(AppShortcutAction.seekForward).toActivator():
-            () => guardTextInput(AppShortcutAction.seekForward, () {
+        shortcuts.bindingOf(AppShortcutAction.seekLargeBackward).toActivator():
+            () => guardTextInput(AppShortcutAction.seekLargeBackward, () {
                   _showControlsTemporarily();
-                  controller.seekRelative(const Duration(seconds: 5));
+                  controller.seekLargeBackward();
+                }),
+        shortcuts.bindingOf(AppShortcutAction.seekLargeForward).toActivator():
+            () => guardTextInput(AppShortcutAction.seekLargeForward, () {
+                  _showControlsTemporarily();
+                  controller.seekLargeForward();
                 }),
         shortcuts.bindingOf(AppShortcutAction.volumeUp).toActivator():
             () => guardTextInput(AppShortcutAction.volumeUp, () {
@@ -886,6 +1110,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       child: Focus(
         focusNode: _focusNode,
         autofocus: true,
+        onKeyEvent: _handleStageKeyEvent,
         child: Scaffold(
           backgroundColor:
               isFullscreen ? Colors.black : Theme.of(context).scaffoldBackgroundColor,
@@ -2459,6 +2684,61 @@ class _UpNextPromptCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 隐藏播放操作栏时常驻画面最底部的极细进度条（独立于截图区域之外，不拦截点击与无障碍节点）。
+class _MiniBottomProgressBar extends StatelessWidget {
+  const _MiniBottomProgressBar({required this.engine});
+
+  final PlayerEngine engine;
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<Duration>(
+      stream: engine.durationStream,
+      initialData: engine.currentDuration,
+      builder: (context, durationSnap) {
+        final duration = durationSnap.data ?? Duration.zero;
+        final totalMs = duration.inMilliseconds;
+        return StreamBuilder<Duration>(
+          stream: engine.positionStream,
+          initialData: engine.currentPosition,
+          builder: (context, posSnap) {
+            final pos = posSnap.data ?? Duration.zero;
+            final ratio = totalMs > 0
+                ? (pos.inMilliseconds / totalMs).clamp(0.0, 1.0)
+                : 0.0;
+            return SizedBox(
+              key: const Key('player_mini_bottom_progress_bar'),
+              height: 2.5,
+              width: double.infinity,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.14),
+                ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: ratio,
+                    heightFactor: 1.0,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: BangumiTheme.stageAccentPink
+                            .withValues(alpha: 0.92),
+                        borderRadius: const BorderRadius.horizontal(
+                          right: Radius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

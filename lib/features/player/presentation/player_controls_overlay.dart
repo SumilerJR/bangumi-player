@@ -45,7 +45,32 @@ class PlayerControlsOverlay extends ConsumerWidget {
   final VoidCallback? onOpenScreenshotDirectory;
   final VoidCallback? onPopoverClosed;
 
-  static const List<double> _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+  static const List<double> _rates = [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    4.0,
+    5.0,
+  ];
+
+  static IconData _smallBackwardIcon(int seconds) => switch (seconds) {
+        5 => Icons.replay_5_rounded,
+        10 => Icons.replay_10_rounded,
+        30 => Icons.replay_30_rounded,
+        _ => Icons.fast_rewind_rounded,
+      };
+
+  static IconData _smallForwardIcon(int seconds) => switch (seconds) {
+        5 => Icons.forward_5_rounded,
+        10 => Icons.forward_10_rounded,
+        30 => Icons.forward_30_rounded,
+        _ => Icons.fast_forward_rounded,
+      };
 
   String _formatDuration(Duration d) {
     final totalSeconds = d.inSeconds;
@@ -82,6 +107,16 @@ class PlayerControlsOverlay extends ConsumerWidget {
     final danmakuState = ref.watch(danmakuControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
     final danmakuNotifier = ref.read(danmakuControllerProvider.notifier);
+    final shortcuts = ref.watch(appShortcutsProvider);
+    final smallBackKey = shortcuts
+        .bindingOf(AppShortcutAction.seekBackward)
+        .formatDisplayLabel();
+    final smallFwdKey = shortcuts
+        .bindingOf(AppShortcutAction.seekForward)
+        .formatDisplayLabel();
+    final largeFwdKey = shortcuts
+        .bindingOf(AppShortcutAction.seekLargeForward)
+        .formatDisplayLabel();
 
     final primaryTitle = viewState.subjectTitle ??
         danmakuState.animeTitle ??
@@ -350,40 +385,50 @@ class PlayerControlsOverlay extends ConsumerWidget {
                           },
                         ),
                       IconButton(
-                        icon: const Icon(Icons.replay_10_rounded),
+                        icon: Icon(
+                          _smallBackwardIcon(viewState.smallSeekSeconds),
+                        ),
                         color: Colors.white70,
-                        tooltip: '快退 10 秒',
+                        tooltip:
+                            '小跳快退 ${viewState.smallSeekSeconds} 秒 ($smallBackKey)',
                         onPressed: () {
                           onUserInteraction();
-                          controller.seekRelative(const Duration(seconds: -10));
+                          controller.seekSmallBackward();
                         },
                       ),
                       IconButton(
-                        icon: const Icon(Icons.forward_10_rounded),
+                        icon: Icon(
+                          _smallForwardIcon(viewState.smallSeekSeconds),
+                        ),
                         color: Colors.white70,
-                        tooltip: '快进 10 秒',
+                        tooltip:
+                            '小跳快进 ${viewState.smallSeekSeconds} 秒 ($smallFwdKey，长按 ${viewState.holdSpeedRate}x 快进)',
                         onPressed: () {
                           onUserInteraction();
-                          controller.seekRelative(const Duration(seconds: 10));
+                          controller.seekSmallForward();
                         },
                       ),
                       if (viewState.filePath != null)
-                        TextButton(
-                          onPressed: () {
-                            onUserInteraction();
-                            controller.skipIntro85s();
-                          },
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.white70,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
+                        Tooltip(
+                          message:
+                              '大跳快进 ${viewState.largeSeekSeconds} 秒 ($largeFwdKey)',
+                          child: TextButton(
+                            onPressed: () {
+                              onUserInteraction();
+                              controller.seekLargeForward();
+                            },
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.white70,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              minimumSize: Size.zero,
                             ),
-                            minimumSize: Size.zero,
-                          ),
-                          child: const Text(
-                            '+85s 跳OP',
-                            style: TextStyle(fontSize: 12),
+                            child: Text(
+                              '+${viewState.largeSeekSeconds}s 跳OP',
+                              style: const TextStyle(fontSize: 12),
+                            ),
                           ),
                         ),
                       const Spacer(),
@@ -681,6 +726,7 @@ class _VideoEnhancementPopoverState
   PlayerDiagnosticStats? _stats;
   VapourSynthEnvironment? _vsEnv;
   Timer? _pollTimer;
+  StreamSubscription<bool>? _playingSub;
   int? _prevVoDrops;
   DateTime? _prevPollAt;
   double _voDropRatePerSec = 0.0;
@@ -690,14 +736,33 @@ class _VideoEnhancementPopoverState
     super.initState();
     _refreshStats();
     _probeVapourSynth();
-    _pollTimer = Timer.periodic(
-      const Duration(milliseconds: 900),
+    final engine = ref.read(playerEngineProvider);
+    _syncPollingForPlayback(engine.isPlaying);
+    _playingSub = engine.playingStream.listen((playing) {
+      if (!mounted) return;
+      _syncPollingForPlayback(playing);
+      if (!playing) {
+        // 暂停瞬间单次对齐统计快照，随后停表避免暂停期间空跑原生 FFI 读取
+        unawaited(_refreshStats());
+      }
+    });
+  }
+
+  void _syncPollingForPlayback(bool isPlaying) {
+    if (!isPlaying) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      return;
+    }
+    _pollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 1200),
       (_) => _refreshStats(),
     );
   }
 
   @override
   void dispose() {
+    _playingSub?.cancel();
     _pollTimer?.cancel();
     super.dispose();
   }
@@ -1006,7 +1071,7 @@ class _PlaybackRatePopoverState extends ConsumerState<_PlaybackRatePopover> {
       initialData: engine.currentRate,
       builder: (context, snap) {
         final activeRate = _optimisticRate ?? snap.data ?? 1.0;
-        return Padding(
+        return SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,

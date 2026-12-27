@@ -639,5 +639,30 @@ void main() {
         equals(EpisodeSyncPhase.synced),
       );
     });
+
+    test('播放期间点击暂停立即落盘当前精确播放进度，不受 10 秒兜底写盘间隔限制', () async {
+      await seedMedia(ep1, subjectId: 800, episodeId: 8001, ep: 1);
+
+      final container = createContainer();
+      addTearDown(container.dispose);
+
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.openFile(ep1.path);
+
+      // 先推进一次触发首次进度保存（此时 _lastProgressSave 已刷新为当前时间）
+      engine.emitPosition(const Duration(minutes: 5));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // 紧接着前进到 06:42 并暂停（距离上次定时落盘不足 10 秒），暂停瞬间必须立即保存 06:42
+      const pausedAt = Duration(minutes: 6, seconds: 42);
+      engine.emitPosition(pausedAt);
+      await engine.pause();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      final row = await (db.select(db.localMediaFiles)
+            ..where((t) => t.filePath.equals(ep1.path)))
+          .getSingle();
+      expect(row.lastPositionMs, equals(pausedAt.inMilliseconds));
+    });
   });
 }

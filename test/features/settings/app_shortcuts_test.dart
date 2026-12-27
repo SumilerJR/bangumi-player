@@ -44,6 +44,24 @@ void main() {
             .formatKeyCaps(isMacOSOverride: false),
         ['Ctrl', 'K'],
       );
+      expect(
+        macDefaults
+            .bindingOf(AppShortcutAction.seekLargeForward)
+            .formatKeyCaps(isMacOSOverride: true),
+        ['⌘', '→'],
+      );
+      expect(
+        winDefaults
+            .bindingOf(AppShortcutAction.seekLargeForward)
+            .formatKeyCaps(isMacOSOverride: false),
+        ['Ctrl', '→'],
+      );
+      expect(
+        macDefaults
+            .bindingOf(AppShortcutAction.seekLargeBackward)
+            .formatKeyCaps(isMacOSOverride: true),
+        ['⌘', '←'],
+      );
 
       final combo = ShortcutBinding.fromKey(
         LogicalKeyboardKey.keyP,

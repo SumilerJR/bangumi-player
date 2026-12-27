@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -87,12 +88,27 @@ class BangumiSettingsConfig {
   }
 }
 
-/// 播放器通用体验偏好（截图保存目录与播完自动连播下一集开关），异步落盘至独立 JSON 文件。
+/// 播放器通用体验偏好（截图目录、自动连播、底部细进度条、大小跳步长与长按快进倍速），异步落盘至独立 JSON 文件。
 class PlaybackPreferencesConfig {
   const PlaybackPreferencesConfig({
     this.screenshotDirectory = '',
     this.autoPlayNextEpisode = true,
+    this.showMiniProgressBar = true,
+    this.smallSeekSeconds = defaultSmallSeekSeconds,
+    this.largeSeekSeconds = defaultLargeSeekSeconds,
+    this.holdSpeedRate = defaultHoldSpeedRate,
   });
+
+  static const int defaultSmallSeekSeconds = 5;
+  static const int minSmallSeekSeconds = 1;
+  static const int maxSmallSeekSeconds = 60;
+
+  static const int defaultLargeSeekSeconds = 85;
+  static const int minLargeSeekSeconds = 10;
+  static const int maxLargeSeekSeconds = 300;
+
+  static const double defaultHoldSpeedRate = 3.0;
+  static const List<double> holdSpeedRateOptions = [2.0, 2.5, 3.0, 4.0, 5.0];
 
   /// 自定义截图保存目录；为空时自动解析系统默认图片目录（`Pictures/BangumiPlayer`）。
   final String screenshotDirectory;
@@ -100,13 +116,50 @@ class PlaybackPreferencesConfig {
   /// 当前集播放完毕后是否自动连播下一集（默认开启）。
   final bool autoPlayNextEpisode;
 
+  /// 隐藏播放操作栏时，是否在画面最底边常驻显示一条细进度条（默认开启）。
+  final bool showMiniProgressBar;
+
+  /// 单击快退/快进的小跳步长（秒，默认 5 秒）。
+  final int smallSeekSeconds;
+
+  /// 大跳快退/快进（跳 OP）步长（秒，默认 85 秒）。
+  final int largeSeekSeconds;
+
+  /// 长按右键临时快进倍率（默认 3.0x，松手后恢复原始播放倍速）。
+  final double holdSpeedRate;
+
+  static int clampSmallSeek(int seconds) =>
+      seconds.clamp(minSmallSeekSeconds, maxSmallSeekSeconds);
+
+  static int clampLargeSeek(int seconds) =>
+      seconds.clamp(minLargeSeekSeconds, maxLargeSeekSeconds);
+
+  static double clampHoldSpeedRate(double rate) {
+    if (!rate.isFinite) return defaultHoldSpeedRate;
+    return rate.clamp(1.5, 5.0);
+  }
+
   PlaybackPreferencesConfig copyWith({
     String? screenshotDirectory,
     bool? autoPlayNextEpisode,
+    bool? showMiniProgressBar,
+    int? smallSeekSeconds,
+    int? largeSeekSeconds,
+    double? holdSpeedRate,
   }) {
     return PlaybackPreferencesConfig(
       screenshotDirectory: screenshotDirectory ?? this.screenshotDirectory,
       autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
+      showMiniProgressBar: showMiniProgressBar ?? this.showMiniProgressBar,
+      smallSeekSeconds: smallSeekSeconds != null
+          ? clampSmallSeek(smallSeekSeconds)
+          : this.smallSeekSeconds,
+      largeSeekSeconds: largeSeekSeconds != null
+          ? clampLargeSeek(largeSeekSeconds)
+          : this.largeSeekSeconds,
+      holdSpeedRate: holdSpeedRate != null
+          ? clampHoldSpeedRate(holdSpeedRate)
+          : this.holdSpeedRate,
     );
   }
 
@@ -115,10 +168,21 @@ class PlaybackPreferencesConfig {
       identical(this, other) ||
       other is PlaybackPreferencesConfig &&
           other.screenshotDirectory == screenshotDirectory &&
-          other.autoPlayNextEpisode == autoPlayNextEpisode;
+          other.autoPlayNextEpisode == autoPlayNextEpisode &&
+          other.showMiniProgressBar == showMiniProgressBar &&
+          other.smallSeekSeconds == smallSeekSeconds &&
+          other.largeSeekSeconds == largeSeekSeconds &&
+          other.holdSpeedRate == holdSpeedRate;
 
   @override
-  int get hashCode => Object.hash(screenshotDirectory, autoPlayNextEpisode);
+  int get hashCode => Object.hash(
+        screenshotDirectory,
+        autoPlayNextEpisode,
+        showMiniProgressBar,
+        smallSeekSeconds,
+        largeSeekSeconds,
+        holdSpeedRate,
+      );
 }
 
 class SettingsRepository {
@@ -146,8 +210,16 @@ class SettingsRepository {
   final Future<Directory> Function() _supportDirProvider;
   final bool _useLocalFileOnly;
 
+  /// 本地凭据文件内存缓存（首次读取或写入后常驻内存，避免每次网络请求拦截器重复读盘）。
+  Map<String, String>? _fallbackMapCache;
+
   /// 当前实例是否跳过系统钥匙串，仅使用 0600 权限本地私有文件存储凭据。
   bool get usesLocalFileOnly => _useLocalFileOnly;
+
+  @visibleForTesting
+  void clearMemoryCache() {
+    _fallbackMapCache = null;
+  }
 
   Future<File> _fallbackFile() async {
     final dir = await _supportDirProvider();
@@ -158,21 +230,33 @@ class SettingsRepository {
   }
 
   Future<Map<String, String>> _readFallbackMap() async {
+    final cached = _fallbackMapCache;
+    if (cached != null) {
+      return Map<String, String>.from(cached);
+    }
     try {
       final file = await _fallbackFile();
-      if (!file.existsSync()) return <String, String>{};
+      if (!file.existsSync()) {
+        _fallbackMapCache = const <String, String>{};
+        return <String, String>{};
+      }
       final raw = await file.readAsString();
-      if (raw.trim().isEmpty) return <String, String>{};
+      if (raw.trim().isEmpty) {
+        _fallbackMapCache = const <String, String>{};
+        return <String, String>{};
+      }
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
-        return {
+        final parsed = {
           for (final entry in decoded.entries)
             if (entry.key is String && entry.value is String)
               entry.key as String: entry.value as String,
         };
+        _fallbackMapCache = Map<String, String>.unmodifiable(parsed);
+        return parsed;
       }
     } catch (_) {
-      // Fallback file损坏时忽略并返回空映射。
+      // Fallback file损坏时忽略并返回空映射，不缓存以便后续可恢复。
     }
     return <String, String>{};
   }
@@ -182,6 +266,7 @@ class SettingsRepository {
     final map = await _readFallbackMap();
     map.addAll(entries);
     await file.writeAsString(jsonEncode(map), flush: true);
+    _fallbackMapCache = Map<String, String>.unmodifiable(map);
     if (!Platform.isWindows) {
       // 仅限当前系统用户读写（0600）。
       try {
@@ -422,7 +507,7 @@ class SettingsRepository {
     return File(p.join(dir.path, 'playback_preferences.json'));
   }
 
-  /// 截图目录与自动连播开关持久化。
+  /// 截图目录、自动连播、细进度条、大小跳时长与长按倍速持久化。
   Future<PlaybackPreferencesConfig> loadPlaybackPreferences() async {
     try {
       final file = await _playbackPreferencesFile();
@@ -431,10 +516,23 @@ class SettingsRepository {
       if (raw.trim().isEmpty) return const PlaybackPreferencesConfig();
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
+        final rawSmall = (decoded['smallSeekSeconds'] as num?)?.round();
+        final rawLarge = (decoded['largeSeekSeconds'] as num?)?.round();
+        final rawHold = (decoded['holdSpeedRate'] as num?)?.toDouble();
         return PlaybackPreferencesConfig(
           screenshotDirectory:
               (decoded['screenshotDirectory'] as String?)?.trim() ?? '',
           autoPlayNextEpisode: decoded['autoPlayNextEpisode'] != false,
+          showMiniProgressBar: decoded['showMiniProgressBar'] != false,
+          smallSeekSeconds: rawSmall != null
+              ? PlaybackPreferencesConfig.clampSmallSeek(rawSmall)
+              : PlaybackPreferencesConfig.defaultSmallSeekSeconds,
+          largeSeekSeconds: rawLarge != null
+              ? PlaybackPreferencesConfig.clampLargeSeek(rawLarge)
+              : PlaybackPreferencesConfig.defaultLargeSeekSeconds,
+          holdSpeedRate: rawHold != null
+              ? PlaybackPreferencesConfig.clampHoldSpeedRate(rawHold)
+              : PlaybackPreferencesConfig.defaultHoldSpeedRate,
         );
       }
     } catch (_) {}
@@ -447,6 +545,13 @@ class SettingsRepository {
       final payload = <String, Object>{
         'screenshotDirectory': config.screenshotDirectory.trim(),
         'autoPlayNextEpisode': config.autoPlayNextEpisode,
+        'showMiniProgressBar': config.showMiniProgressBar,
+        'smallSeekSeconds':
+            PlaybackPreferencesConfig.clampSmallSeek(config.smallSeekSeconds),
+        'largeSeekSeconds':
+            PlaybackPreferencesConfig.clampLargeSeek(config.largeSeekSeconds),
+        'holdSpeedRate':
+            PlaybackPreferencesConfig.clampHoldSpeedRate(config.holdSpeedRate),
       };
       await file.writeAsString(jsonEncode(payload), flush: true);
     } catch (_) {}
