@@ -110,6 +110,8 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
     final safeRate = _currentRate > 0 ? _currentRate : 1.0;
     return DanmakuOption(
       fontSize: config.fontSize,
+      fontWeight: config.fontWeight,
+      strokeWidth: config.strokeWidth,
       area: config.area,
       duration: (config.durationSeconds / safeRate).clamp(2.0, 20.0),
       staticDuration: (5.0 / safeRate).clamp(1.5, 10.0),
@@ -470,8 +472,20 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
         _recolorInFlightItems(next.config);
       }
 
-      // 6. 其余显示参数（全局显隐、透明度、字号、显示区域、顶/底/滚动屏蔽）平滑更新
+      // 6. 其余显示参数（全局显隐、透明度、字号、描边、字重、显示区域、顶/底/滚动屏蔽）平滑更新
       if (prev?.config != next.config) {
+        final typographyChanged =
+            prev?.config.fontSize != next.config.fontSize ||
+            prev?.config.strokeWidth != next.config.strokeWidth ||
+            prev?.config.fontWeight != next.config.fontWeight;
+        if (typographyChanged) {
+          for (final entry in _stashedScrollItems) {
+            entry.item.dispose();
+          }
+          for (final entry in _stashedStaticItems) {
+            entry.item.dispose();
+          }
+        }
         _applyOption(next.config);
       }
     });

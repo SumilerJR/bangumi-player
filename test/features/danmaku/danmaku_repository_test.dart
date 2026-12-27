@@ -249,7 +249,7 @@ void main() {
     expect(fakeApi.searchCalls.first, equals(('咒术回战', '1')));
     expect(
       state1.tracks.map((t) => t.platformKey).toList(),
-      equals(['bilibili', 'qq', 'animeko']),
+      equals(['bilibili', 'animeko', 'qq']),
     );
     // 默认全部源启用并按时间排序合并（2.0s -> 5.0s -> 8.0s -> 12.0s）
     expect(
@@ -601,5 +601,294 @@ void main() {
     expect(result, isNotNull);
     expect(fakeApi.searchCalls.first, equals(('学生会的一己之见 Lv.2', '0')));
     expect(result!.comments.single.text, equals('第0话弹幕'));
+  });
+
+  test('danmu_api v1.23.0: (N/A) 年份归一化不误杀 5dm/lanerc，且完整拉取 11 平台并按动漫优先排序', () async {
+    final epFile = File(p.join(tempDir.path, 'FX - 04.mkv'))
+      ..writeAsBytesSync([1, 2, 3]);
+
+    await db.into(db.animeSubjects).insert(
+          AnimeSubjectsCompanion.insert(
+            bgmSubjectId: const Value(500001),
+            title: 'FX戦士くるみちゃん',
+            titleCn: const Value('FX战士久留美'),
+          ),
+        );
+    await db.into(db.localMediaFiles).insert(
+          LocalMediaFilesCompanion.insert(
+            filePath: epFile.path,
+            fileName: 'FX - 04.mkv',
+            fileSize: 3,
+            fileHash16mb: 'fx_hash_04',
+            bgmSubjectId: const Value(500001),
+            bgmEpisodeId: const Value(500004),
+            episodeSort: const Value(4.0),
+          ),
+        );
+
+    // 故意乱序注入 11 个源，其中 5dm / lanerc 带 (N/A) 与 （N/A） 无年份标记
+    fakeApi.nextSearchItems = const [
+      DandanSearchEpisodeItem(
+        episodeId: 2011,
+        animeId: 3011,
+        animeTitle: 'FX战士久留美(2026)【动漫】from imgo',
+        episodeTitle: '【imgo】 第4集',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2010,
+        animeId: 3010,
+        animeTitle: 'FX战士久留美(2026)【动漫】from iqiyi',
+        episodeTitle: '【iqiyi】 第4集',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2009,
+        animeId: 3009,
+        animeTitle: 'FX战士久留美(2026)【动漫】from tencent',
+        episodeTitle: '【qq】 第4集',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2008,
+        animeId: 3008,
+        animeTitle: 'FX战士久留美(N/A)【日漫】from 5dm',
+        episodeTitle: '【5dm】 第04集',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2007,
+        animeId: 3007,
+        animeTitle: 'FX战士久留美（N/A）【日漫】from lanerc',
+        episodeTitle: '【lanerc】 第04集',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2006,
+        animeId: 3006,
+        animeTitle: 'FX战士久留美(2026)【日漫】from jcy',
+        episodeTitle: '【jcy】 第04集',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2005,
+        animeId: 3005,
+        animeTitle: 'FX战士久留美(2026)【动漫】from dongmanguo',
+        episodeTitle: '【dongmanguo】 第04集',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2004,
+        animeId: 3004,
+        animeTitle: 'FX战士久留美(2026)【TV动画】from animeko',
+        episodeTitle: '【animeko】 第4话',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2003,
+        animeId: 3003,
+        animeTitle: 'FX战士久留美(2026)【TV动画】from bahamut',
+        episodeTitle: '【bahamut】 第4集',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2002,
+        animeId: 3002,
+        animeTitle: 'FX战士久留美(2026)【TV动画】from bilibili',
+        episodeTitle: '【bilibili】 第4话',
+      ),
+      DandanSearchEpisodeItem(
+        episodeId: 2001,
+        animeId: 3001,
+        animeTitle: 'FX战士久留美(2026)【TV动画】from dandan',
+        episodeTitle: '【dandan】 第4话',
+      ),
+    ];
+
+    for (var id = 2001; id <= 2011; id++) {
+      fakeApi.commentPools[id] = jsonEncode({
+        'comments': [
+          {'p': '${id - 2000}.0,1,16777215,u_$id', 'm': '源$id专属弹幕'},
+        ],
+      });
+    }
+
+    final repo = DanmakuRepository(
+      db: db,
+      apiService: fakeApi,
+      authConfigLoader: () async => const DandanAuthConfig(
+        customProxyUrl: 'https://demo.vercel.app/secretToken',
+      ),
+    );
+
+    final result = await repo.loadForLocalFile(
+      filePath: epFile.path,
+      fileHash16mb: 'fx_hash_04',
+      durationSeconds: 1440,
+      parsedEpisode: 4.0,
+    );
+
+    expect(result, isNotNull);
+    expect(result!.tracks.length, equals(11));
+    expect(
+      result.tracks.map((t) => t.platformKey).toList(),
+      equals([
+        'dandan',
+        'bilibili',
+        'bahamut',
+        'animeko',
+        'dongmanguo',
+        'jcy',
+        'lanerc',
+        '5dm',
+        'qq',
+        'iqiyi',
+        'imgo',
+      ]),
+    );
+    expect(
+      result.tracks.firstWhere((t) => t.platformKey == 'dongmanguo').platformLabel,
+      equals('动漫共和国'),
+    );
+    expect(
+      result.tracks.firstWhere((t) => t.platformKey == 'jcy').platformLabel,
+      equals('囧次元'),
+    );
+    expect(
+      result.tracks.firstWhere((t) => t.platformKey == 'lanerc').platformLabel,
+      equals('Lanerc'),
+    );
+    expect(
+      result.tracks.firstWhere((t) => t.platformKey == '5dm').platformLabel,
+      equals('5dm'),
+    );
+  });
+
+  test('DanmakuLoadResult.mergeEnabledTracks 仅跨不同轨道轻量去重，保留同轨正常刷屏与高优来源', () {
+    final dandanTrack = DanmakuSourceTrack(
+      id: 'ep:1',
+      episodeId: 1,
+      platformKey: 'dandan',
+      platformLabel: '弹弹play',
+      signatureColorValue: DanmakuPlatformMeta.dandan.signatureColorValue,
+      animeTitle: '测试番剧',
+      episodeTitle: '第1话',
+      comments: [
+        // 同轨正常刷屏 3 条（时间非常接近）-> 必须全部保留！
+        DanmakuComment(
+          timeSeconds: 10.0,
+          mode: DanmakuMode.scroll,
+          colorValue: 0xFFFFFFFF,
+          userId: 'u1',
+          text: '前方高能',
+          sourceId: 'ep:1',
+          sourceColorValue: DanmakuPlatformMeta.dandan.signatureColorValue,
+        ),
+        DanmakuComment(
+          timeSeconds: 10.3,
+          mode: DanmakuMode.scroll,
+          colorValue: 0xFFFFFFFF,
+          userId: 'u2',
+          text: '前方高能',
+          sourceId: 'ep:1',
+          sourceColorValue: DanmakuPlatformMeta.dandan.signatureColorValue,
+        ),
+        DanmakuComment(
+          timeSeconds: 10.6,
+          mode: DanmakuMode.scroll,
+          colorValue: 0xFFFFFFFF,
+          userId: 'u3',
+          text: '前方高能',
+          sourceId: 'ep:1',
+          sourceColorValue: DanmakuPlatformMeta.dandan.signatureColorValue,
+        ),
+        DanmakuComment(
+          timeSeconds: 20.0,
+          mode: DanmakuMode.scroll,
+          colorValue: 0xFFFFFFFF,
+          userId: 'u4',
+          text: 'Hello   World',
+          sourceId: 'ep:1',
+          sourceColorValue: DanmakuPlatformMeta.dandan.signatureColorValue,
+        ),
+      ],
+    );
+
+    final biliTrack = DanmakuSourceTrack(
+      id: 'ep:2',
+      episodeId: 2,
+      platformKey: 'bilibili',
+      platformLabel: 'B站',
+      signatureColorValue: DanmakuPlatformMeta.bilibili.signatureColorValue,
+      animeTitle: '测试番剧',
+      episodeTitle: '第1话',
+      comments: [
+        // 跨轨重复（与 dandan 10.6s 差 0.4s，同模式同文本）-> 应被去重丢弃
+        DanmakuComment(
+          timeSeconds: 11.0,
+          mode: DanmakuMode.scroll,
+          colorValue: 0xFFFFFFFF,
+          userId: 'b1',
+          text: '  前方高能  ',
+          sourceId: 'ep:2',
+          sourceColorValue: DanmakuPlatformMeta.bilibili.signatureColorValue,
+        ),
+        // 跨轨大小写/多空格重复（与 dandan 20.0s 差 1.2s）-> 应被去重丢弃
+        DanmakuComment(
+          timeSeconds: 21.2,
+          mode: DanmakuMode.scroll,
+          colorValue: 0xFFFFFFFF,
+          userId: 'b2',
+          text: 'hello world',
+          sourceId: 'ep:2',
+          sourceColorValue: DanmakuPlatformMeta.bilibili.signatureColorValue,
+        ),
+        // 同文本但模式不同（top vs scroll）-> 保留
+        DanmakuComment(
+          timeSeconds: 10.5,
+          mode: DanmakuMode.top,
+          colorValue: 0xFFFFFFFF,
+          userId: 'b3',
+          text: '前方高能',
+          sourceId: 'ep:2',
+          sourceColorValue: DanmakuPlatformMeta.bilibili.signatureColorValue,
+        ),
+        // 同文本同模式但时间差 > 1.5s（30.0s）-> 保留
+        DanmakuComment(
+          timeSeconds: 30.0,
+          mode: DanmakuMode.scroll,
+          colorValue: 0xFFFFFFFF,
+          userId: 'b4',
+          text: '前方高能',
+          sourceId: 'ep:2',
+          sourceColorValue: DanmakuPlatformMeta.bilibili.signatureColorValue,
+        ),
+      ],
+    );
+
+    // 故意把低优的 biliTrack 放在列表前面，验证仍严格按平台优先级保留 dandanTrack 的条目
+    final merged = DanmakuLoadResult.mergeEnabledTracks([biliTrack, dandanTrack]);
+
+    // dandan 4 条全保留 + bilibili 仅保留不同模式 (10.5s) 与超时窗 (30.0s) 共 2 条 = 6 条
+    expect(merged.length, equals(6));
+    final scrollHighEnergyAt10 = merged.where(
+      (c) =>
+          c.text.trim() == '前方高能' &&
+          c.mode == DanmakuMode.scroll &&
+          c.timeSeconds < 15.0,
+    );
+    expect(scrollHighEnergyAt10.length, equals(3));
+    expect(
+      scrollHighEnergyAt10.every((c) => c.sourceId == 'ep:1'),
+      isTrue,
+    );
+    expect(
+      merged.any(
+        (c) => c.sourceId == 'ep:2' && c.mode == DanmakuMode.top && c.timeSeconds == 10.5,
+      ),
+      isTrue,
+    );
+    expect(
+      merged.any((c) => c.sourceId == 'ep:2' && c.timeSeconds == 30.0),
+      isTrue,
+    );
+
+    // 停用 dandan 后，bilibili 的全部 4 条弹幕立即完整恢复
+    final biliOnly = DanmakuLoadResult.mergeEnabledTracks([
+      biliTrack,
+      dandanTrack.copyWith(enabled: false),
+    ]);
+    expect(biliOnly.length, equals(4));
   });
 }

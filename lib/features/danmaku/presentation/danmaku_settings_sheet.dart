@@ -5,6 +5,16 @@ import '../../../app/bangumi_theme.dart';
 import 'danmaku_controller.dart';
 import 'danmaku_filter_dialog.dart';
 
+const List<(int, String)> _danmakuFontWeightPresets = [
+  (3, '常规'),
+  (4, '中等'),
+  (5, '半粗'),
+  (6, '粗体'),
+];
+
+String _formatStrokeWidth(double width) =>
+    width < 0.05 ? '无' : '${width.toStringAsFixed(1)}px';
+
 class DanmakuSettingsSheet extends ConsumerWidget {
   const DanmakuSettingsSheet({super.key});
 
@@ -121,6 +131,41 @@ class DanmakuSettingsSheet extends ConsumerWidget {
             onChanged: (v) => notifier.updateConfig(cfg.copyWith(fontSize: v)),
           ),
           _SliderRow(
+            label: '描边粗细',
+            valueLabel: _formatStrokeWidth(cfg.strokeWidth),
+            value: cfg.strokeWidth,
+            min: 0.0,
+            max: 4.0,
+            divisions: 8,
+            onChanged: (v) => notifier.updateConfig(
+              cfg.copyWith(strokeWidth: (v * 2).round() / 2.0),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                const SizedBox(width: 150, child: Text('字体粗细')),
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final (weight, label) in _danmakuFontWeightPresets)
+                        ChoiceChip(
+                          label: Text(label),
+                          selected: cfg.fontWeight == weight,
+                          onSelected: (_) => notifier.updateConfig(
+                            cfg.copyWith(fontWeight: weight),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _SliderRow(
             label: '滚动时长（越小越快）',
             valueLabel: '${cfg.durationSeconds.toStringAsFixed(1)} s',
             value: cfg.durationSeconds,
@@ -198,6 +243,7 @@ class _SliderRow extends StatelessWidget {
     required this.min,
     required this.max,
     required this.onChanged,
+    this.divisions,
   });
 
   final String label;
@@ -205,6 +251,7 @@ class _SliderRow extends StatelessWidget {
   final double value;
   final double min;
   final double max;
+  final int? divisions;
   final ValueChanged<double> onChanged;
 
   @override
@@ -217,6 +264,7 @@ class _SliderRow extends StatelessWidget {
             value: value.clamp(min, max),
             min: min,
             max: max,
+            divisions: divisions,
             onChanged: onChanged,
           ),
         ),
@@ -462,6 +510,54 @@ class DanmakuSettingsPopover extends ConsumerWidget {
             onChanged: (v) => notifier.updateConfig(cfg.copyWith(fontSize: v)),
           ),
           _PopoverSliderRow(
+            label: '描边粗细',
+            valueLabel: _formatStrokeWidth(cfg.strokeWidth),
+            value: cfg.strokeWidth,
+            min: 0.0,
+            max: 4.0,
+            divisions: 8,
+            dark: dark,
+            onChanged: (v) => notifier.updateConfig(
+              cfg.copyWith(strokeWidth: (v * 2).round() / 2.0),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 60,
+                  child: Text(
+                    '字体粗细',
+                    style: TextStyle(
+                      color: secondaryText,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final (weight, label) in _danmakuFontWeightPresets)
+                        _PopoverToggleChip(
+                          label: label,
+                          selected: cfg.fontWeight == weight,
+                          dark: dark,
+                          onTap: () => notifier.updateConfig(
+                            cfg.copyWith(fontWeight: weight),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _PopoverSliderRow(
             label: '滚动时长',
             valueLabel: '${cfg.durationSeconds.toStringAsFixed(1)}s',
             value: cfg.durationSeconds,
@@ -628,6 +724,7 @@ class _PopoverSliderRow extends StatelessWidget {
     required this.max,
     required this.dark,
     required this.onChanged,
+    this.divisions,
   });
 
   final String label;
@@ -636,6 +733,7 @@ class _PopoverSliderRow extends StatelessWidget {
   final double min;
   final double max;
   final bool dark;
+  final int? divisions;
   final ValueChanged<double> onChanged;
 
   @override
@@ -672,6 +770,7 @@ class _PopoverSliderRow extends StatelessWidget {
                 value: value.clamp(min, max),
                 min: min,
                 max: max,
+                divisions: divisions,
                 onChanged: onChanged,
               ),
             ),

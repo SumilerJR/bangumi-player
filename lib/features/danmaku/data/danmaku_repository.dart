@@ -42,16 +42,69 @@ class DanmakuLoadResult {
   final String? episodeTitle;
   final bool skippedUnconfigured;
 
-  /// 将所有处于启用状态的弹幕源按出现时间合并排序。
+  /// 跨轨道重复弹幕时间容差（秒）：不同轨道内相同模式与归一化文本落入该窗口时仅保留高优先级轨道的一条。
+  static const double crossTrackDedupeWindowSeconds = 1.5;
+
+  static final RegExp _whitespaceCollapse = RegExp(r'\s+');
+
+  static String _normalizeDedupeText(String raw) =>
+      raw.trim().replaceAll(_whitespaceCollapse, ' ').toLowerCase();
+
+  /// 将所有处于启用状态的弹幕源按出现时间合并排序，并执行**仅跨不同轨道生效**的轻量去重：
+  /// - 优先按平台优先级排序（`local → dandan → bilibili → bahamut → animeko → ...`）；
+  /// - 同一轨道内的正常刷屏弹幕完整保留，绝不误杀；
+  /// - 当 `dandan`（含 NipaPlay 302 关联 B 站弹幕）与 `bilibili` 等多轨同时启用时，
+  ///   若低优先级轨道出现与高优先级轨道归一化文本相同、模式相同且时间差 `<= 1.5s` 的弹幕，自动跳过低优重复项。
   static List<DanmakuComment> mergeEnabledTracks(
     List<DanmakuSourceTrack> tracks,
   ) {
     final enabled = tracks.where((t) => t.enabled).toList();
     if (enabled.isEmpty) return const [];
     if (enabled.length == 1) return enabled.single.comments;
-    final merged = <DanmakuComment>[
-      for (final track in enabled) ...track.comments,
-    ]..sort((a, b) => a.timeSeconds.compareTo(b.timeSeconds));
+
+    // 保留高优先级轨道优先入池的顺序（不修改调用方原列表）
+    final orderedTracks = List<DanmakuSourceTrack>.of(enabled)
+      ..sort((a, b) {
+        final pa = DanmakuPlatformMeta.priorityForKey(a.platformKey);
+        final pb = DanmakuPlatformMeta.priorityForKey(b.platformKey);
+        if (pa != pb) return pa.compareTo(pb);
+        return b.comments.length.compareTo(a.comments.length);
+      });
+
+    final merged = <DanmakuComment>[];
+    final seenByKey = <String, List<({int trackIndex, double time})>>{};
+
+    for (var trackIndex = 0; trackIndex < orderedTracks.length; trackIndex++) {
+      final track = orderedTracks[trackIndex];
+      for (final comment in track.comments) {
+        final normText = _normalizeDedupeText(comment.text);
+        if (normText.isEmpty) {
+          merged.add(comment);
+          continue;
+        }
+        final key = '${comment.mode.index}\u0000$normText';
+        final bucket = seenByKey[key];
+        var duplicatedAcrossTrack = false;
+        if (bucket != null) {
+          for (final entry in bucket) {
+            if (entry.trackIndex != trackIndex &&
+                (entry.time - comment.timeSeconds).abs() <=
+                    crossTrackDedupeWindowSeconds) {
+              duplicatedAcrossTrack = true;
+              break;
+            }
+          }
+        }
+        if (duplicatedAcrossTrack) continue;
+
+        merged.add(comment);
+        (seenByKey[key] ??= <({int trackIndex, double time})>[]).add(
+          (trackIndex: trackIndex, time: comment.timeSeconds),
+        );
+      }
+    }
+
+    merged.sort((a, b) => a.timeSeconds.compareTo(b.timeSeconds));
     return merged;
   }
 }
@@ -687,19 +740,14 @@ class DanmakuRepository {
     );
   }
 
+  /// 单次多平台流式拉取的最大轨道数上限（完整覆盖 8 个动漫源 + 3 个国内平台源）。
+  static const int maxMultiPlatformTrackCount = 12;
+
   static List<DanmakuSourceTrack> _sortTracks(List<DanmakuSourceTrack> tracks) {
     final copy = [...tracks];
     copy.sort((a, b) {
-      if (a.platformKey == 'local' && b.platformKey != 'local') return -1;
-      if (b.platformKey == 'local' && a.platformKey != 'local') return 1;
-      final pa = DanmakuPlatformMeta.detect(
-        animeTitle: a.animeTitle,
-        episodeTitle: a.episodeTitle,
-      ).priority;
-      final pb = DanmakuPlatformMeta.detect(
-        animeTitle: b.animeTitle,
-        episodeTitle: b.episodeTitle,
-      ).priority;
+      final pa = DanmakuPlatformMeta.priorityForKey(a.platformKey);
+      final pb = DanmakuPlatformMeta.priorityForKey(b.platformKey);
       if (pa != pb) return pa.compareTo(pb);
       return b.comments.length.compareTo(a.comments.length);
     });
@@ -715,7 +763,7 @@ class DanmakuRepository {
     List<DanmakuSourceTrack> localTracks = const [],
     DanmakuTracksProgressCallback? onProgress,
   }) async {
-    final capped = items.take(6).toList();
+    final capped = items.take(maxMultiPlatformTrackCount).toList();
     final totalCount = capped.length + localTracks.length;
     final loaded = <DanmakuSourceTrack>[];
     final uncachedItems = <DandanSearchEpisodeItem>[];
@@ -981,7 +1029,7 @@ class DanmakuRepository {
     r'(?:第\s*0*(\d+(?:\.\d+)?)\s*[集话話回期]|(?:^|[\s》】\]])0*(\d{1,3}(?:\.\d+)?)(?=$|\s|[^\d.季期部]))',
   );
   static final RegExp _titleMetaNoise = RegExp(
-    r'\s*(?:[（(]仅限[^)）]*地区[)）]|[（(]僅限[^)）]*地區[)）]|[（(](?:19|20)\d{2}[)）]|【[^】]*】|\bfrom\s+\w+).*$',
+    r'\s*(?:[（(]仅限[^)）]*地区[)）]|[（(]僅限[^)）]*地區[)）]|[（(](?:(?:19|20)\d{2}|n/a)[)）]|【[^】]*】|\bfrom\s+\w+).*$',
     caseSensitive: false,
   );
   static final RegExp _regionTag = RegExp(
