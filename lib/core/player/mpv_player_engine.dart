@@ -6,8 +6,8 @@ import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
+import '../logging/app_logger.dart';
 import 'local_sidecar_scanner.dart';
 import 'player_engine.dart';
 import 'shader_preset.dart';
@@ -49,8 +49,6 @@ class MpvPlayerEngine implements PlayerEngine {
   Timer? _telemetryLogTimer;
   int? _lastTelemetryVoDrops;
   DateTime? _lastTelemetryAt;
-  File? _resolvedLogFile;
-  Future<void> _logWriteChain = Future<void>.value();
 
   final StreamController<Duration> _positionController =
       StreamController<Duration>.broadcast();
@@ -240,8 +238,8 @@ class MpvPlayerEngine implements PlayerEngine {
               title: 'Bangumi Player',
               // 开启原生 libass 渲染，完整支持字幕组 ASS/SSA 特效排版、矢量绘图与内封字体
               libass: true,
-              // 开启 info 级日志流，用于采集 vo/libmpv、cplayer、音画同步与丢帧诊断信息
-              logLevel: MPVLogLevel.info,
+              // 开发模式采集 info 级诊断日志，发行版收敛至 warn 级，避免无用日志跨 FFI 推送与写盘
+              logLevel: kDebugMode ? MPVLogLevel.info : MPVLogLevel.warn,
             ),
           );
     _player = created;
@@ -1122,9 +1120,10 @@ class MpvPlayerEngine implements PlayerEngine {
     );
     await platform.setProperty('glsl-shaders', shaderPaths);
     await _syncUpscaleFboSize();
-    _appendDiagnosticLog(
-      'SWITCH_SHADER',
-      'preset=${preset.name} highFpsOpt=$highFps fbo=${_appliedFboSize != null ? '${_appliedFboSize!.$1}x${_appliedFboSize!.$2}' : 'native'}',
+    AppLogger.i(
+      'mpv.shader',
+      () =>
+          'preset=${preset.name} highFpsOpt=$highFps fbo=${_appliedFboSize != null ? '${_appliedFboSize!.$1}x${_appliedFboSize!.$2}' : 'native'}',
     );
     _syncPeriodicTelemetryTimer();
   }
@@ -1193,9 +1192,10 @@ class MpvPlayerEngine implements PlayerEngine {
       } catch (_) {}
     }
 
-    _appendDiagnosticLog(
-      'SWITCH_INTERPOLATION',
-      'mode=${mode.name} shader=${_activeShaderPreset.name} playing=${_player?.state.playing} pos=${currentPosition.inMilliseconds}ms',
+    AppLogger.i(
+      'mpv.interp',
+      () =>
+          'mode=${mode.name} shader=${_activeShaderPreset.name} playing=${_player?.state.playing} pos=${currentPosition.inMilliseconds}ms',
     );
 
     // 路线 1 跨平台统一原则：全程锁定硬件音频主时钟 (video-sync=audio)，禁用易失步的 vo_libmpv display-* 模式，
@@ -1210,9 +1210,10 @@ class MpvPlayerEngine implements PlayerEngine {
       env = await VapourSynthManager.detectEnvironment();
       _vapourSynthFilterUnsupported = !env.libmpvSupportsVapourSynth;
       if (_vapourSynthFilterUnsupported) {
-        _appendDiagnosticLog(
-          'SWITCH_INTERPOLATION',
-          'skip vf=vapoursynth because embedded libmpv lacks VapourSynth support',
+        AppLogger.w(
+          'mpv.interp',
+          () =>
+              'skip vf=vapoursynth because embedded libmpv lacks VapourSynth support',
         );
         await trySet('vf', '');
         await trySet('hwdec', _activeHardwareDecodeMode.mpvValue);
@@ -1295,13 +1296,23 @@ class MpvPlayerEngine implements PlayerEngine {
   void _onMpvLogEvent(PlayerLog log) {
     final text = log.text.trim();
     if (text.isEmpty) return;
-    _appendDiagnosticLog('mpv/${log.level}:${log.prefix}', text);
+    final level = log.level.toLowerCase();
+    final tag = 'mpv.${log.prefix}';
+    if (level == 'fatal' || level == 'error') {
+      AppLogger.e(tag, () => text);
+    } else if (level == 'warn') {
+      AppLogger.w(tag, () => text);
+    } else {
+      AppLogger.d(tag, () => '[$level] $text');
+    }
     if (text.contains("vapoursynth doesn't exist") &&
         !_vapourSynthFilterUnsupported) {
       _vapourSynthFilterUnsupported = true;
       final platform = _player?.platform;
       if (platform is NativePlayer) {
-        unawaited(platform.setProperty('hwdec', _activeHardwareDecodeMode.mpvValue));
+        unawaited(
+          platform.setProperty('hwdec', _activeHardwareDecodeMode.mpvValue),
+        );
         if (_activeShaderPreset != ShaderPreset.off) {
           unawaited(_applyShaderToCurrentPlayer(_activeShaderPreset));
         }
@@ -1309,41 +1320,13 @@ class MpvPlayerEngine implements PlayerEngine {
     }
   }
 
-  void _appendDiagnosticLog(String tag, String message) {
-    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
-    final ts = DateTime.now().toIso8601String();
-    final line = '[$ts] [$tag] $message\n';
-    if (kDebugMode &&
-        (tag.startsWith('SWITCH_') ||
-            tag.startsWith('SYNC_') ||
-            tag.startsWith('TELEMETRY') ||
-            message.contains('swap') ||
-            message.contains('drop') ||
-            message.contains('underrun'))) {
-      debugPrint(line.trimRight());
-    }
-    _logWriteChain = _logWriteChain.then((_) async {
-      try {
-        var file = _resolvedLogFile;
-        if (file == null) {
-          final supportDir = await getApplicationSupportDirectory();
-          final logDir = Directory(p.join(supportDir.path, 'logs'));
-          if (!logDir.existsSync()) {
-            await logDir.create(recursive: true);
-          }
-          file = File(p.join(logDir.path, 'mpv_playback.log'));
-          if (file.existsSync() && file.lengthSync() > 512 * 1024) {
-            await file.writeAsString('', flush: true);
-          }
-          _resolvedLogFile = file;
-        }
-        await file.writeAsString(line, mode: FileMode.append);
-      } catch (_) {}
-    });
-  }
-
   void _syncPeriodicTelemetryTimer() {
-    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    // 5 秒周期遥测仅用于开发期性能排障，发行版编译期直接裁剪、不启动后台定时器也不写盘
+    if (!kDebugMode ||
+        kIsWeb ||
+        Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
     final needTelemetry = _player != null &&
         (_activeShaderPreset != ShaderPreset.off ||
             _activeInterpolationMode != InterpolationMode.off);
@@ -1382,9 +1365,10 @@ class MpvPlayerEngine implements PlayerEngine {
         final fboText = (stats.outputWidth != null && stats.outputHeight != null)
             ? '${stats.outputWidth}x${stats.outputHeight}'
             : 'unknown';
-        _appendDiagnosticLog(
-          'TELEMETRY',
-          'shader=${_activeShaderPreset.name}${_isHighFrameRateActive ? '(60fps)' : ''} '
+        AppLogger.d(
+          'mpv.telemetry',
+          () =>
+              'shader=${_activeShaderPreset.name}${_isHighFrameRateActive ? '(60fps)' : ''} '
               'interp=${_activeInterpolationMode.name} fbo=$fboText '
               'srcFps=${stats.containerFps?.toStringAsFixed(2)} '
               'vfFps=${stats.estimatedVfFps?.toStringAsFixed(2)} '
@@ -1403,9 +1387,10 @@ class MpvPlayerEngine implements PlayerEngine {
       if (_isDisposed) return;
       final stats = await readDiagnosticStats();
       if (stats == null) return;
-      _appendDiagnosticLog(
-        'SYNC_PROBE',
-        'mode=${mode.name} shader=${_activeShaderPreset.name} sync=${stats.videoSync} '
+      AppLogger.d(
+        'mpv.sync',
+        () =>
+            'mode=${mode.name} shader=${_activeShaderPreset.name} sync=${stats.videoSync} '
             'fbo=${stats.outputWidth ?? 0}x${stats.outputHeight ?? 0} '
             'srcFps=${stats.containerFps?.toStringAsFixed(2)} '
             'vfFps=${stats.estimatedVfFps?.toStringAsFixed(2)} '
@@ -1420,9 +1405,10 @@ class MpvPlayerEngine implements PlayerEngine {
           avSec != null &&
           avSec.abs() > 0.045) {
         final anchor = player.state.position;
-        _appendDiagnosticLog(
-          'SYNC_CORRECT',
-          'avsync=${stats.avSyncMs}ms exceeded 45ms -> micro-resync at ${anchor.inMilliseconds}ms',
+        AppLogger.w(
+          'mpv.sync',
+          () =>
+              'avsync=${stats.avSyncMs}ms exceeded 45ms -> micro-resync at ${anchor.inMilliseconds}ms',
         );
         try {
           await player.seek(anchor);
@@ -1477,7 +1463,7 @@ class MpvPlayerEngine implements PlayerEngine {
       voDelayedCount: voDelayed,
       outputWidth: osdW ?? _appliedFboSize?.$1 ?? _sourceVideoWidth,
       outputHeight: osdH ?? _appliedFboSize?.$2 ?? _sourceVideoHeight,
-      logFilePath: _resolvedLogFile?.path,
+      logFilePath: AppLogger.currentLogFilePath,
     );
   }
 

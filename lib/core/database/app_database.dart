@@ -38,6 +38,11 @@ class AppDatabase extends _$AppDatabase {
     },
     beforeOpen: (OpeningDetails details) async {
       await customStatement('PRAGMA foreign_keys = ON');
+      // 启用 WAL 顺序日志模式与 NORMAL 同步，显著降低播放进度定期保存的 SSD 写放大与锁冲突
+      try {
+        await customStatement('PRAGMA journal_mode = WAL');
+        await customStatement('PRAGMA synchronous = NORMAL');
+      } catch (_) {}
     },
   );
 

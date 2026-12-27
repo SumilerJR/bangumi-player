@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -7,11 +8,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/constants/app_constants.dart';
+import '../core/logging/app_logger.dart';
 import '../features/bangumi/data/bangumi_repository.dart';
 import '../features/bangumi/domain/bangumi_models.dart';
 import '../features/bangumi/presentation/collection_providers.dart';
 import '../features/danmaku/data/danmaku_repository.dart';
 import '../features/library/presentation/library_controller.dart';
+import '../features/player/presentation/player_controller.dart';
 import 'bangumi_theme.dart';
 import 'bangumi_toast.dart';
 import 'router.dart';
@@ -63,11 +66,18 @@ class _HotReloadSnackBarCleanerState
     extends ConsumerState<_HotReloadSnackBarCleaner> {
   static const _macOsMenuChannel = MethodChannel('bangumi_player/macos_menu');
   Timer? _maintenanceTimer;
+  AppLifecycleListener? _lifecycleListener;
 
   @override
   void initState() {
     super.initState();
     final isTest = Platform.environment.containsKey('FLUTTER_TEST');
+    if (!isTest) {
+      // 退出应用（⌘Q / 关闭主窗口）前立即刷盘当前播放进度与待写日志，确保正常关闭零秒误差
+      _lifecycleListener = AppLifecycleListener(
+        onExitRequested: _handleExitRequested,
+      );
+    }
     if (!kIsWeb && Platform.isMacOS && !isTest) {
       _macOsMenuChannel.setMethodCallHandler((call) async {
         if (call.method == 'openSettings') {
@@ -104,8 +114,24 @@ class _HotReloadSnackBarCleanerState
     }
   }
 
+  Future<AppExitResponse> _handleExitRequested() async {
+    try {
+      await Future.wait<void>([
+        if (ref.read(playerControllerProvider.exists))
+          ref
+              .read(playerControllerProvider.notifier)
+              .saveCurrentPlaybackPosition()
+              .catchError((_) {}),
+        AppLogger.flush().catchError((_) {}),
+      ]).timeout(const Duration(milliseconds: 1500));
+    } catch (_) {}
+    return AppExitResponse.exit;
+  }
+
   @override
   void dispose() {
+    _lifecycleListener?.dispose();
+    _lifecycleListener = null;
     _maintenanceTimer?.cancel();
     _maintenanceTimer = null;
     if (!kIsWeb &&
