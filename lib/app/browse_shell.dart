@@ -206,29 +206,23 @@ class _BrowseShellState extends ConsumerState<BrowseShell> {
                       ),
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              Color(0xFFF59AA2),
-                              BangumiTheme.primaryPink,
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(12),
                           boxShadow: const [
                             BoxShadow(
-                              color: Color(0x36E0707D),
-                              blurRadius: 12,
-                              offset: Offset(0, 4),
+                              color: Color(0x28D85C72),
+                              blurRadius: 10,
+                              offset: Offset(0, 3),
                             ),
                           ],
                         ),
-                        child: const SizedBox.square(
-                          dimension: 44,
-                          child: Icon(
-                            Icons.live_tv_rounded,
-                            color: Colors.white,
-                            size: 25,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Image.asset(
+                            'assets/images/app_logo.png',
+                            width: 44,
+                            height: 44,
+                            fit: BoxFit.cover,
+                            filterQuality: FilterQuality.medium,
                           ),
                         ),
                       ),
