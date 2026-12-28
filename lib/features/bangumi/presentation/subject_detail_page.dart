@@ -12,6 +12,7 @@ import '../../../core/network/bangumi_image_cache.dart';
 import '../../../core/utils/external_url_launcher.dart';
 import '../../library/data/library_repository.dart';
 import '../../library/data/local_anime_index.dart';
+import '../../library/domain/local_episode_counts.dart';
 import '../../library/presentation/binding_dialog.dart';
 import '../../library/presentation/file_episode_binding_dialogs.dart';
 import '../../library/presentation/library_controller.dart';
@@ -85,7 +86,9 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     }
     if (ep.type == 0) {
       for (final f in localFiles) {
-        if (f.episodeSort != null && (f.episodeSort! - ep.sort).abs() < 1e-4) {
+        if (LocalEpisodeCounts.effectiveEpisodeType(f) == 0 &&
+            f.episodeSort != null &&
+            (f.episodeSort! - ep.sort).abs() < 1e-4) {
           return f;
         }
       }
@@ -132,11 +135,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       await ref.read(libraryControllerProvider.notifier).reload();
     }
     if (mounted) {
-      BangumiToast.show(
-        context,
-        '已解除本集本地视频绑定',
-        type: BangumiToastType.info,
-      );
+      BangumiToast.show(context, '已解除本集本地视频绑定', type: BangumiToastType.info);
     }
   }
 
@@ -211,10 +210,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     final currentWatched = bundle.watchedMainEpisodeCount;
     final target = await showDialog<int>(
       context: context,
-      builder: (_) => _ManualProgressDialog(
-        currentWatched: currentWatched,
-        total: total,
-      ),
+      builder: (_) =>
+          _ManualProgressDialog(currentWatched: currentWatched, total: total),
     );
 
     if (target == null) return;
@@ -233,7 +230,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       return;
     }
     final prevStatus = bundle.userStatus;
-    final initialType = prevStatus?.collectionType ??
+    final initialType =
+        prevStatus?.collectionType ??
         widget.initialCollectionType ??
         BangumiCollectionType.doing;
     final initialRate = prevStatus?.rate ?? 0;
@@ -322,8 +320,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                     children: [
                       DecoratedBox(
                         decoration: BoxDecoration(
-                          color: episode.userStatus ==
-                                  BangumiEpisodeStatus.watched
+                          color:
+                              episode.userStatus == BangumiEpisodeStatus.watched
                               ? BangumiTheme.primaryPink
                               : BangumiTheme.sakuraSoft,
                           borderRadius: BorderRadius.circular(10),
@@ -338,7 +336,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
-                              color: episode.userStatus ==
+                              color:
+                                  episode.userStatus ==
                                       BangumiEpisodeStatus.watched
                                   ? Colors.white
                                   : BangumiTheme.onSakuraDark,
@@ -503,15 +502,19 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                             '番剧 #${widget.subjectId}';
                         final bindSubject = BangumiSubject(
                           id: widget.subjectId,
-                          name: bundle?.subject.name ??
+                          name:
+                              bundle?.subject.name ??
                               widget.initialItem?.originalTitle ??
                               subjectTitle,
-                          nameCn: bundle?.subject.nameCn ??
+                          nameCn:
+                              bundle?.subject.nameCn ??
                               widget.initialItem?.title,
-                          coverUrl: bundle?.subject.coverUrl ??
+                          coverUrl:
+                              bundle?.subject.coverUrl ??
                               widget.initialItem?.coverUrl,
                           date: bundle?.subject.date,
-                          totalEpisodes: bundle?.subject.totalEpisodes ??
+                          totalEpisodes:
+                              bundle?.subject.totalEpisodes ??
                               widget.initialItem?.total,
                         );
                         final bindEpisode = BangumiEpisode(
@@ -785,17 +788,15 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     final coverUrl = BangumiCoverUrl.upgradeToMedium(
       bundle?.subject.coverUrl ?? init?.coverUrl,
     );
-    final summary =
-        (bundle != null && bundle.subject.summary.isNotEmpty)
-            ? bundle.subject.summary
-            : (init?.summary ?? '');
+    final summary = (bundle != null && bundle.subject.summary.isNotEmpty)
+        ? bundle.subject.summary
+        : (init?.summary ?? '');
     final airDate = bundle?.subject.date ?? init?.date;
     final platform = bundle?.subject.platform ?? '';
 
-    final episodes =
-        (bundle != null && bundle.episodes.isNotEmpty)
-            ? bundle.episodes
-            : _buildFallbackEpisodes(localFiles);
+    final episodes = (bundle != null && bundle.episodes.isNotEmpty)
+        ? bundle.episodes
+        : _buildFallbackEpisodes(localFiles);
     final mainEpisodes = episodes.where((e) => e.type == 0).toList();
     final extraEpisodes = episodes.where((e) => e.type != 0).toList();
 
@@ -806,7 +807,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         ? bundle.totalMainEpisodeCount
         : (init?.total ?? mainEpisodes.length);
 
-    final bindingSubject = bundle?.subject.toBasicSubject() ??
+    final bindingSubject =
+        bundle?.subject.toBasicSubject() ??
         BangumiSubject(
           id: widget.subjectId,
           name: originalTitle.isNotEmpty ? originalTitle : title,
@@ -825,11 +827,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
-        title: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (_isMutatingProgress || detailAsync.isLoading)
             const Padding(
@@ -842,11 +840,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
               ),
             ),
           TextButton.icon(
-            onPressed: () => showBindingDialog(
-              context,
-              ref,
-              subject: bindingSubject,
-            ),
+            onPressed: () =>
+                showBindingDialog(context, ref, subject: bindingSubject),
             icon: Icon(
               localFiles.isNotEmpty
                   ? Icons.folder_special_outlined
@@ -855,9 +850,16 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             ),
             label: Text(
               localFiles.isNotEmpty
-                  ? '本地已就绪 ${localFiles.length} 集'
+                  ? '本地已就绪 ${LocalEpisodeCounts.fromFiles(localFiles).formatBreakdown()}'
                   : '关联本地目录',
             ),
+          ),
+          IconButton(
+            tooltip: '在 Bangumi 网页中打开',
+            onPressed: () => ExternalUrlLauncher.openUrl(
+              'https://bgm.tv/subject/${widget.subjectId}',
+            ),
+            icon: const Icon(Icons.open_in_new_rounded),
           ),
           IconButton(
             tooltip: '刷新番剧详情',
@@ -875,9 +877,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                           subjectReviewsProvider(widget.subjectId),
                         );
                       case _CommunityTab.topics:
-                        ref.invalidate(
-                          subjectTopicsProvider(widget.subjectId),
-                        );
+                        ref.invalidate(subjectTopicsProvider(widget.subjectId));
                     }
                   },
             icon: const Icon(Icons.refresh_rounded),
@@ -886,12 +886,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         ],
       ),
       body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          isWide ? 28 : 16,
-          8,
-          isWide ? 28 : 16,
-          36,
-        ),
+        padding: EdgeInsets.fromLTRB(isWide ? 28 : 16, 8, isWide ? 28 : 16, 36),
         children: [
           if (detailAsync.hasError && !detailAsync.isLoading) ...[
             _DetailErrorBanner(
@@ -1095,18 +1090,20 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                 onSelected: bundle == null
                     ? null
                     : (_) => _runMutation(
-                          (ctrl) =>
-                              ctrl.changeCollectionStatus(collectionType: colType),
-                          successToast:
-                              '已切换收藏状态为「${BangumiCollectionType.labelOf(colType)}」',
+                        (ctrl) => ctrl.changeCollectionStatus(
+                          collectionType: colType,
                         ),
+                        successToast:
+                            '已切换收藏状态为「${BangumiCollectionType.labelOf(colType)}」',
+                      ),
               ),
             if (bundle != null)
               FilledButton.tonalIcon(
                 key: const ValueKey('open_review_dialog_button'),
                 style: FilledButton.styleFrom(
                   visualDensity: VisualDensity.compact,
-                  backgroundColor: (userRate > 0 ||
+                  backgroundColor:
+                      (userRate > 0 ||
                           (bundle.userStatus?.comment.isNotEmpty ?? false))
                       ? BangumiTheme.sakuraContainer
                       : BangumiTheme.sakuraSoft,
@@ -1131,8 +1128,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                   userRate > 0
                       ? '我的评分 $userRate ★ · ${(bundle.userStatus?.comment.isNotEmpty ?? false) ? '编辑吐槽' : '写吐槽'}'
                       : ((bundle.userStatus?.comment.isNotEmpty ?? false)
-                          ? '编辑评分与吐槽'
-                          : '评分与吐槽'),
+                            ? '编辑评分与吐槽'
+                            : '评分与吐槽'),
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -1243,23 +1240,26 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                             vertical: 4,
                           ),
                         ),
-                        onPressed: (totalCount > 0 &&
-                                watchedCount >= totalCount)
+                        onPressed:
+                            (totalCount > 0 && watchedCount >= totalCount)
                             ? null
                             : () => _runMutation((ctrl) async {
-                                  final ep = await ctrl.incrementNextEpisode();
-                                  if (ep != null && context.mounted) {
-                                    BangumiToast.show(
-                                      context,
-                                      '已点亮第 ${ep.formattedSort} 话「${ep.displayTitle}」为看过',
-                                      type: BangumiToastType.success,
-                                      duration: const Duration(
-                                        milliseconds: 2000,
-                                      ),
-                                    );
-                                  }
-                                }),
-                        icon: const Icon(Icons.exposure_plus_1_rounded, size: 16),
+                                final ep = await ctrl.incrementNextEpisode();
+                                if (ep != null && context.mounted) {
+                                  BangumiToast.show(
+                                    context,
+                                    '已点亮第 ${ep.formattedSort} 话「${ep.displayTitle}」为看过',
+                                    type: BangumiToastType.success,
+                                    duration: const Duration(
+                                      milliseconds: 2000,
+                                    ),
+                                  );
+                                }
+                              }),
+                        icon: const Icon(
+                          Icons.exposure_plus_1_rounded,
+                          size: 16,
+                        ),
                         label: const Text(
                           '看下一集',
                           style: TextStyle(fontSize: 12),
@@ -1342,26 +1342,38 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       child: Padding(
         padding: EdgeInsets.all(isWide ? 22 : 16),
         child: isWide
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  posterWidget,
-                  const SizedBox(width: 22),
-                  Expanded(child: centerInfo),
-                  const SizedBox(width: 22),
-                  SizedBox(width: 248, child: ratingPanel),
-                ],
+            ? IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(alignment: Alignment.topLeft, child: posterWidget),
+                    const SizedBox(width: 22),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: centerInfo,
+                      ),
+                    ),
+                    const SizedBox(width: 22),
+                    SizedBox(width: 248, child: ratingPanel),
+                  ],
+                ),
               )
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      posterWidget,
-                      const SizedBox(width: 14),
-                      Expanded(child: ratingPanel),
-                    ],
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Align(
+                          alignment: Alignment.topLeft,
+                          child: posterWidget,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(child: ratingPanel),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 16),
                   centerInfo,
@@ -1380,7 +1392,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     required BangumiSubject bindingSubject,
     required bool isLoading,
   }) {
-    final titleForBind = bundle?.subject.displayTitle ??
+    final titleForBind =
+        bundle?.subject.displayTitle ??
         widget.initialItem?.title ??
         '番剧 #${widget.subjectId}';
 
@@ -1458,11 +1471,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             matchFile: (ep) => _matchLocalFileForEpisode(ep, localFiles),
             onPlayFile: _playLocalFile,
             onGoLibrary: () => GoRouter.of(context).go('/library'),
-            onBindFolder: () => showBindingDialog(
-              context,
-              ref,
-              subject: bindingSubject,
-            ),
+            onBindFolder: () =>
+                showBindingDialog(context, ref, subject: bindingSubject),
           ),
           if (bundle != null &&
               bundle.episodesLoadFailed &&
@@ -1504,19 +1514,19 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
               ),
               onBindFileToEpisode: (ep, currentFile) =>
                   showBindFileToEpisodeDialog(
-                context,
-                ref,
-                subject: bindingSubject,
-                episode: BangumiEpisode(
-                  id: ep.id,
-                  subjectId: widget.subjectId,
-                  type: ep.type,
-                  sort: ep.sort,
-                  name: ep.name,
-                  nameCn: ep.nameCn,
-                ),
-                currentFile: currentFile,
-              ),
+                    context,
+                    ref,
+                    subject: bindingSubject,
+                    episode: BangumiEpisode(
+                      id: ep.id,
+                      subjectId: widget.subjectId,
+                      type: ep.type,
+                      sort: ep.sort,
+                      name: ep.name,
+                      nameCn: ep.nameCn,
+                    ),
+                    currentFile: currentFile,
+                  ),
               onRebindSingleFile: (file) => showSingleFileBindDialog(
                 context,
                 ref,
@@ -1704,8 +1714,9 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     List<BangumiInfoboxEntry> infobox,
     bool isWide,
   ) {
-    final visible =
-        _showAllInfobox ? infobox : infobox.take(14).toList(growable: false);
+    final visible = _showAllInfobox
+        ? infobox
+        : infobox.take(14).toList(growable: false);
     return _SectionCard(
       title: '制作阵容与作品档案',
       icon: Icons.info_outline_rounded,
@@ -1713,16 +1724,15 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           ? TextButton(
               onPressed: () =>
                   setState(() => _showAllInfobox = !_showAllInfobox),
-              child: Text(
-                _showAllInfobox ? '收起' : '展开全部（${infobox.length} 项）',
-              ),
+              child: Text(_showAllInfobox ? '收起' : '展开全部（${infobox.length} 项）'),
             )
           : null,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final twoCols = isWide && constraints.maxWidth >= 640;
-          final colWidth =
-              twoCols ? (constraints.maxWidth - 16) / 2 : constraints.maxWidth;
+          final colWidth = twoCols
+              ? (constraints.maxWidth - 16) / 2
+              : constraints.maxWidth;
           return SelectionArea(
             child: Wrap(
               spacing: 16,
@@ -1749,7 +1759,10 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                         Expanded(
                           child: Text(
                             entry.value,
-                            style: const TextStyle(fontSize: 12.5, height: 1.45),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              height: 1.45,
+                            ),
                           ),
                         ),
                       ],
@@ -1790,18 +1803,18 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                 child: InkWell(
                   onTap: item.isAnime
                       ? () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => SubjectDetailPage(
+                          MaterialPageRoute<void>(
+                            builder: (_) => SubjectDetailPage(
+                              subjectId: item.id,
+                              initialItem: AnimeCollection(
                                 subjectId: item.id,
-                                initialItem: AnimeCollection(
-                                  subjectId: item.id,
-                                  title: item.displayTitle,
-                                  originalTitle: item.name,
-                                  coverUrl: item.coverUrl,
-                                ),
+                                title: item.displayTitle,
+                                originalTitle: item.name,
+                                coverUrl: item.coverUrl,
                               ),
                             ),
-                          )
+                          ),
+                        )
                       : null,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1878,17 +1891,17 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
   }
 
   static String _ratingWord(int score) => switch (score) {
-        10 => '超神作',
-        9 => '神作',
-        8 => '力荐',
-        7 => '推荐',
-        6 => '还行',
-        5 => '不过不失',
-        4 => '较差',
-        3 => '差',
-        2 => '很差',
-        _ => '不忍直视',
-      };
+    10 => '超神作',
+    9 => '神作',
+    8 => '力荐',
+    7 => '推荐',
+    6 => '还行',
+    5 => '不过不失',
+    4 => '较差',
+    3 => '差',
+    2 => '很差',
+    _ => '不忍直视',
+  };
 
   Widget _buildCommunitySection(
     BuildContext context,
@@ -1924,14 +1937,6 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                     : '评分与吐槽',
               ),
             ),
-          TextButton.icon(
-            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-            onPressed: () => ExternalUrlLauncher.openUrl(
-              'https://bgm.tv/subject/${widget.subjectId}/comments',
-            ),
-            icon: const Icon(Icons.open_in_new_rounded, size: 15),
-            label: const Text('网页端查看'),
-          ),
         ],
       ),
       child: Column(
@@ -1971,12 +1976,19 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           ),
           const SizedBox(height: 16),
           switch (_communityTab) {
-            _CommunityTab.comments =>
-              _buildSubjectCommentsTab(context, commentsAsync, isWide),
-            _CommunityTab.reviews =>
-              _buildSubjectReviewsTab(context, reviewsAsync),
-            _CommunityTab.topics =>
-              _buildSubjectTopicsTab(context, topicsAsync),
+            _CommunityTab.comments => _buildSubjectCommentsTab(
+              context,
+              commentsAsync,
+              isWide,
+            ),
+            _CommunityTab.reviews => _buildSubjectReviewsTab(
+              context,
+              reviewsAsync,
+            ),
+            _CommunityTab.topics => _buildSubjectTopicsTab(
+              context,
+              topicsAsync,
+            ),
           },
         ],
       ),
@@ -1995,7 +2007,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       ),
       error: (_, _) => _buildCommunityRetryBox(
         message: '暂时无法读取 Bangumi 吐槽箱',
-        onRetry: () => ref.invalidate(subjectCommentsProvider(widget.subjectId)),
+        onRetry: () =>
+            ref.invalidate(subjectCommentsProvider(widget.subjectId)),
       ),
       data: (paged) {
         if (paged.items.isEmpty) {
@@ -2040,10 +2053,12 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                   onPressed: paged.isLoadingMore
                       ? null
                       : () => ref
-                          .read(
-                            subjectCommentsProvider(widget.subjectId).notifier,
-                          )
-                          .loadMore(),
+                            .read(
+                              subjectCommentsProvider(
+                                widget.subjectId,
+                              ).notifier,
+                            )
+                            .loadMore(),
                   icon: paged.isLoadingMore
                       ? const SizedBox.square(
                           dimension: 15,
@@ -2082,10 +2097,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           return const Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
             child: Center(
-              child: Text(
-                '暂无长评日志',
-                style: TextStyle(color: Color(0xFF7B676B)),
-              ),
+              child: Text('暂无长评日志', style: TextStyle(color: Color(0xFF7B676B))),
             ),
           );
         }
@@ -2217,18 +2229,18 @@ class _CollectionReviewDialogState extends State<_CollectionReviewDialog> {
   }
 
   static String _wordOf(int score) => switch (score) {
-        10 => '超神作 (10)',
-        9 => '神作 (9)',
-        8 => '力荐 (8)',
-        7 => '推荐 (7)',
-        6 => '还行 (6)',
-        5 => '不过不失 (5)',
-        4 => '较差 (4)',
-        3 => '差 (3)',
-        2 => '很差 (2)',
-        1 => '不忍直视 (1)',
-        _ => '未评分',
-      };
+    10 => '超神作 (10)',
+    9 => '神作 (9)',
+    8 => '力荐 (8)',
+    7 => '推荐 (7)',
+    6 => '还行 (6)',
+    5 => '不过不失 (5)',
+    4 => '较差 (4)',
+    3 => '差 (3)',
+    2 => '很差 (2)',
+    1 => '不忍直视 (1)',
+    _ => '未评分',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -2321,10 +2333,7 @@ class _CollectionReviewDialogState extends State<_CollectionReviewDialog> {
                       _rate = 0;
                       _hoverRate = null;
                     }),
-                    child: const Text(
-                      '清除评分',
-                      style: TextStyle(fontSize: 12),
-                    ),
+                    child: const Text('清除评分', style: TextStyle(fontSize: 12)),
                   ),
               ],
             ),
@@ -2336,10 +2345,7 @@ class _CollectionReviewDialogState extends State<_CollectionReviewDialog> {
                 border: Border.all(color: BangumiTheme.divider),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 6,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 child: MouseRegion(
                   onExit: (_) {
                     if (_hoverRate != null) {
@@ -2361,9 +2367,8 @@ class _CollectionReviewDialogState extends State<_CollectionReviewDialog> {
                           child: GestureDetector(
                             key: ValueKey('review_star_$s'),
                             behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(
-                              () => _rate = (_rate == s) ? 0 : s,
-                            ),
+                            onTap: () =>
+                                setState(() => _rate = (_rate == s) ? 0 : s),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 3,
@@ -2535,10 +2540,7 @@ class _SubjectCommentCard extends StatelessWidget {
             ),
             const SizedBox(height: 9),
             SelectionArea(
-              child: BangumiBbcodeView(
-                rawText: comment.comment,
-                fontSize: 13,
-              ),
+              child: BangumiBbcodeView(rawText: comment.comment, fontSize: 13),
             ),
           ],
         ),
@@ -2776,8 +2778,9 @@ class _ManualProgressDialogState extends State<_ManualProgressDialog> {
           children: [
             Text(
               '输入已看集数（0 ~ ${widget.total} 话），将像 Bangumi 网页端一样自动批量点亮前 N 话为「看过」，并撤销超出集数。',
-              style:
-                  Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.5),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(height: 1.5),
             ),
             const SizedBox(height: 16),
             TextField(
@@ -2859,7 +2862,10 @@ class _DetailErrorBanner extends StatelessWidget {
               label: const Text('重试'),
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
               ),
             ),
           ],
@@ -3034,7 +3040,9 @@ class _EpisodeGridCell extends StatelessWidget {
                 if (hasLocal)
                   Positioned(
                     right: 3,
-                    bottom: progressRatio != null && progressRatio > 0 ? 4.5 : 2.5,
+                    bottom: progressRatio != null && progressRatio > 0
+                        ? 4.5
+                        : 2.5,
                     child: Icon(
                       Icons.play_arrow_rounded,
                       size: 12,
@@ -3061,11 +3069,11 @@ class _EpisodeGridCell extends StatelessWidget {
                           child: ColoredBox(
                             color: progress!.isCompleted
                                 ? (status == BangumiEpisodeStatus.watched
-                                    ? Colors.white
-                                    : const Color(0xFF369E68))
+                                      ? Colors.white
+                                      : const Color(0xFF369E68))
                                 : (status == BangumiEpisodeStatus.watched
-                                    ? Colors.white
-                                    : BangumiTheme.primaryPink),
+                                      ? Colors.white
+                                      : BangumiTheme.primaryPink),
                           ),
                         ),
                       ),
@@ -3094,10 +3102,9 @@ class _RatingBreakdownPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final score =
-        (rating != null && rating!.score > 0)
-            ? rating!.score
-            : (fallbackScore ?? 0.0);
+    final score = (rating != null && rating!.score > 0)
+        ? rating!.score
+        : (fallbackScore ?? 0.0);
     final totalVotes = rating?.total ?? 0;
     final rank = rating?.rank;
     final counts = rating?.counts ?? const <int, int>{};
@@ -3171,50 +3178,57 @@ class _RatingBreakdownPanel extends StatelessWidget {
 
             if (counts.isNotEmpty && totalVotes > 0) ...[
               const SizedBox(height: 12),
-              SizedBox(
-                height: 58,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    for (var s = 1; s <= 10; s++)
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Expanded(
-                                child: Align(
-                                  alignment: Alignment.bottomCenter,
-                                  child: FractionallySizedBox(
-                                    heightFactor:
-                                        ((counts[s] ?? 0) / maxBucket).clamp(
-                                          0.06,
-                                          1.0,
+              // 在头部卡片中高度自适应占满剩余空间（最小 58），分值按 Bangumi 网页端 10 → 1 从左到右排列
+              Expanded(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 58),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var s = 10; s >= 1; s--)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 1.5,
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.bottomCenter,
+                                    child: FractionallySizedBox(
+                                      heightFactor:
+                                          ((counts[s] ?? 0) / maxBucket).clamp(
+                                            0.06,
+                                            1.0,
+                                          ),
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: BangumiTheme.brandPink,
+                                          borderRadius: BorderRadius.circular(
+                                            3,
+                                          ),
                                         ),
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: BangumiTheme.brandPink,
-                                        borderRadius: BorderRadius.circular(3),
+                                        child: const SizedBox.expand(),
                                       ),
-                                      child: const SizedBox.expand(),
                                     ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                '$s',
-                                style: const TextStyle(
-                                  fontSize: 9.5,
-                                  color: Color(0xFF7B676B),
+                                const SizedBox(height: 3),
+                                Text(
+                                  '$s',
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
+                                    color: Color(0xFF7B676B),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
