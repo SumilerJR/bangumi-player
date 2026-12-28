@@ -45,6 +45,19 @@ class _Catalog extends Fake implements BangumiApiService {
 
 class _Settings extends Fake implements SettingsRepository {}
 
+class _CatalogWithSpecials extends _Catalog {
+  @override
+  Future<List<BangumiEpisode>> getSpecialEpisodes(int subjectId) async => [
+    const BangumiEpisode(
+      id: 2001,
+      subjectId: 111,
+      type: 1,
+      sort: 1,
+      name: 'SP 1',
+    ),
+  ];
+}
+
 void main() {
   late AppDatabase db;
   late Directory root;
@@ -351,7 +364,9 @@ void main() {
     final existingFile = await add('保留.mp4');
     final deletedFile = await add('OVA.mp4');
 
-    await db.into(db.localMediaFiles).insert(
+    await db
+        .into(db.localMediaFiles)
+        .insert(
           LocalMediaFilesCompanion.insert(
             filePath: existingFile.path,
             fileName: '保留.mp4',
@@ -359,7 +374,9 @@ void main() {
             fileHash16mb: 'h1',
           ),
         );
-    await db.into(db.localMediaFiles).insert(
+    await db
+        .into(db.localMediaFiles)
+        .insert(
           LocalMediaFilesCompanion.insert(
             filePath: deletedFile.path,
             fileName: 'OVA.mp4',
@@ -367,7 +384,9 @@ void main() {
             fileHash16mb: 'h2',
           ),
         );
-    await db.into(db.localMediaFiles).insert(
+    await db
+        .into(db.localMediaFiles)
+        .insert(
           LocalMediaFilesCompanion.insert(
             filePath: '/Volumes/__unmounted_test_disk_999__/EP01.mkv',
             fileName: 'EP01.mkv',
@@ -387,66 +406,98 @@ void main() {
     );
   });
 
-  test('autoScrapePending 静默自动保存可明确匹配的作品集数，跳过 OVA.mp4 与 SPs/NCOP 且不发多余检索请求',
-      () async {
-    await add('动画 [01].mp4');
-    await add('OVA.mp4');
-    await add('SPs/[Group] Jujutsu Kaisen [NCOP01_EP01-02].mkv');
-    await add('SPs/[Group] Jujutsu Kaisen [Juju Sanpo 03].mkv');
+  test(
+    'autoScrapePending 静默自动保存可明确匹配的作品集数，跳过 OVA.mp4 与 SPs/NCOP 且不发多余检索请求',
+    () async {
+      await add('动画 [01].mp4');
+      await add('OVA.mp4');
+      await add('SPs/[Group] Jujutsu Kaisen [NCOP01_EP01-02].mkv');
+      await add('SPs/[Group] Jujutsu Kaisen [Juju Sanpo 03].mkv');
+      final folder = await repo.addFolder(root.path);
+      await repo.scanFolder(folder);
+
+      final summary = await repo.autoScrapePending();
+      expect(summary.matchedFiles, 1);
+      expect(summary.matchedGroups, 1);
+      expect(summary.remainingFiles, 3);
+      // 仅对「动画 [01].mp4」发起 1 次检索，绝不对 OVA / NCOP / SPs 发无效请求
+      expect(api.searchCalls, 1);
+
+      final snap = await repo.loadSnapshot();
+      expect(snap.animeGroups.single.episodes.single.fileName, '动画 [01].mp4');
+      expect(
+        snap.unmatchedFiles.every(
+          (f) => VideoGroup.isExtraMediaPath(f.filePath),
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test('autoScrapePending 将正片同目录的 SPnn 文件自动对应到 Bangumi 唯一同编号 SP 章节', () async {
+    final spApi = _CatalogWithSpecials();
+    repo = LibraryRepository(db: db, catalog: spApi);
+    await add('[VCB-Studio] 动画 [01][Ma10p_1080p].mkv');
+    await add('[VCB-Studio] 动画 [SP01][Ma10p_1080p].mkv');
+    await add('[VCB-Studio] 动画 [SP02][Ma10p_1080p].mkv');
+    await add('SPs/[VCB-Studio] 动画 [NCOP][Ma10p_1080p].mkv');
     final folder = await repo.addFolder(root.path);
     await repo.scanFolder(folder);
 
     final summary = await repo.autoScrapePending();
-    expect(summary.matchedFiles, 1);
-    expect(summary.matchedGroups, 1);
-    expect(summary.remainingFiles, 3);
-    // 仅对「动画 [01].mp4」发起 1 次检索，绝不对 OVA / NCOP / SPs 发无效请求
-    expect(api.searchCalls, 1);
+    expect(summary.matchedFiles, 2);
 
-    final snap = await repo.loadSnapshot();
-    expect(snap.animeGroups.single.episodes.single.fileName, '动画 [01].mp4');
-    expect(
-      snap.unmatchedFiles.every((f) => VideoGroup.isExtraMediaPath(f.filePath)),
-      isTrue,
-    );
+    final linked = {
+      for (final f in await db.select(db.localMediaFiles).get())
+        p.basename(f.filePath): f.bgmEpisodeId,
+    };
+    expect(linked['[VCB-Studio] 动画 [01][Ma10p_1080p].mkv'], 1001);
+    expect(linked['[VCB-Studio] 动画 [SP01][Ma10p_1080p].mkv'], 2001);
+    // Bangumi 无 SP 2 章节、NCOP 无对应章节时保持未关联
+    expect(linked['[VCB-Studio] 动画 [SP02][Ma10p_1080p].mkv'], isNull);
+    expect(linked['[VCB-Studio] 动画 [NCOP][Ma10p_1080p].mkv'], isNull);
   });
 
-  test('bindSingleFileToEpisode 与 unbindSingleFile 支持单文件精准绑定与解绑并保留播放进度',
-      () async {
-    final ova = await add('OVA.mp4');
-    await db.into(db.localMediaFiles).insert(
-          LocalMediaFilesCompanion.insert(
-            filePath: ova.path,
-            fileName: 'OVA.mp4',
-            fileSize: await ova.length(),
-            fileHash16mb: 'old_hash',
-            lastPositionMs: const Value(42000),
-          ),
-        );
-    const sp1 = BangumiEpisode(
-      id: 2001,
-      subjectId: 111,
-      type: 1,
-      sort: 1,
-      name: 'SP 1',
-    );
+  test(
+    'bindSingleFileToEpisode 与 unbindSingleFile 支持单文件精准绑定与解绑并保留播放进度',
+    () async {
+      final ova = await add('OVA.mp4');
+      await db
+          .into(db.localMediaFiles)
+          .insert(
+            LocalMediaFilesCompanion.insert(
+              filePath: ova.path,
+              fileName: 'OVA.mp4',
+              fileSize: await ova.length(),
+              fileHash16mb: 'old_hash',
+              lastPositionMs: const Value(42000),
+            ),
+          );
+      const sp1 = BangumiEpisode(
+        id: 2001,
+        subjectId: 111,
+        type: 1,
+        sort: 1,
+        name: 'SP 1',
+      );
 
-    await repo.bindSingleFileToEpisode(
-      filePath: ova.path,
-      subject: _subject,
-      episode: sp1,
-    );
-    var row = await db.select(db.localMediaFiles).getSingle();
-    expect(row.bgmSubjectId, 111);
-    expect(row.bgmEpisodeId, 2001);
-    expect(row.matchSource, 'manual');
-    expect(row.lastPositionMs, 42000);
-    expect(await db.select(db.folderBindings).get(), isEmpty);
+      await repo.bindSingleFileToEpisode(
+        filePath: ova.path,
+        subject: _subject,
+        episode: sp1,
+      );
+      var row = await db.select(db.localMediaFiles).getSingle();
+      expect(row.bgmSubjectId, 111);
+      expect(row.bgmEpisodeId, 2001);
+      expect(row.matchSource, 'manual');
+      expect(row.lastPositionMs, 42000);
+      expect(await db.select(db.folderBindings).get(), isEmpty);
 
-    await repo.unbindSingleFile(ova.path);
-    row = await db.select(db.localMediaFiles).getSingle();
-    expect(row.bgmSubjectId, isNull);
-    expect(row.bgmEpisodeId, isNull);
-    expect(row.lastPositionMs, 42000);
-  });
+      await repo.unbindSingleFile(ova.path);
+      row = await db.select(db.localMediaFiles).getSingle();
+      expect(row.bgmSubjectId, isNull);
+      expect(row.bgmEpisodeId, isNull);
+      expect(row.lastPositionMs, 42000);
+    },
+  );
 }

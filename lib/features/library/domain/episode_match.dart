@@ -46,6 +46,22 @@ class VideoGroup {
         num >= 0 &&
         !isExtraOrRangeFileName(f.fileName);
   });
+
+  /// 当前分组内是否含有带 `SPnn` 编号的特典文件（可尝试自动对应 Bangumi SP 章节）。
+  bool get hasSpNumberedFile =>
+      files.any((f) => spNumberOf(f.fileName) != null);
+
+  static final _spNumber = RegExp(
+    r'(?:^|[\s._\-\[【(])SP\s*0*(\d{1,3})(?:v\d+)?(?:$|[\s._\-\]】)])',
+    caseSensitive: false,
+  );
+
+  /// 解析文件名中的 `SP01` / `[SP 2]` 编号（不含 NCOP/NCED/PV 等无编号特典）。
+  static int? spNumberOf(String fileName) {
+    final match = _spNumber.firstMatch(p.basenameWithoutExtension(fileName));
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
+
   static final _season = RegExp(
     r'(?:^|[\s._\[【(-])S(?:eason\s*)?(\d{1,2})(?=E\d|\b|_)|第\s*([一二三四五六七八九十\d]+)\s*季',
     caseSensitive: false,
@@ -109,6 +125,7 @@ class VideoGroup {
     Map<String, BangumiEpisode?> manualSelections = const {},
   }) {
     final bySort = <double, List<BangumiEpisode>>{};
+    final bySpSort = <double, List<BangumiEpisode>>{};
     final byId = <int, BangumiEpisode>{};
     for (final episode in episodes) {
       if (episode.id <= 0) continue;
@@ -117,6 +134,8 @@ class VideoGroup {
       }
       if (episode.type == 0) {
         (bySort[episode.sort] ??= []).add(episode);
+      } else if (episode.type == 1) {
+        (bySpSort[episode.sort] ??= []).add(episode);
       }
     }
     final matches = <EpisodeMatch>[];
@@ -141,7 +160,15 @@ class VideoGroup {
 
       final base = p.basenameWithoutExtension(file.fileName);
       final number = file.parsedEpisode;
-      if (_extra.hasMatch(base) || _range.hasMatch(base)) {
+      final spNumber = spNumberOf(file.fileName);
+      if (spNumber != null) {
+        // `SPnn` 特典仅在 Bangumi SP 章节存在唯一同编号时自动对应（不叠加正片集数偏移）
+        final candidates = bySpSort[spNumber.toDouble()];
+        final hit = candidates?.length == 1 ? candidates!.single : null;
+        matches.add(
+          EpisodeMatch(file, hit, hit == null ? '没有唯一对应的 SP 章节' : ''),
+        );
+      } else if (_extra.hasMatch(base) || _range.hasMatch(base)) {
         matches.add(EpisodeMatch(file, null, '特典或多集文件'));
       } else if (number == null || !number.isFinite || number < 0) {
         matches.add(EpisodeMatch(file, null, '未识别话数'));

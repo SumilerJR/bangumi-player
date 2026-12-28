@@ -25,7 +25,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -35,6 +35,14 @@ class AppDatabase extends _$AppDatabase {
     onUpgrade: (m, from, to) async {
       // 历史记录没有经过用户确认，不能从已有文件反推整目录的绑定。
       if (from < 2) await m.createTable(folderBindings);
+      if (from < 3) {
+        final tables = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'local_media_files'",
+        ).get();
+        if (tables.isNotEmpty) {
+          await m.addColumn(localMediaFiles, localMediaFiles.episodeType);
+        }
+      }
     },
     beforeOpen: (OpeningDetails details) async {
       await customStatement('PRAGMA foreign_keys = ON');

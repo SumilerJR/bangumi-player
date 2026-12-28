@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/bangumi_theme.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/network/bangumi_image_cache.dart';
+import '../../library/domain/local_episode_counts.dart';
 import '../data/bangumi_collection_service.dart';
 import '../domain/bangumi_models.dart';
 import 'subject_detail_page.dart';
@@ -33,7 +34,7 @@ class CollectionPoster extends StatelessWidget {
         : files == null
         ? '查询中'
         : linked
-        ? '本地 ${files!.length} 集'
+        ? LocalEpisodeCounts.fromFiles(files!).formatBadgeLabel()
         : '未关联';
     return Material(
       color: BangumiTheme.cardBg,

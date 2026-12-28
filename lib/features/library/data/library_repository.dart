@@ -6,11 +6,14 @@ import 'package:path/path.dart' as p;
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/logging/app_logger.dart';
 import '../../../core/utils/file_hash_util.dart';
 import '../../../core/utils/episode_parser.dart';
 import '../../bangumi/data/bangumi_api_service.dart';
 import '../../bangumi/domain/bangumi_models.dart';
+import '../../settings/presentation/settings_controller.dart';
 import '../domain/episode_match.dart';
+import '../domain/local_episode_counts.dart';
 import 'library_scanner.dart';
 
 /// 静默自动刮削执行摘要。
@@ -106,26 +109,20 @@ class LibraryRepository {
 
     final animeGroups = <LibraryAnimeGroup>[];
     for (final entry in grouped.entries) {
-      final eps = entry.value
-        ..sort((a, b) {
-          final sa = a.episodeSort ?? 99999;
-          final sb = b.episodeSort ?? 99999;
-          if (sa != sb) return sa.compareTo(sb);
-          return a.fileName.compareTo(b.fileName);
-        });
+      final eps = entry.value..sort(LocalEpisodeCounts.compareEpisodes);
       animeGroups.add(
         LibraryAnimeGroup(subject: subjectByBgmId[entry.key]!, episodes: eps),
       );
     }
 
     int statusPriority(int? type) => switch (type) {
-          BangumiCollectionType.doing => 0,
-          BangumiCollectionType.wish => 1,
-          BangumiCollectionType.collect => 2,
-          BangumiCollectionType.onHold => 3,
-          BangumiCollectionType.dropped => 4,
-          _ => 5,
-        };
+      BangumiCollectionType.doing => 0,
+      BangumiCollectionType.wish => 1,
+      BangumiCollectionType.collect => 2,
+      BangumiCollectionType.onHold => 3,
+      BangumiCollectionType.dropped => 4,
+      _ => 5,
+    };
 
     animeGroups.sort((a, b) {
       final pa = statusPriority(a.subject.collectionType);
@@ -243,9 +240,9 @@ class LibraryRepository {
       }
     }
     if (staleIds.isEmpty) return 0;
-    return (_db.delete(_db.localMediaFiles)
-          ..where((t) => t.id.isIn(staleIds)))
-        .go();
+    return (_db.delete(
+      _db.localMediaFiles,
+    )..where((t) => t.id.isIn(staleIds))).go();
   }
 
   /// 普通扫描只登记视频、清理当前目录下已删除文件，并复用已经确认的目录规则，不主动弹框或瞎猜新番。
@@ -299,12 +296,20 @@ class LibraryRepository {
     }
 
     final cache = <int, List<BangumiEpisode>>{};
+    final spCache = <int, List<BangumiEpisode>>{};
     for (final group in VideoGroup.split(pending)) {
       final rule = await _rule(group.key);
       if (rule == null) continue;
-      final episodes = cache[rule.subjectId] ??= await catalog.getMainEpisodes(
-        rule.subjectId,
-      );
+      final mainEpisodes = cache[rule.subjectId] ??= await catalog
+          .getMainEpisodes(rule.subjectId);
+      final episodes = group.hasSpNumberedFile
+          ? [
+              ...mainEpisodes,
+              ...(spCache[rule.subjectId] ??= await _specialEpisodesOrEmpty(
+                rule.subjectId,
+              )),
+            ]
+          : mainEpisodes;
       final matches = group.preview(episodes, rule.episodeOffset);
       await _db.transaction(() async {
         if (await _rule(group.key) != rule) return;
@@ -358,6 +363,7 @@ class LibraryRepository {
             bgmSubjectId: Value(subjectId),
             bgmEpisodeId: Value(ep.id),
             episodeSort: Value(ep.sort),
+            episodeType: Value(ep.type),
             matchSource: match.isManual
                 ? const Value('manual')
                 : const Value.absent(),
@@ -467,11 +473,7 @@ class LibraryRepository {
                 mode: InsertMode.insertOrIgnore,
               );
         }
-        if (await _link(
-              match,
-              folderId: folder.id,
-              subjectId: subject.id,
-            ) !=
+        if (await _link(match, folderId: folder.id, subjectId: subject.id) !=
             1) {
           throw StateError('关联已变更，请刷新后重新预览');
         }
@@ -480,9 +482,18 @@ class LibraryRepository {
     });
   }
 
-  static String _normTitle(String raw) => raw
-      .replaceAll(RegExp(r'[\s:：·･\-—~～!！?？《》「」()（）]+'), '')
-      .toLowerCase();
+  static String _normTitle(String raw) =>
+      raw.replaceAll(RegExp(r'[\s:：·･\-—~～!！?？《》「」()（）]+'), '').toLowerCase();
+
+  /// 拉取 SP 章节失败时不影响正片自动关联。
+  Future<List<BangumiEpisode>> _specialEpisodesOrEmpty(int subjectId) async {
+    try {
+      return await catalog.getSpecialEpisodes(subjectId);
+    } catch (e) {
+      AppLogger.w('library.autoScrape', () => '拉取 SP 章节失败($subjectId): $e');
+      return const [];
+    }
+  }
 
   /// 对当前所有未关联的视频组执行无弹窗静默自动刮削：
   /// 仅对有可靠番名与集号的组请求 Bangumi 公开检索并按保守规则自动落库，
@@ -515,8 +526,11 @@ class LibraryRepository {
         }
         chosen ??= candidates.first;
 
-        final episodes = await catalog.getMainEpisodes(chosen.id);
-        if (episodes.isEmpty) continue;
+        final mainEpisodes = await catalog.getMainEpisodes(chosen.id);
+        if (mainEpisodes.isEmpty) continue;
+        final episodes = group.hasSpNumberedFile
+            ? [...mainEpisodes, ...await _specialEpisodesOrEmpty(chosen.id)]
+            : mainEpisodes;
 
         final previewMatches = group
             .preview(episodes, 0)
@@ -529,8 +543,9 @@ class LibraryRepository {
           matchedFiles += saved;
           matchedGroups += 1;
         }
-      } catch (_) {
-        // 单组检索失败或存在冲突规则时跳过，不阻塞其余视频组。
+      } catch (e) {
+        // 单组检索失败或存在冲突规则时跳过，不阻塞其余视频组；记录告警便于排查。
+        AppLogger.w('library.autoScrape', () => '静默刮削「$keyword」失败: $e');
       }
     }
 
@@ -552,9 +567,7 @@ class LibraryRepository {
     required BangumiEpisode episode,
   }) async {
     final normalizedPath = p.normalize(filePath.trim());
-    if (subject.id <= 0 ||
-        episode.id <= 0 ||
-        episode.subjectId != subject.id) {
+    if (subject.id <= 0 || episode.id <= 0 || episode.subjectId != subject.id) {
       throw StateError('所选剧集与作品不一致');
     }
     final ext = p.extension(normalizedPath).toLowerCase();
@@ -599,7 +612,9 @@ class LibraryRepository {
           .firstOrNull;
 
       if (existing == null) {
-        await _db.into(_db.localMediaFiles).insert(
+        await _db
+            .into(_db.localMediaFiles)
+            .insert(
               LocalMediaFilesCompanion.insert(
                 folderId: Value(matchedFolder?.id),
                 filePath: normalizedPath,
@@ -609,13 +624,14 @@ class LibraryRepository {
                 bgmSubjectId: Value(subject.id),
                 bgmEpisodeId: Value(episode.id),
                 episodeSort: Value(episode.sort),
+                episodeType: Value(episode.type),
                 matchSource: const Value('manual'),
               ),
             );
       } else {
-        await (_db.update(_db.localMediaFiles)
-              ..where((t) => t.id.equals(existing.id)))
-            .write(
+        await (_db.update(
+          _db.localMediaFiles,
+        )..where((t) => t.id.equals(existing.id))).write(
           LocalMediaFilesCompanion(
             folderId: existing.folderId == null && matchedFolder != null
                 ? Value(matchedFolder.id)
@@ -625,6 +641,7 @@ class LibraryRepository {
             bgmSubjectId: Value(subject.id),
             bgmEpisodeId: Value(episode.id),
             episodeSort: Value(episode.sort),
+            episodeType: Value(episode.type),
             matchSource: const Value('manual'),
           ),
         );
@@ -635,12 +652,13 @@ class LibraryRepository {
   /// 解除单个本地视频文件的 Bangumi 条目关联（保留本地续播进度与弹幕映射）。
   Future<void> unbindSingleFile(String filePath) async {
     final normalizedPath = p.normalize(filePath.trim());
-    await (_db.update(_db.localMediaFiles)
-          ..where((t) => t.filePath.equals(normalizedPath)))
-        .write(
+    await (_db.update(
+      _db.localMediaFiles,
+    )..where((t) => t.filePath.equals(normalizedPath))).write(
       const LocalMediaFilesCompanion(
         bgmSubjectId: Value(null),
         bgmEpisodeId: Value(null),
+        episodeType: Value(null),
         matchSource: Value('auto'),
       ),
     );
@@ -651,17 +669,17 @@ class LibraryRepository {
     final normalizedPath = p.normalize(filePath.trim());
     await (_db.update(_db.localMediaFiles)
           ..where((t) => t.filePath.equals(normalizedPath)))
-        .write(
-      const LocalMediaFilesCompanion(
-        lastPositionMs: Value(0),
-      ),
-    );
+        .write(const LocalMediaFilesCompanion(lastPositionMs: Value(0)));
   }
 }
 
 final libraryRepositoryProvider = Provider<LibraryRepository>((ref) {
   return LibraryRepository(
     db: ref.watch(appDatabaseProvider),
-    catalog: BangumiApiService(ref.watch(publicBangumiDioProvider)),
+    // 必须随全局接口模式同步路径前缀：p1 模式下域名为 next.bgm.tv，若仍拼 `/v0/...` 会直接 405。
+    catalog: BangumiApiService(
+      ref.watch(publicBangumiDioProvider),
+      apiMode: ref.watch(bangumiApiModeProvider),
+    ),
   );
 });

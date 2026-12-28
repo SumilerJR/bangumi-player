@@ -6,6 +6,7 @@ import '../../../core/network/bangumi_image_cache.dart';
 import '../../bangumi/data/bangumi_collection_service.dart';
 import '../../bangumi/domain/bangumi_models.dart';
 import '../../bangumi/presentation/subject_detail_page.dart';
+import '../../library/domain/local_episode_counts.dart';
 import '../domain/anime_season.dart';
 
 /// 新番放送与季度索引通用海报卡片：
@@ -71,8 +72,10 @@ class SeasonalAnimeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final linkedCount = localFiles?.length ?? 0;
-    final hasLocal = linkedCount > 0;
+    final localCounts = localFiles != null && localFiles!.isNotEmpty
+        ? LocalEpisodeCounts.fromFiles(localFiles!)
+        : null;
+    final hasLocal = localCounts != null;
     final statusBadge = BangumiTheme.collectionBadgeOf(collectionType);
     final hdCoverUrl = BangumiCoverUrl.upgradeToMedium(item.coverUrl);
 
@@ -173,8 +176,7 @@ class SeasonalAnimeCard extends StatelessWidget {
                         right: 8,
                         bottom: 8,
                         child: _BottomStatusRow(
-                          hasLocal: hasLocal,
-                          localCount: linkedCount,
+                          localLabel: localCounts?.formatBadgeLabel(),
                           statusBadge: statusBadge,
                           watchersText: item.doingCount > 0
                               ? _formatWatchers(item.doingCount)
@@ -241,19 +243,18 @@ class SeasonalAnimeCard extends StatelessWidget {
 
 class _BottomStatusRow extends StatelessWidget {
   const _BottomStatusRow({
-    required this.hasLocal,
-    required this.localCount,
+    required this.localLabel,
     required this.statusBadge,
     required this.watchersText,
   });
 
-  final bool hasLocal;
-  final int localCount;
+  final String? localLabel;
   final (Color, IconData, String)? statusBadge;
   final String? watchersText;
 
   @override
   Widget build(BuildContext context) {
+    final hasLocal = localLabel != null;
     return Wrap(
       spacing: 5,
       runSpacing: 4,
@@ -262,7 +263,7 @@ class _BottomStatusRow extends StatelessWidget {
           _StatusCapsule(
             bg: BangumiTheme.primaryPink,
             icon: Icons.play_circle_fill_rounded,
-            text: '本地 $localCount 集',
+            text: localLabel!,
           ),
         if (statusBadge != null)
           _StatusCapsule(

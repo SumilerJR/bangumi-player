@@ -1423,6 +1423,17 @@ class $LocalMediaFilesTable extends LocalMediaFiles
     type: DriftSqlType.double,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _episodeTypeMeta = const VerificationMeta(
+    'episodeType',
+  );
+  @override
+  late final GeneratedColumn<int> episodeType = GeneratedColumn<int>(
+    'episode_type',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _matchSourceMeta = const VerificationMeta(
     'matchSource',
   );
@@ -1476,6 +1487,7 @@ class $LocalMediaFilesTable extends LocalMediaFiles
     bgmSubjectId,
     bgmEpisodeId,
     episodeSort,
+    episodeType,
     matchSource,
     bgmSynced,
     lastPlayedAt,
@@ -1596,6 +1608,15 @@ class $LocalMediaFilesTable extends LocalMediaFiles
         ),
       );
     }
+    if (data.containsKey('episode_type')) {
+      context.handle(
+        _episodeTypeMeta,
+        episodeType.isAcceptableOrUnknown(
+          data['episode_type']!,
+          _episodeTypeMeta,
+        ),
+      );
+    }
     if (data.containsKey('match_source')) {
       context.handle(
         _matchSourceMeta,
@@ -1681,6 +1702,10 @@ class $LocalMediaFilesTable extends LocalMediaFiles
         DriftSqlType.double,
         data['${effectivePrefix}episode_sort'],
       ),
+      episodeType: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}episode_type'],
+      ),
       matchSource: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}match_source'],
@@ -1717,6 +1742,10 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
   final int? bgmEpisodeId;
   final double? episodeSort;
 
+  /// Bangumi 章节类型：`0` = 本篇，`1` = SP，`2+` = OP/ED/预告/其它。
+  /// 旧版存量记录可能为 `null`，业务层按文件名特征回退推断。
+  final int? episodeType;
+
   /// 'auto' or 'manual'. Manual bindings must not be overwritten by rescans.
   final String matchSource;
   final bool bgmSynced;
@@ -1735,6 +1764,7 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
     this.bgmSubjectId,
     this.bgmEpisodeId,
     this.episodeSort,
+    this.episodeType,
     required this.matchSource,
     required this.bgmSynced,
     this.lastPlayedAt,
@@ -1766,6 +1796,9 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
     }
     if (!nullToAbsent || episodeSort != null) {
       map['episode_sort'] = Variable<double>(episodeSort);
+    }
+    if (!nullToAbsent || episodeType != null) {
+      map['episode_type'] = Variable<int>(episodeType);
     }
     map['match_source'] = Variable<String>(matchSource);
     map['bgm_synced'] = Variable<bool>(bgmSynced);
@@ -1802,6 +1835,9 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
       episodeSort: episodeSort == null && nullToAbsent
           ? const Value.absent()
           : Value(episodeSort),
+      episodeType: episodeType == null && nullToAbsent
+          ? const Value.absent()
+          : Value(episodeType),
       matchSource: Value(matchSource),
       bgmSynced: Value(bgmSynced),
       lastPlayedAt: lastPlayedAt == null && nullToAbsent
@@ -1829,6 +1865,7 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
       bgmSubjectId: serializer.fromJson<int?>(json['bgmSubjectId']),
       bgmEpisodeId: serializer.fromJson<int?>(json['bgmEpisodeId']),
       episodeSort: serializer.fromJson<double?>(json['episodeSort']),
+      episodeType: serializer.fromJson<int?>(json['episodeType']),
       matchSource: serializer.fromJson<String>(json['matchSource']),
       bgmSynced: serializer.fromJson<bool>(json['bgmSynced']),
       lastPlayedAt: serializer.fromJson<DateTime?>(json['lastPlayedAt']),
@@ -1851,6 +1888,7 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
       'bgmSubjectId': serializer.toJson<int?>(bgmSubjectId),
       'bgmEpisodeId': serializer.toJson<int?>(bgmEpisodeId),
       'episodeSort': serializer.toJson<double?>(episodeSort),
+      'episodeType': serializer.toJson<int?>(episodeType),
       'matchSource': serializer.toJson<String>(matchSource),
       'bgmSynced': serializer.toJson<bool>(bgmSynced),
       'lastPlayedAt': serializer.toJson<DateTime?>(lastPlayedAt),
@@ -1871,6 +1909,7 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
     Value<int?> bgmSubjectId = const Value.absent(),
     Value<int?> bgmEpisodeId = const Value.absent(),
     Value<double?> episodeSort = const Value.absent(),
+    Value<int?> episodeType = const Value.absent(),
     String? matchSource,
     bool? bgmSynced,
     Value<DateTime?> lastPlayedAt = const Value.absent(),
@@ -1892,6 +1931,7 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
     bgmSubjectId: bgmSubjectId.present ? bgmSubjectId.value : this.bgmSubjectId,
     bgmEpisodeId: bgmEpisodeId.present ? bgmEpisodeId.value : this.bgmEpisodeId,
     episodeSort: episodeSort.present ? episodeSort.value : this.episodeSort,
+    episodeType: episodeType.present ? episodeType.value : this.episodeType,
     matchSource: matchSource ?? this.matchSource,
     bgmSynced: bgmSynced ?? this.bgmSynced,
     lastPlayedAt: lastPlayedAt.present ? lastPlayedAt.value : this.lastPlayedAt,
@@ -1927,6 +1967,9 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
       episodeSort: data.episodeSort.present
           ? data.episodeSort.value
           : this.episodeSort,
+      episodeType: data.episodeType.present
+          ? data.episodeType.value
+          : this.episodeType,
       matchSource: data.matchSource.present
           ? data.matchSource.value
           : this.matchSource,
@@ -1953,6 +1996,7 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
           ..write('bgmSubjectId: $bgmSubjectId, ')
           ..write('bgmEpisodeId: $bgmEpisodeId, ')
           ..write('episodeSort: $episodeSort, ')
+          ..write('episodeType: $episodeType, ')
           ..write('matchSource: $matchSource, ')
           ..write('bgmSynced: $bgmSynced, ')
           ..write('lastPlayedAt: $lastPlayedAt')
@@ -1975,6 +2019,7 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
     bgmSubjectId,
     bgmEpisodeId,
     episodeSort,
+    episodeType,
     matchSource,
     bgmSynced,
     lastPlayedAt,
@@ -1996,6 +2041,7 @@ class LocalMediaFile extends DataClass implements Insertable<LocalMediaFile> {
           other.bgmSubjectId == this.bgmSubjectId &&
           other.bgmEpisodeId == this.bgmEpisodeId &&
           other.episodeSort == this.episodeSort &&
+          other.episodeType == this.episodeType &&
           other.matchSource == this.matchSource &&
           other.bgmSynced == this.bgmSynced &&
           other.lastPlayedAt == this.lastPlayedAt);
@@ -2015,6 +2061,7 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
   final Value<int?> bgmSubjectId;
   final Value<int?> bgmEpisodeId;
   final Value<double?> episodeSort;
+  final Value<int?> episodeType;
   final Value<String> matchSource;
   final Value<bool> bgmSynced;
   final Value<DateTime?> lastPlayedAt;
@@ -2032,6 +2079,7 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
     this.bgmSubjectId = const Value.absent(),
     this.bgmEpisodeId = const Value.absent(),
     this.episodeSort = const Value.absent(),
+    this.episodeType = const Value.absent(),
     this.matchSource = const Value.absent(),
     this.bgmSynced = const Value.absent(),
     this.lastPlayedAt = const Value.absent(),
@@ -2050,6 +2098,7 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
     this.bgmSubjectId = const Value.absent(),
     this.bgmEpisodeId = const Value.absent(),
     this.episodeSort = const Value.absent(),
+    this.episodeType = const Value.absent(),
     this.matchSource = const Value.absent(),
     this.bgmSynced = const Value.absent(),
     this.lastPlayedAt = const Value.absent(),
@@ -2071,6 +2120,7 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
     Expression<int>? bgmSubjectId,
     Expression<int>? bgmEpisodeId,
     Expression<double>? episodeSort,
+    Expression<int>? episodeType,
     Expression<String>? matchSource,
     Expression<bool>? bgmSynced,
     Expression<DateTime>? lastPlayedAt,
@@ -2089,6 +2139,7 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
       if (bgmSubjectId != null) 'bgm_subject_id': bgmSubjectId,
       if (bgmEpisodeId != null) 'bgm_episode_id': bgmEpisodeId,
       if (episodeSort != null) 'episode_sort': episodeSort,
+      if (episodeType != null) 'episode_type': episodeType,
       if (matchSource != null) 'match_source': matchSource,
       if (bgmSynced != null) 'bgm_synced': bgmSynced,
       if (lastPlayedAt != null) 'last_played_at': lastPlayedAt,
@@ -2109,6 +2160,7 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
     Value<int?>? bgmSubjectId,
     Value<int?>? bgmEpisodeId,
     Value<double?>? episodeSort,
+    Value<int?>? episodeType,
     Value<String>? matchSource,
     Value<bool>? bgmSynced,
     Value<DateTime?>? lastPlayedAt,
@@ -2127,6 +2179,7 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
       bgmSubjectId: bgmSubjectId ?? this.bgmSubjectId,
       bgmEpisodeId: bgmEpisodeId ?? this.bgmEpisodeId,
       episodeSort: episodeSort ?? this.episodeSort,
+      episodeType: episodeType ?? this.episodeType,
       matchSource: matchSource ?? this.matchSource,
       bgmSynced: bgmSynced ?? this.bgmSynced,
       lastPlayedAt: lastPlayedAt ?? this.lastPlayedAt,
@@ -2175,6 +2228,9 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
     if (episodeSort.present) {
       map['episode_sort'] = Variable<double>(episodeSort.value);
     }
+    if (episodeType.present) {
+      map['episode_type'] = Variable<int>(episodeType.value);
+    }
     if (matchSource.present) {
       map['match_source'] = Variable<String>(matchSource.value);
     }
@@ -2203,6 +2259,7 @@ class LocalMediaFilesCompanion extends UpdateCompanion<LocalMediaFile> {
           ..write('bgmSubjectId: $bgmSubjectId, ')
           ..write('bgmEpisodeId: $bgmEpisodeId, ')
           ..write('episodeSort: $episodeSort, ')
+          ..write('episodeType: $episodeType, ')
           ..write('matchSource: $matchSource, ')
           ..write('bgmSynced: $bgmSynced, ')
           ..write('lastPlayedAt: $lastPlayedAt')
@@ -4103,6 +4160,7 @@ typedef $$LocalMediaFilesTableCreateCompanionBuilder =
       Value<int?> bgmSubjectId,
       Value<int?> bgmEpisodeId,
       Value<double?> episodeSort,
+      Value<int?> episodeType,
       Value<String> matchSource,
       Value<bool> bgmSynced,
       Value<DateTime?> lastPlayedAt,
@@ -4122,6 +4180,7 @@ typedef $$LocalMediaFilesTableUpdateCompanionBuilder =
       Value<int?> bgmSubjectId,
       Value<int?> bgmEpisodeId,
       Value<double?> episodeSort,
+      Value<int?> episodeType,
       Value<String> matchSource,
       Value<bool> bgmSynced,
       Value<DateTime?> lastPlayedAt,
@@ -4221,6 +4280,11 @@ class $$LocalMediaFilesTableFilterComposer
 
   ColumnFilters<double> get episodeSort => $composableBuilder(
     column: $table.episodeSort,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get episodeType => $composableBuilder(
+    column: $table.episodeType,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -4332,6 +4396,11 @@ class $$LocalMediaFilesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get episodeType => $composableBuilder(
+    column: $table.episodeType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get matchSource => $composableBuilder(
     column: $table.matchSource,
     builder: (column) => ColumnOrderings(column),
@@ -4432,6 +4501,11 @@ class $$LocalMediaFilesTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get episodeType => $composableBuilder(
+    column: $table.episodeType,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get matchSource => $composableBuilder(
     column: $table.matchSource,
     builder: (column) => column,
@@ -4512,6 +4586,7 @@ class $$LocalMediaFilesTableTableManager
                 Value<int?> bgmSubjectId = const Value.absent(),
                 Value<int?> bgmEpisodeId = const Value.absent(),
                 Value<double?> episodeSort = const Value.absent(),
+                Value<int?> episodeType = const Value.absent(),
                 Value<String> matchSource = const Value.absent(),
                 Value<bool> bgmSynced = const Value.absent(),
                 Value<DateTime?> lastPlayedAt = const Value.absent(),
@@ -4529,6 +4604,7 @@ class $$LocalMediaFilesTableTableManager
                 bgmSubjectId: bgmSubjectId,
                 bgmEpisodeId: bgmEpisodeId,
                 episodeSort: episodeSort,
+                episodeType: episodeType,
                 matchSource: matchSource,
                 bgmSynced: bgmSynced,
                 lastPlayedAt: lastPlayedAt,
@@ -4548,6 +4624,7 @@ class $$LocalMediaFilesTableTableManager
                 Value<int?> bgmSubjectId = const Value.absent(),
                 Value<int?> bgmEpisodeId = const Value.absent(),
                 Value<double?> episodeSort = const Value.absent(),
+                Value<int?> episodeType = const Value.absent(),
                 Value<String> matchSource = const Value.absent(),
                 Value<bool> bgmSynced = const Value.absent(),
                 Value<DateTime?> lastPlayedAt = const Value.absent(),
@@ -4565,6 +4642,7 @@ class $$LocalMediaFilesTableTableManager
                 bgmSubjectId: bgmSubjectId,
                 bgmEpisodeId: bgmEpisodeId,
                 episodeSort: episodeSort,
+                episodeType: episodeType,
                 matchSource: matchSource,
                 bgmSynced: bgmSynced,
                 lastPlayedAt: lastPlayedAt,

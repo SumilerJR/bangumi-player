@@ -174,6 +174,8 @@ class BangumiRepository {
           bgmSubjectId: Value(subjectId),
           bgmEpisodeId:
               episodeId != null ? Value(episodeId) : const Value.absent(),
+          episodeType:
+              episodeId != null ? const Value(0) : const Value.absent(),
         ),
       );
     }

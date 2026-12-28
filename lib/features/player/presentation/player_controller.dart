@@ -21,6 +21,7 @@ import '../../bangumi/data/bangumi_subject_detail_service.dart';
 import '../../bangumi/domain/bangumi_models.dart';
 import '../../bangumi/presentation/collection_providers.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
+import '../../library/domain/local_episode_counts.dart';
 import '../../library/presentation/library_controller.dart';
 import '../../settings/data/settings_repository.dart';
 import '../../settings/presentation/settings_controller.dart';
@@ -723,12 +724,7 @@ class PlayerController extends Notifier<PlayerViewState> {
             .toList();
       }
 
-      siblings.sort((a, b) {
-        final ea = a.episodeSort ?? double.infinity;
-        final eb = b.episodeSort ?? double.infinity;
-        final cmp = ea.compareTo(eb);
-        return cmp != 0 ? cmp : a.fileName.compareTo(b.fileName);
-      });
+      siblings.sort(LocalEpisodeCounts.compareEpisodes);
 
       return (
         subjectTitle: subjectTitle,

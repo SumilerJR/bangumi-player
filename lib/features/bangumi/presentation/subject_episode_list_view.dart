@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import '../../../app/bangumi_theme.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/external_url_launcher.dart';
+import '../../library/domain/local_episode_counts.dart';
 import '../../library/presentation/local_episode_tile.dart';
 import '../domain/bangumi_subject_detail.dart';
 
@@ -196,7 +197,7 @@ class SubjectLocalResumeBar extends StatelessWidget {
         localFiles.where((f) => LocalMediaProgress.of(f).isInProgress).length;
 
     final statusSummary = <String>[
-      '本地已关联 ${localFiles.length} 集',
+      '本地已关联 ${LocalEpisodeCounts.fromFiles(localFiles).formatBreakdown()}',
       if (completedCount > 0) '本地看完 $completedCount 集',
       if (inProgressCount > 0) '$inProgressCount 集观看中',
     ].join(' · ');
