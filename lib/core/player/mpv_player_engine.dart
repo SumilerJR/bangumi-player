@@ -15,13 +15,13 @@ import 'vapoursynth_manager.dart';
 
 /// `media_kit` (`libmpv`) implementation of [PlayerEngine].
 ///
-/// 显存与统一内存治理策略（针对 macOS `CVOpenGLTextureCache` 历史 `IOSurface` 滞留问题）：
+/// 显存治理与 macOS 稳定性策略（针对 `media_kit_video` `TextureHW` 与 `CVOpenGLTextureCache`）：
 /// 1. **按需懒加载**：未打开视频文件前不创建原生 `mpv_handle` 与 OpenGL `TextureHW`，空闲态显存 0 占用；
-/// 2. **切集与超分倍率变更自动重建实例**：由于 `media_kit_video` 在 macOS 上仅在 `Player.dispose()` 时
-///    调用 `CVOpenGLTextureCacheFlush` 释放旧尺寸 `IOSurface`，在切换视频或开关 `2x` 4K 超分时主动回收旧实例，
-///    防止 `3840×2160` 帧缓冲无限叠加泄漏；
-/// 3. **离开播放页自动休眠（`hibernate`）**：退出播放页时记录续播时间轴与偏好并彻底释放 `libmpv` 与 GPU 帧缓冲，
-///    用户再次点击播放时自动在原进度无缝唤醒；
+/// 2. **切集复用原生实例**：同一会话内切换剧集时直接复用当前 `Player` / `VideoController` / `TextureHW`
+///    （3 槽环形缓冲原地复用，零泄漏且秒切），避免高频触发 `media_kit_video` macOS `TextureHW.deinit` 竞态；
+/// 3. **安全静默销毁与生命周期串行锁**：在离开播放页 `hibernate()`、macOS 4K↔1x 超分倍率切换或 `dispose()`
+///    需要销毁 `Player` 时，通过异步串行锁确保绝不并发存在多个 `mpv` core，且销毁前先 `vid=no` + `stop()`
+///    并等待主线程排空已入队的 `TextureHW.updateCallback` 回调，防止释放后主线程访问空指针（`SIGSEGV`）；
 /// 4. **本地文件解复用缓存收敛**：将 `libmpv` 默认面向网络流的 `150MB + 50MB` 包缓存收敛至 `32MB + 16MB`。
 class MpvPlayerEngine implements PlayerEngine {
   MpvPlayerEngine({Player Function()? playerFactory, bool createVideoOutput = true})
@@ -77,6 +77,7 @@ class MpvPlayerEngine implements PlayerEngine {
   bool _isHibernated = false;
   bool _isDisposed = false;
   bool _recylingInProgress = false;
+  Future<void> _lifecycleTail = Future<void>.value();
 
   ShaderPreset _activeShaderPreset = ShaderPreset.off;
   InterpolationMode _activeInterpolationMode = InterpolationMode.off;
@@ -88,6 +89,9 @@ class MpvPlayerEngine implements PlayerEngine {
   (int, int)? _appliedFboSize;
 
   bool _mpvDefaultsConfigured = false;
+  bool _hwdecAppliedOnCurrentPlayer = false;
+  bool _shaderAppliedOnCurrentPlayer = false;
+  bool _interpolationAppliedOnCurrentPlayer = false;
   bool _autoSelectedForCurrentFile = false;
 
   /// 记录当前视频通过 `LocalSidecarScanner` 或拖放显式挂载的外挂字幕轨道（key 为规范化绝对路径）。
@@ -227,6 +231,27 @@ class MpvPlayerEngine implements PlayerEngine {
     }
   }
 
+  /// 串行化所有涉及原生 mpv / TextureHW 生命周期变更的操作（打开、切集、休眠、唤醒、4K 重建、销毁），
+  /// 确保绝不出现并发销毁/重建或同时残留两个活跃 mpv core 实例。
+  Future<T> _runLifecycle<T>(Future<T> Function() action) {
+    final prev = _lifecycleTail;
+    final done = Completer<void>();
+    _lifecycleTail = done.future;
+
+    Future<T> run() async {
+      try {
+        await prev;
+      } catch (_) {}
+      try {
+        return await action();
+      } finally {
+        if (!done.isCompleted) done.complete();
+      }
+    }
+
+    return run();
+  }
+
   Player _ensureActivePlayer() {
     final existing = _player;
     if (existing != null) return existing;
@@ -244,6 +269,9 @@ class MpvPlayerEngine implements PlayerEngine {
           );
     _player = created;
     _mpvDefaultsConfigured = false;
+    _hwdecAppliedOnCurrentPlayer = false;
+    _shaderAppliedOnCurrentPlayer = false;
+    _interpolationAppliedOnCurrentPlayer = false;
     _sourceVideoWidth = null;
     _sourceVideoHeight = null;
     _appliedFboSize = null;
@@ -295,11 +323,15 @@ class MpvPlayerEngine implements PlayerEngine {
   }
 
   /// 彻底销毁当前 `Player` 与绑定的 `VideoController` / `CVOpenGLTextureCache`，将 GPU 显存归还操作系统。
-  Future<void> _teardownActivePlayer() async {
+  /// 销毁前先停止视频渲染管线并排空主线程帧回调队列，规避 macOS `TextureHW.deinit` UAF 闪退。
+  Future<void> _teardownActivePlayerLocked() async {
     final oldPlayer = _player;
     _player = null;
     _videoControllerNotifier.value = null;
     _mpvDefaultsConfigured = false;
+    _hwdecAppliedOnCurrentPlayer = false;
+    _shaderAppliedOnCurrentPlayer = false;
+    _interpolationAppliedOnCurrentPlayer = false;
     _sourceVideoWidth = null;
     _sourceVideoHeight = null;
     _appliedFboSize = null;
@@ -337,7 +369,34 @@ class MpvPlayerEngine implements PlayerEngine {
     _logSub = null;
 
     if (oldPlayer != null) {
+      // 规避 media_kit_video macOS TextureHW.initMPV 的 UAF 竞态：
+      // 先切断视频渲染并停止 mpv 输出，待已入队的主线程 updateCallback 排空后再 dispose。
+      final platform = oldPlayer.platform;
+      if (platform is NativePlayer) {
+        try {
+          await platform.setProperty('vid', 'no');
+        } catch (_) {}
+      }
+      try {
+        await oldPlayer.stop();
+      } catch (_) {
+        try {
+          await oldPlayer.pause();
+        } catch (_) {}
+      }
+      if (!kIsWeb &&
+          Platform.isMacOS &&
+          _createVideoOutput &&
+          !Platform.environment.containsKey('FLUTTER_TEST')) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      }
       await oldPlayer.dispose();
+      if (!kIsWeb &&
+          Platform.isMacOS &&
+          _createVideoOutput &&
+          !Platform.environment.containsKey('FLUTTER_TEST')) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
     }
   }
 
@@ -371,18 +430,39 @@ class MpvPlayerEngine implements PlayerEngine {
     String filePath, {
     Duration? startPosition,
     bool autoPlay = true,
+  }) =>
+      _runLifecycle(
+        () => _openLocked(
+          filePath,
+          startPosition: startPosition,
+          autoPlay: autoPlay,
+        ),
+      );
+
+  Future<void> _openLocked(
+    String filePath, {
+    Duration? startPosition,
+    bool autoPlay = true,
   }) async {
     if (_isDisposed) return;
 
-    // 若此前已挂载过旧视频实例，先销毁旧实例以触发 macOS CVOpenGLTextureCacheFlush 清空历史 4K IOSurface
+    // 切集时复用现有 Player / VideoController / TextureHW：
+    // 1. 彻底避免切集销毁 OpenGL TextureHW 时撞上 media_kit_video macOS 帧回调 UAF 闪退；
+    // 2. 同画质档位下 3 槽环形缓冲原地复用，不额外叠加 4K IOSurface，切集速度更快。
     if (_player != null) {
-      await _teardownActivePlayer();
+      try {
+        await _player!.pause();
+      } catch (_) {}
+      _postSwitchSyncTimer?.cancel();
+      _postSwitchSyncTimer = null;
     }
 
     _currentFilePath = filePath;
     _isHibernated = false;
     _cachedPosition = startPosition ?? Duration.zero;
     _cachedDuration = Duration.zero;
+    _sourceVideoWidth = null;
+    _sourceVideoHeight = null;
     _externalSubtitlesByPath.clear();
     _mpvTracksById.clear();
     _externalPathToMpvTrackId.clear();
@@ -411,23 +491,26 @@ class MpvPlayerEngine implements PlayerEngine {
       } catch (_) {}
     }
 
-    // 在媒体流首帧解码前预先挂载硬解、着色器与补帧设定，避免先分配 1080p 纹理再扩容 4K 造成双份缓冲
-    if (_activeHardwareDecodeMode != HardwareDecodeMode.autoSafe) {
-      await applyHardwareDecode(_activeHardwareDecodeMode);
+    // 在媒体流首帧解码前预先挂载硬解、着色器与补帧设定；复用既有实例时若配置未变则直接跳过避免重建滤镜栈
+    if (!_hwdecAppliedOnCurrentPlayer &&
+        _activeHardwareDecodeMode != HardwareDecodeMode.autoSafe) {
+      await _applyHardwareDecodeLocked(_activeHardwareDecodeMode);
     }
-    if (_activeShaderPreset != ShaderPreset.off) {
-      await _applyShaderToCurrentPlayer(_activeShaderPreset);
+    if (!_shaderAppliedOnCurrentPlayer &&
+        _activeShaderPreset != ShaderPreset.off) {
+      await _applyShaderToCurrentPlayerLocked(_activeShaderPreset);
     }
-    if (_activeInterpolationMode != InterpolationMode.off) {
-      await applyInterpolation(
+    if (!_interpolationAppliedOnCurrentPlayer &&
+        _activeInterpolationMode != InterpolationMode.off) {
+      await _applyInterpolationLocked(
         _activeInterpolationMode,
         customVfScript: _activeCustomVfScript,
       );
     }
-    if (_cachedVolume != 100.0) {
+    if ((player.state.volume - _cachedVolume).abs() > 0.01) {
       await player.setVolume(_cachedVolume);
     }
-    if (_cachedRate != 1.0) {
+    if ((player.state.rate - _cachedRate).abs() > 0.001) {
       await player.setRate(_cachedRate);
     }
 
@@ -440,7 +523,7 @@ class MpvPlayerEngine implements PlayerEngine {
       play: autoPlay,
     );
 
-    // 登记扫描到的同目录 / Subs 子目录外挂字幕，并按该目录记忆的字幕偏好自动选择（或保持关闭）
+    // 登记扫描到的同目录 / 子目录外挂字幕，并按该目录记忆的字幕偏好自动选择（或保持关闭）
     final normalizedSidecars = <DiscoveredSubtitleFile>[];
     for (final sub in sidecars.subtitles) {
       final norm = p.normalize(sub.filePath);
@@ -475,7 +558,10 @@ class MpvPlayerEngine implements PlayerEngine {
   }
 
   /// 从休眠态按原文件路径、原时间点与原画质/字幕设定无缝恢复原生管线。
-  Future<Player?> _wakeFromHibernationIfNeeded({required bool autoPlay}) async {
+  Future<Player?> _wakeFromHibernationIfNeeded({required bool autoPlay}) =>
+      _runLifecycle(() => _wakeFromHibernationLocked(autoPlay: autoPlay));
+
+  Future<Player?> _wakeFromHibernationLocked({required bool autoPlay}) async {
     if (_isDisposed) return null;
     if (_player != null) return _player;
     final path = _currentFilePath;
@@ -495,13 +581,13 @@ class MpvPlayerEngine implements PlayerEngine {
     );
 
     if (_activeHardwareDecodeMode != HardwareDecodeMode.autoSafe) {
-      await applyHardwareDecode(_activeHardwareDecodeMode);
+      await _applyHardwareDecodeLocked(_activeHardwareDecodeMode);
     }
     if (_activeShaderPreset != ShaderPreset.off) {
-      await _applyShaderToCurrentPlayer(_activeShaderPreset);
+      await _applyShaderToCurrentPlayerLocked(_activeShaderPreset);
     }
     if (_activeInterpolationMode != InterpolationMode.off) {
-      await applyInterpolation(
+      await _applyInterpolationLocked(
         _activeInterpolationMode,
         customVfScript: _activeCustomVfScript,
       );
@@ -553,7 +639,9 @@ class MpvPlayerEngine implements PlayerEngine {
   }
 
   @override
-  Future<void> hibernate() async {
+  Future<void> hibernate() => _runLifecycle(_hibernateLocked);
+
+  Future<void> _hibernateLocked() async {
     if (_isDisposed || _player == null) return;
     _cachedPosition = _player!.state.position;
     if (_player!.state.duration > Duration.zero) {
@@ -567,7 +655,7 @@ class MpvPlayerEngine implements PlayerEngine {
     if (!_playingController.isClosed) {
       _playingController.add(false);
     }
-    await _teardownActivePlayer();
+    await _teardownActivePlayerLocked();
   }
 
   /// 激活某条外挂字幕：若已在当前 mpv 实例中加载过则直接按 `sid` 切换，绝不重复调用 `sub-add`。
@@ -1027,7 +1115,7 @@ class MpvPlayerEngine implements PlayerEngine {
 
   @override
   Future<void> setRate(double rate) async {
-    final clamped = rate.clamp(0.25, 4.0);
+    final clamped = rate.clamp(0.25, 5.0);
     _cachedRate = clamped;
     if (_player == null) {
       if (!_rateController.isClosed) _rateController.add(clamped);
@@ -1110,7 +1198,8 @@ class MpvPlayerEngine implements PlayerEngine {
     return 60.0;
   }
 
-  Future<void> _applyShaderToCurrentPlayer(ShaderPreset preset) async {
+  Future<void> _applyShaderToCurrentPlayerLocked(ShaderPreset preset) async {
+    _shaderAppliedOnCurrentPlayer = true;
     final platform = _player?.platform;
     if (platform is! NativePlayer) return;
     final highFps = _isHighFrameRateActive;
@@ -1129,37 +1218,38 @@ class MpvPlayerEngine implements PlayerEngine {
   }
 
   @override
-  Future<void> applyShaderPreset(ShaderPreset preset) async {
-    final prevPreset = _activeShaderPreset;
-    _activeShaderPreset = preset;
+  Future<void> applyShaderPreset(ShaderPreset preset) => _runLifecycle(() async {
+        final prevPreset = _activeShaderPreset;
+        _activeShaderPreset = preset;
 
-    final player = _player;
-    if (player == null) return;
-    if (prevPreset == preset && _appliedFboSize != null) return;
+        final player = _player;
+        if (player == null) return;
+        if (_shaderAppliedOnCurrentPlayer && prevPreset == preset) return;
 
-    // 当已经渲染过画面且 2x 4K FBO 倍率发生切换（如 4K 超分 ⇄ 关闭/1x 复原）时，
-    // 在 macOS 上主动重建播放与纹理会话，立即释放 CVOpenGLTextureCache 滞留的 3 张 3840×2160 IOSurface (~100MB+)。
-    final fboScaleChanged = prevPreset.requires2xFbo != preset.requires2xFbo;
-    final hasRenderedVideo =
-        _sourceVideoWidth != null && _currentFilePath != null;
+        // 当已经渲染过画面且 2x 4K FBO 倍率发生切换（如 4K 超分 ⇄ 关闭/1x 复原）时，
+        // 在 macOS 上先安全静默销毁旧实例再重建，立即释放 CVOpenGLTextureCache 滞留的 3 张 3840×2160 IOSurface (~100MB+)。
+        final fboScaleChanged =
+            prevPreset.requires2xFbo != preset.requires2xFbo;
+        final hasRenderedVideo =
+            _sourceVideoWidth != null && _currentFilePath != null;
 
-    if (Platform.isMacOS &&
-        fboScaleChanged &&
-        hasRenderedVideo &&
-        !_recylingInProgress) {
-      _recylingInProgress = true;
-      try {
-        final wasPlaying = player.state.playing || _cachedPlaying;
-        await hibernate();
-        await _wakeFromHibernationIfNeeded(autoPlay: wasPlaying);
-        return;
-      } finally {
-        _recylingInProgress = false;
-      }
-    }
+        if (Platform.isMacOS &&
+            fboScaleChanged &&
+            hasRenderedVideo &&
+            !_recylingInProgress) {
+          _recylingInProgress = true;
+          try {
+            final wasPlaying = player.state.playing || _cachedPlaying;
+            await _hibernateLocked();
+            await _wakeFromHibernationLocked(autoPlay: wasPlaying);
+            return;
+          } finally {
+            _recylingInProgress = false;
+          }
+        }
 
-    await _applyShaderToCurrentPlayer(preset);
-  }
+        await _applyShaderToCurrentPlayerLocked(preset);
+      });
 
   String _effectiveHwdecValue() {
     if (!_isHighFrameRateActive) {
@@ -1176,7 +1266,17 @@ class MpvPlayerEngine implements PlayerEngine {
   Future<void> applyInterpolation(
     InterpolationMode mode, {
     String? customVfScript,
+  }) =>
+      _runLifecycle(
+        () => _applyInterpolationLocked(mode, customVfScript: customVfScript),
+      );
+
+  Future<void> _applyInterpolationLocked(
+    InterpolationMode mode, {
+    String? customVfScript,
   }) async {
+    final prevMode = _activeInterpolationMode;
+    final prevCustomScript = _activeCustomVfScript;
     final wasHighFps = _isHighFrameRateActive;
     _activeInterpolationMode = mode;
     _activeCustomVfScript = customVfScript;
@@ -1185,6 +1285,12 @@ class MpvPlayerEngine implements PlayerEngine {
     if (platform is! NativePlayer) {
       return;
     }
+    if (_interpolationAppliedOnCurrentPlayer &&
+        prevMode == mode &&
+        prevCustomScript == customVfScript) {
+      return;
+    }
+    _interpolationAppliedOnCurrentPlayer = true;
 
     Future<void> trySet(String key, String value) async {
       try {
@@ -1220,7 +1326,7 @@ class MpvPlayerEngine implements PlayerEngine {
         await trySet('framedrop', 'vo');
         if (wasHighFps != _isHighFrameRateActive &&
             _activeShaderPreset != ShaderPreset.off) {
-          await _applyShaderToCurrentPlayer(_activeShaderPreset);
+          await _applyShaderToCurrentPlayerLocked(_activeShaderPreset);
         }
         _syncPeriodicTelemetryTimer();
         return;
@@ -1286,7 +1392,7 @@ class MpvPlayerEngine implements PlayerEngine {
 
     // 60fps 补帧状态变化时，同步切换 Anime4K 高帧协同着色器栈与 FBO 目标尺寸
     if (wasHighFps != isHighFps && _activeShaderPreset != ShaderPreset.off) {
-      await _applyShaderToCurrentPlayer(_activeShaderPreset);
+      await _applyShaderToCurrentPlayerLocked(_activeShaderPreset);
     }
 
     _syncPeriodicTelemetryTimer();
@@ -1314,7 +1420,11 @@ class MpvPlayerEngine implements PlayerEngine {
           platform.setProperty('hwdec', _activeHardwareDecodeMode.mpvValue),
         );
         if (_activeShaderPreset != ShaderPreset.off) {
-          unawaited(_applyShaderToCurrentPlayer(_activeShaderPreset));
+          unawaited(
+            _runLifecycle(
+              () => _applyShaderToCurrentPlayerLocked(_activeShaderPreset),
+            ),
+          );
         }
       }
     }
@@ -1468,19 +1578,27 @@ class MpvPlayerEngine implements PlayerEngine {
   }
 
   @override
-  Future<void> applyHardwareDecode(HardwareDecodeMode mode) async {
+  Future<void> applyHardwareDecode(HardwareDecodeMode mode) =>
+      _runLifecycle(() => _applyHardwareDecodeLocked(mode));
+
+  Future<void> _applyHardwareDecodeLocked(HardwareDecodeMode mode) async {
+    final prevMode = _activeHardwareDecodeMode;
     _activeHardwareDecodeMode = mode;
     final platform = _player?.platform;
     if (platform is! NativePlayer) {
       return;
     }
+    if (_hwdecAppliedOnCurrentPlayer && prevMode == mode) {
+      return;
+    }
+    _hwdecAppliedOnCurrentPlayer = true;
     await platform.setProperty('hwdec', _effectiveHwdecValue());
   }
 
   @override
   Future<void> dispose() async {
     _isDisposed = true;
-    await _teardownActivePlayer();
+    await _runLifecycle(_teardownActivePlayerLocked);
     _videoControllerNotifier.dispose();
     await _positionController.close();
     await _durationController.close();

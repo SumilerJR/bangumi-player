@@ -51,10 +51,12 @@ class _FakePlayer extends Fake implements Player {
   final _FakePlayerStream fakeStream = _FakePlayerStream();
   PlayerState _state = const PlayerState();
   bool disposed = false;
+  final List<String> lifecycleEvents = <String>[];
   Media? lastOpenedMedia;
   bool? lastAutoPlay;
   int subAddCount = 0;
   int _nextMpvSubId = 1;
+  Duration openDelay = Duration.zero;
 
   @override
   PlayerStream get stream => fakeStream;
@@ -68,16 +70,33 @@ class _FakePlayer extends Fake implements Player {
   @override
   Future<void> open(Playable playable, {bool play = true}) async {
     final media = playable as Media;
+    lifecycleEvents.add('open:${media.uri}');
+    if (openDelay > Duration.zero) {
+      await Future<void>.delayed(openDelay);
+    }
     lastOpenedMedia = media;
     lastAutoPlay = play;
+    // 模拟真实 libmpv loadfile replace 行为：切集清空旧文件的轨道表与选中轨道
+    _nextMpvSubId = 1;
     _state = _state.copyWith(
       playing: play,
       position: media.start ?? Duration.zero,
       duration: const Duration(minutes: 24),
+      tracks: const Tracks(),
+      track: const Track(),
     );
+    fakeStream.tracksCtrl.add(_state.tracks);
+    fakeStream.trackCtrl.add(_state.track);
     fakeStream.playingCtrl.add(play);
     fakeStream.durationCtrl.add(_state.duration);
     fakeStream.positionCtrl.add(_state.position);
+  }
+
+  @override
+  Future<void> stop() async {
+    lifecycleEvents.add('stop');
+    _state = _state.copyWith(playing: false);
+    fakeStream.playingCtrl.add(false);
   }
 
   @override
@@ -158,13 +177,14 @@ class _FakePlayer extends Fake implements Player {
 
   @override
   Future<void> dispose() async {
+    lifecycleEvents.add('dispose');
     disposed = true;
     await fakeStream.closeAll();
   }
 }
 
 void main() {
-  test('MpvPlayerEngine 按需懒加载、切集销毁旧实例、离开休眠释放显存并在重播时按原时间点无缝唤醒',
+  test('MpvPlayerEngine 按需懒加载、切集复用原生实例、离开休眠先静默停播再销毁并在重播时无缝唤醒',
       () async {
     final created = <_FakePlayer>[];
     final engine = MpvPlayerEngine(
@@ -189,34 +209,69 @@ void main() {
     await engine.setVolume(75);
     await engine.setRate(1.25);
 
-    // 3. 切换到第 2 集：必须先 dispose 第 1 个实例（触发纹理缓存释放），再创建第 2 个实例
+    // 3. 切换到第 2 集：复用同一 Player/TextureHW（避免触发 macOS TextureHW.deinit UAF 闪退）
     await engine.open('/anime/ep02.mkv', autoPlay: false);
-    expect(created, hasLength(2));
-    expect(created[0].disposed, isTrue);
-    expect(created[1].disposed, isFalse);
+    expect(created, hasLength(1));
+    expect(created[0].disposed, isFalse);
+    expect(created[0].lastOpenedMedia?.uri, '/anime/ep02.mkv');
     await engine.seek(const Duration(minutes: 5, seconds: 10));
 
-    // 4. 离开播放页执行 hibernate()：销毁第 2 个实例释放 GPU 显存，同时保留续播位置与音量倍速
+    // 4. 离开播放页执行 hibernate()：必须先 stop 静默管线，再 dispose 销毁实例释放 GPU 显存
     await engine.hibernate();
-    expect(created[1].disposed, isTrue);
+    expect(created[0].disposed, isTrue);
+    final stopIdx = created[0].lifecycleEvents.lastIndexOf('stop');
+    final disposeIdx = created[0].lifecycleEvents.lastIndexOf('dispose');
+    expect(stopIdx, greaterThanOrEqualTo(0));
+    expect(disposeIdx, greaterThan(stopIdx));
     expect(engine.isHibernated, isTrue);
     expect(engine.isPlaying, isFalse);
     expect(engine.currentPosition, const Duration(minutes: 5, seconds: 10));
     expect(engine.currentVolume, 75);
     expect(engine.currentRate, 1.25);
 
-    // 5. 返回播放页点击播放：自动创建第 3 个实例并定位至 05:10 无缝续播
+    // 5. 返回播放页点击播放：自动创建第 2 个实例并定位至 05:10 无缝续播
     await engine.play();
-    expect(created, hasLength(3));
+    expect(created, hasLength(2));
     expect(engine.isHibernated, isFalse);
     expect(engine.isPlaying, isTrue);
-    expect(created[2].lastOpenedMedia?.uri, '/anime/ep02.mkv');
+    expect(created[1].lastOpenedMedia?.uri, '/anime/ep02.mkv');
     expect(
-      created[2].lastOpenedMedia?.start,
+      created[1].lastOpenedMedia?.start,
       const Duration(minutes: 5, seconds: 10),
     );
-    expect(created[2].state.volume, 75);
-    expect(created[2].state.rate, 1.25);
+    expect(created[1].state.volume, 75);
+    expect(created[1].state.rate, 1.25);
+  });
+
+  test('并发快速切集严格串行化，绝不生成多个并发 Player 实例且最终停留在最后一集', () async {
+    final created = <_FakePlayer>[];
+    final engine = MpvPlayerEngine(
+      playerFactory: () {
+        final p = _FakePlayer()..openDelay = const Duration(milliseconds: 15);
+        created.add(p);
+        return p;
+      },
+      createVideoOutput: false,
+    );
+    addTearDown(engine.dispose);
+
+    await Future.wait([
+      engine.open('/anime/ep01.mkv', autoPlay: true),
+      engine.open('/anime/ep02.mkv', autoPlay: true),
+      engine.open('/anime/ep03.mkv', autoPlay: true),
+    ]);
+
+    expect(created, hasLength(1));
+    expect(created.single.disposed, isFalse);
+    expect(created.single.lastOpenedMedia?.uri, '/anime/ep03.mkv');
+    expect(
+      created.single.lifecycleEvents,
+      equals([
+        'open:/anime/ep01.mkv',
+        'open:/anime/ep02.mkv',
+        'open:/anime/ep03.mkv',
+      ]),
+    );
   });
 
   if (Platform.isMacOS) {
@@ -244,10 +299,14 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await engine.seek(const Duration(minutes: 3));
 
-      // 从 2x 4K 超分关闭回原画 1x：主动销毁旧实例并重建以释放滞留的 3840x2160 纹理池
+      // 从 2x 4K 超分关闭回原画 1x：先 stop 静默管线，再销毁旧实例并重建以释放滞留的 3840x2160 纹理池
       await engine.applyShaderPreset(ShaderPreset.off);
       expect(created, hasLength(2));
       expect(created[0].disposed, isTrue);
+      expect(
+        created[0].lifecycleEvents.lastIndexOf('stop'),
+        lessThan(created[0].lifecycleEvents.lastIndexOf('dispose')),
+      );
       expect(created[1].disposed, isFalse);
       expect(
         created[1].lastOpenedMedia?.start,
@@ -360,7 +419,7 @@ void main() {
 
     await engine.open(epA2.path, autoPlay: true);
     await Future<void>.delayed(Duration.zero);
-    expect(created[1].subAddCount, 0);
+    expect(created.single.subAddCount, 1); // 仅第 1 集加载过 1 次，第 2 集保持关闭未新增 sub-add
     expect(engine.activeSubtitleId, PlayerSubtitleOption.off.id);
     expect(engine.currentSubtitleTracks.length, 3); // 关闭 + 简中 + 繁中仍在菜单中
 
