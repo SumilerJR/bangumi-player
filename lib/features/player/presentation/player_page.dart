@@ -28,6 +28,7 @@ import '../../danmaku/presentation/danmaku_filter_dialog.dart';
 import '../../danmaku/presentation/danmaku_overlay.dart';
 import '../../danmaku/presentation/danmaku_search_dialog.dart';
 import '../../danmaku/presentation/danmaku_settings_sheet.dart';
+import '../../library/domain/local_episode_counts.dart';
 import '../../library/presentation/local_episode_tile.dart';
 import '../../settings/domain/app_shortcuts.dart';
 import '../../settings/presentation/settings_controller.dart';
@@ -52,58 +53,54 @@ typedef _PlaybackDiscussionKey = ({
 });
 
 final _playerEpisodeDiscussionProvider = FutureProvider.autoDispose
-    .family<ResolvedEpisodeDiscussion?, _PlaybackDiscussionKey>(
-  (ref, key) {
-    return ref.watch(bangumiCommentsRepositoryProvider).resolveAndFetchForPlayback(
-          bgmEpisodeId: key.bgmEpisodeId,
-          bgmSubjectId: key.bgmSubjectId,
-          subjectTitle: key.subjectTitle,
-          filePath: key.filePath,
-          episodeSort: key.episodeSort,
-        );
-  },
-  retry: (_, _) => null,
-);
+    .family<ResolvedEpisodeDiscussion?, _PlaybackDiscussionKey>((ref, key) {
+      return ref
+          .watch(bangumiCommentsRepositoryProvider)
+          .resolveAndFetchForPlayback(
+            bgmEpisodeId: key.bgmEpisodeId,
+            bgmSubjectId: key.bgmSubjectId,
+            subjectTitle: key.subjectTitle,
+            filePath: key.filePath,
+            episodeSort: key.episodeSort,
+          );
+    }, retry: (_, _) => null);
 
 /// 按 Bangumi 条目 ID 懒加载并内存缓存正片与 SP 章节列表，
 /// 供播放页右侧「选集」工作台展示每集官方中文/原名集名。
 /// 优先复用番剧详情页已缓存的章节数据（零网络请求）；未命中时单次拉取全部分类避免发两次请求。
 final playerPlaylistEpisodesProvider =
-    FutureProvider.family<List<BangumiEpisode>, int>(
-  (ref, subjectId) async {
-    if (subjectId <= 0) return const <BangumiEpisode>[];
-    if (ref.read(subjectDetailProvider(subjectId).exists)) {
-      final cached = ref.read(subjectDetailProvider(subjectId)).asData?.value;
-      if (cached != null && cached.episodes.isNotEmpty) {
-        return List<BangumiEpisode>.unmodifiable([
-          for (final ep in cached.episodes)
-            if (ep.type == 0 || ep.type == 1)
-              BangumiEpisode(
-                id: ep.id,
-                subjectId: ep.subjectId,
-                type: ep.type,
-                sort: ep.sort,
-                name: ep.name,
-                nameCn: ep.nameCn,
-              ),
-        ]);
+    FutureProvider.family<List<BangumiEpisode>, int>((ref, subjectId) async {
+      if (subjectId <= 0) return const <BangumiEpisode>[];
+      if (ref.read(subjectDetailProvider(subjectId).exists)) {
+        final cached = ref.read(subjectDetailProvider(subjectId)).asData?.value;
+        if (cached != null && cached.episodes.isNotEmpty) {
+          return List<BangumiEpisode>.unmodifiable([
+            for (final ep in cached.episodes)
+              if (ep.type == 0 || ep.type == 1)
+                BangumiEpisode(
+                  id: ep.id,
+                  subjectId: ep.subjectId,
+                  type: ep.type,
+                  sort: ep.sort,
+                  name: ep.name,
+                  nameCn: ep.nameCn,
+                ),
+          ]);
+        }
       }
-    }
-    final api = BangumiApiService(
-      ref.watch(publicBangumiDioProvider),
-      apiMode: ref.watch(bangumiApiModeProvider),
-    );
-    try {
-      final all = await api.getAllEpisodes(subjectId);
-      return List<BangumiEpisode>.unmodifiable(
-        all.where((ep) => ep.type == 0 || ep.type == 1),
+      final api = BangumiApiService(
+        ref.watch(publicBangumiDioProvider),
+        apiMode: ref.watch(bangumiApiModeProvider),
       );
-    } catch (_) {
-      return const <BangumiEpisode>[];
-    }
-  },
-  retry: (_, _) => null,
-);
+      try {
+        final all = await api.getAllEpisodes(subjectId);
+        return List<BangumiEpisode>.unmodifiable(
+          all.where((ep) => ep.type == 0 || ep.type == 1),
+        );
+      } catch (_) {
+        return const <BangumiEpisode>[];
+      }
+    }, retry: (_, _) => null);
 
 class PlayerPage extends ConsumerStatefulWidget {
   const PlayerPage({super.key, this.initialFilePath});
@@ -212,8 +209,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     }
     final engine = ref.read(playerEngineProvider);
     final controller = ref.read(playerControllerProvider.notifier);
-    _rateBeforeHoldForward =
-        engine.currentRate > 0 ? engine.currentRate : 1.0;
+    _rateBeforeHoldForward = engine.currentRate > 0 ? engine.currentRate : 1.0;
     _pausedBeforeHoldForward = !engine.isPlaying;
     setState(() => _holdForwardActive = true);
     unawaited(controller.setRate(viewState.holdSpeedRate));
@@ -433,10 +429,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (filePath != null && filePath.isNotEmpty) {
       final suggested = await ref
           .read(danmakuRepositoryProvider)
-          .suggestSearchQuery(
-            filePath,
-            parsedEpisode: viewState.parsedEpisode,
-          );
+          .suggestSearchQuery(filePath, parsedEpisode: viewState.parsedEpisode);
       initialKeyword = suggested.keyword;
       initialEpisode = suggested.episode;
     }
@@ -478,11 +471,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       }
     } catch (e) {
       if (mounted) {
-        BangumiToast.show(
-          context,
-          '无法打开截图目录：$e',
-          type: BangumiToastType.error,
-        );
+        BangumiToast.show(context, '无法打开截图目录：$e', type: BangumiToastType.error);
       }
     }
   }
@@ -508,7 +497,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       final danmakuState = ref.read(danmakuControllerProvider);
       final prefs = ref.read(playbackPreferencesProvider).asData?.value;
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final baseTitle = viewState.subjectTitle ??
+      final baseTitle =
+          viewState.subjectTitle ??
           danmakuState.animeTitle ??
           p.basenameWithoutExtension(viewState.fileName ?? 'Bangumi');
 
@@ -545,11 +535,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       );
     } catch (e) {
       if (mounted) {
-        BangumiToast.show(
-          context,
-          '截图失败：$e',
-          type: BangumiToastType.error,
-        );
+        BangumiToast.show(context, '截图失败：$e', type: BangumiToastType.error);
       }
     } finally {
       _isCapturingScreenshot = false;
@@ -623,7 +609,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             behavior: HitTestBehavior.opaque,
             onTap: () {
               _focusNode.requestFocus();
-              final showVisualPulse = viewState.filePath != null ||
+              final showVisualPulse =
+                  viewState.filePath != null ||
                   engine.isPlaying ||
                   engine.currentDuration > Duration.zero;
               final nextIcon = engine.isPlaying
@@ -720,226 +707,224 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             ),
           ),
 
-            // 起播前统一预加载门禁卡片（媒体流 + 画质管线 + 多源弹幕池）
-            if (viewState.isPreparing)
-              _PrePlayLoadingOverlay(
-                viewState: viewState,
-                danmakuState: danmakuState,
-                onSkipAndPlay: controller.skipPreparationAndPlay,
-              ),
+          // 起播前统一预加载门禁卡片（媒体流 + 画质管线 + 多源弹幕池）
+          if (viewState.isPreparing)
+            _PrePlayLoadingOverlay(
+              viewState: viewState,
+              danmakuState: danmakuState,
+              onSkipAndPlay: controller.skipPreparationAndPlay,
+            ),
 
-            if (viewState.errorMessage != null)
-              Center(
-                child: Container(
-                  margin: const EdgeInsets.all(24),
-                  padding: const EdgeInsets.all(16),
+          if (viewState.errorMessage != null)
+            Center(
+              child: Container(
+                margin: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.black87,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  viewState.errorMessage!,
+                  style: const TextStyle(color: Colors.redAccent),
+                ),
+              ),
+            ),
+
+          if (_isDragging)
+            Container(
+              color: const Color(0x4DF09199),
+              child: const Center(
+                child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: Colors.black87,
-                    borderRadius: BorderRadius.circular(12),
+                    color: BangumiTheme.stageOverlayCard,
+                    borderRadius: BorderRadius.all(Radius.circular(14)),
                   ),
-                  child: Text(
-                    viewState.errorMessage!,
-                    style: const TextStyle(color: Colors.redAccent),
-                  ),
-                ),
-              ),
-
-            if (_isDragging)
-              Container(
-                color: const Color(0x4DF09199),
-                child: const Center(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: BangumiTheme.stageOverlayCard,
-                      borderRadius: BorderRadius.all(Radius.circular(14)),
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 16,
-                      ),
-                      child: Text(
-                        '松开鼠标即可播放视频，或追加挂载外挂字幕 (.ass/.srt) 与本地弹幕 (.xml/.json)',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                    child: Text(
+                      '松开鼠标即可播放视频，或追加挂载外挂字幕 (.ass/.srt) 与本地弹幕 (.xml/.json)',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
                 ),
               ),
+            ),
 
-            if (_centerFeedbackIcon != null && _centerFeedbackSeq > 0)
-              IgnorePointer(
-                child: ExcludeSemantics(
-                  child: Center(
-                    child: TweenAnimationBuilder<double>(
-                      key: ValueKey<int>(_centerFeedbackSeq),
-                      tween: Tween<double>(begin: 0.0, end: 1.0),
-                      duration: const Duration(milliseconds: 420),
-                      curve: Curves.easeOutCubic,
-                      builder: (context, t, _) {
-                        final opacity = (1.0 - t).clamp(0.0, 1.0);
-                        if (opacity <= 0.01) return const SizedBox.shrink();
-                        final scale = 0.84 + 0.24 * t;
-                        return Opacity(
-                          opacity: opacity,
-                          child: Transform.scale(
-                            scale: scale,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: const Color(0xCC1A1316),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: BangumiTheme.stageAccentPink
-                                      .withValues(alpha: 0.55),
-                                  width: 1.2,
+          if (_centerFeedbackIcon != null && _centerFeedbackSeq > 0)
+            IgnorePointer(
+              child: ExcludeSemantics(
+                child: Center(
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey<int>(_centerFeedbackSeq),
+                    tween: Tween<double>(begin: 0.0, end: 1.0),
+                    duration: const Duration(milliseconds: 420),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, t, _) {
+                      final opacity = (1.0 - t).clamp(0.0, 1.0);
+                      if (opacity <= 0.01) return const SizedBox.shrink();
+                      final scale = 0.84 + 0.24 * t;
+                      return Opacity(
+                        opacity: opacity,
+                        child: Transform.scale(
+                          scale: scale,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: const Color(0xCC1A1316),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: BangumiTheme.stageAccentPink.withValues(
+                                  alpha: 0.55,
                                 ),
+                                width: 1.2,
                               ),
-                              child: SizedBox.square(
-                                dimension: 58,
-                                child: Icon(
-                                  _centerFeedbackIcon,
-                                  size: 32,
-                                  color: Colors.white,
-                                ),
+                            ),
+                            child: SizedBox.square(
+                              dimension: 58,
+                              child: Icon(
+                                _centerFeedbackIcon,
+                                size: 32,
+                                color: Colors.white,
                               ),
                             ),
                           ),
-                        );
-                      },
-                    ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
+            ),
 
-            if (_shutterFlashSeq > 0)
-              IgnorePointer(
+          if (_shutterFlashSeq > 0)
+            IgnorePointer(
+              child: ExcludeSemantics(
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey<int>(_shutterFlashSeq),
+                  tween: Tween<double>(begin: 0.34, end: 0.0),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, alpha, _) => alpha <= 0.005
+                      ? const SizedBox.shrink()
+                      : ColoredBox(
+                          color: Colors.white.withValues(alpha: alpha),
+                        ),
+                ),
+              ),
+            ),
+
+          if (viewState.showMiniProgressBar &&
+              viewState.filePath != null &&
+              !viewState.isPreparing)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
                 child: ExcludeSemantics(
-                  child: TweenAnimationBuilder<double>(
-                    key: ValueKey<int>(_shutterFlashSeq),
-                    tween: Tween<double>(begin: 0.34, end: 0.0),
-                    duration: const Duration(milliseconds: 220),
+                  child: AnimatedOpacity(
+                    opacity: _controlsVisible ? 0.0 : 1.0,
+                    duration: const Duration(milliseconds: 180),
                     curve: Curves.easeOutCubic,
-                    builder: (_, alpha, _) => alpha <= 0.005
-                        ? const SizedBox.shrink()
-                        : ColoredBox(
-                            color: Colors.white.withValues(alpha: alpha),
-                          ),
+                    child: _MiniBottomProgressBar(engine: engine),
                   ),
                 ),
               ),
+            ),
 
-            if (viewState.showMiniProgressBar &&
-                viewState.filePath != null &&
-                !viewState.isPreparing)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: AnimatedOpacity(
-                      opacity: _controlsVisible ? 0.0 : 1.0,
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      child: _MiniBottomProgressBar(engine: engine),
-                    ),
-                  ),
-                ),
-              ),
-
-            if (_holdForwardActive)
-              Positioned(
-                top: isFullscreen && _controlsVisible ? 72 : 18,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: Center(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: const Color(0xD91A1316),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: BangumiTheme.stageAccentPink
-                                .withValues(alpha: 0.72),
-                            width: 1.1,
+          if (_holdForwardActive)
+            Positioned(
+              top: isFullscreen && _controlsVisible ? 72 : 18,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: Center(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xD91A1316),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: BangumiTheme.stageAccentPink.withValues(
+                            alpha: 0.72,
                           ),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x45000000),
-                              blurRadius: 12,
-                              offset: Offset(0, 4),
+                          width: 1.1,
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x45000000),
+                            blurRadius: 12,
+                            offset: Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.fast_forward_rounded,
+                              size: 17,
+                              color: BangumiTheme.stageAccentPink,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '${viewState.holdSpeedRate}x 临时快进中',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
                             ),
                           ],
                         ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.fast_forward_rounded,
-                                size: 17,
-                                color: BangumiTheme.stageAccentPink,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                '${viewState.holdSpeedRate}x 临时快进中',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-
-            PlayerControlsOverlay(
-              visible: _controlsVisible && !viewState.isPreparing,
-              showTopBar: isFullscreen,
-              episodeLabelOverride: currentEpisodeLabel,
-              episodeTitle: currentEpisodeTitle,
-              onUserInteraction: _showControlsTemporarily,
-              onOpenDanmakuSearch: _openDanmakuSearch,
-              onCaptureScreenshot: _captureScreenshot,
-              onOpenScreenshotDirectory: _openScreenshotDirectory,
-              onPopoverClosed: _onOverlayPopoverClosed,
-              onBack: _handleBack,
             ),
 
-            if (viewState.showUpNextPrompt &&
-                viewState.hasNextEpisode &&
-                !viewState.isPreparing)
-              Positioned(
-                right: 18,
-                bottom: _controlsVisible ? 104 : 24,
-                child: _UpNextPromptCard(
-                  nextEpisodeLabel:
-                      viewState.nextEpisodeLabel ?? viewState.nextEpisode!.fileName,
-                  nextFileName: viewState.nextEpisode!.fileName,
-                  remainingSeconds: viewState.upNextRemainingSeconds,
-                  autoPlayEnabled: viewState.autoPlayNextEpisode,
-                  onPlayNow: () =>
-                      unawaited(controller.playNextEpisode(isAutoNext: false)),
-                  onDismiss: controller.cancelAutoNextForCurrentEpisode,
-                ),
+          PlayerControlsOverlay(
+            visible: _controlsVisible && !viewState.isPreparing,
+            showTopBar: isFullscreen,
+            episodeLabelOverride: currentEpisodeLabel,
+            episodeTitle: currentEpisodeTitle,
+            onUserInteraction: _showControlsTemporarily,
+            onOpenDanmakuSearch: _openDanmakuSearch,
+            onCaptureScreenshot: _captureScreenshot,
+            onOpenScreenshotDirectory: _openScreenshotDirectory,
+            onPopoverClosed: _onOverlayPopoverClosed,
+            onBack: _handleBack,
+          ),
+
+          if (viewState.showUpNextPrompt &&
+              viewState.hasNextEpisode &&
+              !viewState.isPreparing)
+            Positioned(
+              right: 18,
+              bottom: _controlsVisible ? 104 : 24,
+              child: _UpNextPromptCard(
+                nextEpisodeLabel:
+                    viewState.nextEpisodeLabel ??
+                    viewState.nextEpisode!.fileName,
+                nextFileName: viewState.nextEpisode!.fileName,
+                remainingSeconds: viewState.upNextRemainingSeconds,
+                autoPlayEnabled: viewState.autoPlayNextEpisode,
+                onPlayNow: () =>
+                    unawaited(controller.playNextEpisode(isAutoNext: false)),
+                onDismiss: controller.cancelAutoNextForCurrentEpisode,
               ),
+            ),
         ],
       ),
     );
@@ -985,14 +970,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       },
     );
 
-    ref.listen<String?>(
-      playerControllerProvider.select((s) => s.filePath),
-      (prev, next) {
-        if (prev != next && (_holdForwardKeyDown || _holdForwardActive)) {
-          _endHoldForward();
-        }
-      },
-    );
+    ref.listen<String?>(playerControllerProvider.select((s) => s.filePath), (
+      prev,
+      next,
+    ) {
+      if (prev != next && (_holdForwardKeyDown || _holdForwardActive)) {
+        _endHoldForward();
+      }
+    });
 
     final viewState = ref.watch(playerControllerProvider);
     final danmakuState = ref.watch(danmakuControllerProvider);
@@ -1001,18 +986,21 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final windowSize = MediaQuery.sizeOf(context);
     final canDockSideWorkbench = windowSize.width >= 860 && !isFullscreen;
 
-    final effectiveSubjectId = viewState.bgmSubjectId ??
+    final effectiveSubjectId =
+        viewState.bgmSubjectId ??
         viewState.playlist.map((f) => f.bgmSubjectId).nonNulls.firstOrNull;
     final bgmEpisodes = (effectiveSubjectId != null && effectiveSubjectId > 0)
         ? (ref
-                .watch(playerPlaylistEpisodesProvider(effectiveSubjectId))
-                .asData
-                ?.value ??
-            const <BangumiEpisode>[])
+                  .watch(playerPlaylistEpisodesProvider(effectiveSubjectId))
+                  .asData
+                  ?.value ??
+              const <BangumiEpisode>[])
         : const <BangumiEpisode>[];
     final currentEpisode = _matchCurrentEpisode(viewState, bgmEpisodes);
-    final currentEpisodeLabel =
-        _formatCurrentEpisodeLabel(viewState, currentEpisode);
+    final currentEpisodeLabel = _formatCurrentEpisodeLabel(
+      viewState,
+      currentEpisode,
+    );
     final currentEpisodeTitle = currentEpisode?.bilingualTitle ?? '';
 
     final mainTitle = [
@@ -1058,48 +1046,56 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       bindings: <ShortcutActivator, VoidCallback>{
         shortcuts.bindingOf(AppShortcutAction.togglePlayPause).toActivator():
             () => guardTextInput(AppShortcutAction.togglePlayPause, () {
-                  _showControlsTemporarily();
-                  controller.togglePlayOrPause();
-                }),
-        shortcuts.bindingOf(AppShortcutAction.seekBackward).toActivator():
-            () => guardTextInput(AppShortcutAction.seekBackward, () {
-                  _showControlsTemporarily();
-                  controller.seekSmallBackward();
-                }),
+              _showControlsTemporarily();
+              controller.togglePlayOrPause();
+            }),
+        shortcuts.bindingOf(AppShortcutAction.seekBackward).toActivator(): () =>
+            guardTextInput(AppShortcutAction.seekBackward, () {
+              _showControlsTemporarily();
+              controller.seekSmallBackward();
+            }),
         shortcuts.bindingOf(AppShortcutAction.seekLargeBackward).toActivator():
             () => guardTextInput(AppShortcutAction.seekLargeBackward, () {
-                  _showControlsTemporarily();
-                  controller.seekLargeBackward();
-                }),
+              _showControlsTemporarily();
+              controller.seekLargeBackward();
+            }),
         shortcuts.bindingOf(AppShortcutAction.seekLargeForward).toActivator():
             () => guardTextInput(AppShortcutAction.seekLargeForward, () {
-                  _showControlsTemporarily();
-                  controller.seekLargeForward();
-                }),
-        shortcuts.bindingOf(AppShortcutAction.volumeUp).toActivator():
-            () => guardTextInput(AppShortcutAction.volumeUp, () {
-                  _showControlsTemporarily();
-                  controller.adjustVolume(5);
-                }),
-        shortcuts.bindingOf(AppShortcutAction.volumeDown).toActivator():
-            () => guardTextInput(AppShortcutAction.volumeDown, () {
-                  _showControlsTemporarily();
-                  controller.adjustVolume(-5);
-                }),
-        shortcuts.bindingOf(AppShortcutAction.exitFullscreen).toActivator():
-            () {
               _showControlsTemporarily();
-              controller.exitFullscreen();
-            },
+              controller.seekLargeForward();
+            }),
+        shortcuts.bindingOf(AppShortcutAction.volumeUp).toActivator(): () =>
+            guardTextInput(AppShortcutAction.volumeUp, () {
+              _showControlsTemporarily();
+              controller.adjustVolume(5);
+            }),
+        shortcuts.bindingOf(AppShortcutAction.volumeDown).toActivator(): () =>
+            guardTextInput(AppShortcutAction.volumeDown, () {
+              _showControlsTemporarily();
+              controller.adjustVolume(-5);
+            }),
+        shortcuts
+            .bindingOf(AppShortcutAction.exitFullscreen)
+            .toActivator(): () {
+          // 全屏时退出全屏；非全屏时与左上角「返回」按钮一致（编辑弹幕/搜索输入框时仅失焦）
+          if (viewState.isFullscreen) {
+            _showControlsTemporarily();
+            controller.exitFullscreen();
+          } else if (_isEditingTextInput) {
+            FocusManager.instance.primaryFocus?.unfocus();
+          } else {
+            _handleBack();
+          }
+        },
         shortcuts.bindingOf(AppShortcutAction.toggleFullscreen).toActivator():
             () => guardTextInput(AppShortcutAction.toggleFullscreen, () {
-                  _showControlsTemporarily();
-                  controller.toggleFullscreen();
-                }),
+              _showControlsTemporarily();
+              controller.toggleFullscreen();
+            }),
         shortcuts.bindingOf(AppShortcutAction.screenshotClean).toActivator():
             () => guardTextInput(AppShortcutAction.screenshotClean, () {
-                  unawaited(_captureScreenshot(VideoScreenshotMode.cleanVideo));
-                }),
+              unawaited(_captureScreenshot(VideoScreenshotMode.cleanVideo));
+            }),
         shortcuts
             .bindingOf(AppShortcutAction.screenshotWithDanmaku)
             .toActivator(): () =>
@@ -1112,8 +1108,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         autofocus: true,
         onKeyEvent: _handleStageKeyEvent,
         child: Scaffold(
-          backgroundColor:
-              isFullscreen ? Colors.black : Theme.of(context).scaffoldBackgroundColor,
+          backgroundColor: isFullscreen
+              ? Colors.black
+              : Theme.of(context).scaffoldBackgroundColor,
           body: DropTarget(
             acceptedKinds: const {DropItemKind.file},
             onEnter: (_) => setState(() => _isDragging = true),
@@ -1168,9 +1165,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontSize: 12,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
                                       ),
                                     ),
                                   ],
@@ -1198,9 +1195,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                       ),
                                       const SizedBox(width: 8),
                                       Text(
-                                        _showSideWorkbench
-                                            ? '收起侧栏'
-                                            : '弹幕与选集',
+                                        _showSideWorkbench ? '收起侧栏' : '弹幕与选集',
                                       ),
                                     ],
                                   ),
@@ -1255,8 +1250,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                     duration: const Duration(milliseconds: 280),
                                     curve: Curves.easeInOutCubic,
                                     alignment: Alignment.centerLeft,
-                                    widthFactor:
-                                        _showSideWorkbench ? 1.0 : 0.0,
+                                    widthFactor: _showSideWorkbench ? 1.0 : 0.0,
                                     child: IgnorePointer(
                                       ignoring: !_showSideWorkbench,
                                       child: ExcludeFocus(
@@ -1267,8 +1261,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                             milliseconds: 210,
                                           ),
                                           curve: Curves.easeOut,
-                                          opacity:
-                                              _showSideWorkbench ? 1.0 : 0.0,
+                                          opacity: _showSideWorkbench
+                                              ? 1.0
+                                              : 0.0,
                                           child: AnimatedSlide(
                                             duration: const Duration(
                                               milliseconds: 280,
@@ -1473,8 +1468,8 @@ class _PrepStepRow extends StatelessWidget {
               color: done
                   ? Colors.white
                   : active
-                      ? Colors.white70
-                      : Colors.white38,
+                  ? Colors.white70
+                  : Colors.white38,
             ),
           ),
         ),
@@ -1562,7 +1557,10 @@ class _PlayerSideWorkbench extends ConsumerWidget {
               onSelectionChanged: (s) => onTabChanged(s.first),
             ),
           ),
-          Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+          Divider(
+            height: 1,
+            color: colors.outlineVariant.withValues(alpha: 0.5),
+          ),
           Expanded(
             // 使用固定层级 Stack + Offstage 保持滚动位置并消除 AnimatedSwitcher 语义节点重挂载
             child: Stack(
@@ -1627,8 +1625,8 @@ class _DanmakuSourcesTab extends ConsumerWidget {
     final offsetText = offset.abs() < 0.05
         ? '0.0s'
         : offset > 0
-            ? '+${offset.toStringAsFixed(1)}s'
-            : '${offset.toStringAsFixed(1)}s';
+        ? '+${offset.toStringAsFixed(1)}s'
+        : '${offset.toStringAsFixed(1)}s';
 
     void shiftOffset(double delta) {
       final next = ((offset + delta) * 2).round() / 2.0;
@@ -1712,10 +1710,7 @@ class _DanmakuSourcesTab extends ConsumerWidget {
                   padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
                   child: Row(
                     children: [
-                      const Text(
-                        '时间偏移',
-                        style: TextStyle(fontSize: 12),
-                      ),
+                      const Text('时间偏移', style: TextStyle(fontSize: 12)),
                       const Spacer(),
                       _MiniStepButton(
                         label: '-0.5s',
@@ -1727,8 +1722,8 @@ class _DanmakuSourcesTab extends ConsumerWidget {
                           onTap: offset == 0
                               ? null
                               : () => notifier.updateConfig(
-                                    cfg.copyWith(timeOffsetSeconds: 0.0),
-                                  ),
+                                  cfg.copyWith(timeOffsetSeconds: 0.0),
+                                ),
                           child: Text(
                             offsetText,
                             style: TextStyle(
@@ -1763,135 +1758,130 @@ class _DanmakuSourcesTab extends ConsumerWidget {
           child: state.isLoading && state.tracks.isEmpty
               ? const Center(child: CircularProgressIndicator())
               : state.tracks.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Text(
-                          state.errorMessage ??
-                              '暂无已加载的弹幕源\n可点击上方「搜索添加源」或将本地 .xml 弹幕拖入窗口',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            height: 1.5,
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(
+                      state.errorMessage ??
+                          '暂无已加载的弹幕源\n可点击上方「搜索添加源」或将本地 .xml 弹幕拖入窗口',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.5,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+                  itemCount: state.tracks.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) {
+                    final track = state.tracks[index];
+                    final badgeColor = Color(track.signatureColorValue);
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: track.enabled
+                            ? BangumiTheme.cardBg
+                            : BangumiTheme.mutedCardBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: track.enabled
+                              ? badgeColor.withValues(alpha: 0.6)
+                              : BangumiTheme.divider,
+                          width: 1.2,
                         ),
                       ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
-                      itemCount: state.tracks.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final track = state.tracks[index];
-                        final badgeColor = Color(track.signatureColorValue);
-                        return DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: track.enabled
-                                ? BangumiTheme.cardBg
-                                : BangumiTheme.mutedCardBg,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: track.enabled
-                                  ? badgeColor.withValues(alpha: 0.6)
-                                  : BangumiTheme.divider,
-                              width: 1.2,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+                        child: Row(
+                          children: [
+                            Checkbox(
+                              visualDensity: VisualDensity.compact,
+                              value: track.enabled,
+                              onChanged: (v) => notifier.toggleTrackEnabled(
+                                track.id,
+                                v ?? true,
+                              ),
                             ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
-                            child: Row(
-                              children: [
-                                Checkbox(
-                                  visualDensity: VisualDensity.compact,
-                                  value: track.enabled,
-                                  onChanged: (v) =>
-                                      notifier.toggleTrackEnabled(
-                                    track.id,
-                                    v ?? true,
-                                  ),
-                                ),
-                                Container(
-                                  width: 10,
-                                  height: 10,
-                                  decoration: BoxDecoration(
-                                    color: badgeColor,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: badgeColor,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
                                     children: [
-                                      Row(
-                                        children: [
-                                          Text(
-                                            track.platformLabel,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              color: BangumiTheme.sakuraSoft,
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                            ),
-                                            child: Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 7,
-                                                vertical: 1.5,
-                                              ),
-                                              child: Text(
-                                                '${track.comments.length} 条',
-                                                style: const TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: BangumiTheme
-                                                      .onSakuraDark,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 2),
                                       Text(
-                                        track.episodeTitle.isNotEmpty
-                                            ? track.episodeTitle
-                                            : track.animeTitle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
+                                        track.platformLabel,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: BangumiTheme.sakuraSoft,
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 1.5,
+                                          ),
+                                          child: Text(
+                                            '${track.comments.length} 条',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: BangumiTheme.onSakuraDark,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                ),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  iconSize: 18,
-                                  tooltip: '移除该弹幕源',
-                                  onPressed: () =>
-                                      notifier.removeTrack(track.id),
-                                  icon: const Icon(Icons.close_rounded),
-                                ),
-                              ],
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    track.episodeTitle.isNotEmpty
+                                        ? track.episodeTitle
+                                        : track.animeTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              iconSize: 18,
+                              tooltip: '移除该弹幕源',
+                              onPressed: () => notifier.removeTrack(track.id),
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
         ),
       ],
     );
@@ -1969,7 +1959,10 @@ class _PlaylistEpisodesTabState extends ConsumerState<_PlaylistEpisodesTab> {
       }
     }
     final sort = item.episodeSort;
-    if (sort != null && sort.isFinite && sort >= 0) {
+    if (sort != null &&
+        sort.isFinite &&
+        sort >= 0 &&
+        LocalEpisodeCounts.effectiveEpisodeType(item) == 0) {
       for (final ep in episodes) {
         if (ep.type == 0 && (ep.sort - sort).abs() < 1e-4) {
           return ep;
@@ -1999,16 +1992,16 @@ class _PlaylistEpisodesTabState extends ConsumerState<_PlaylistEpisodesTab> {
       );
     }
 
-    final effectiveSubjectId = widget.bgmSubjectId ??
+    final effectiveSubjectId =
+        widget.bgmSubjectId ??
         playlist.map((f) => f.bgmSubjectId).nonNulls.firstOrNull;
-    final episodes = (_hasActivated &&
-            effectiveSubjectId != null &&
-            effectiveSubjectId > 0)
+    final episodes =
+        (_hasActivated && effectiveSubjectId != null && effectiveSubjectId > 0)
         ? (ref
-                .watch(playerPlaylistEpisodesProvider(effectiveSubjectId))
-                .asData
-                ?.value ??
-            const <BangumiEpisode>[])
+                  .watch(playerPlaylistEpisodesProvider(effectiveSubjectId))
+                  .asData
+                  ?.value ??
+              const <BangumiEpisode>[])
         : const <BangumiEpisode>[];
 
     final controller = ref.read(playerControllerProvider.notifier);
@@ -2022,25 +2015,25 @@ class _PlaylistEpisodesTabState extends ConsumerState<_PlaylistEpisodesTab> {
         final matchedEp = _matchEpisode(item, episodes);
         final epTitle = matchedEp?.displayTitle ?? '';
         final epOriginalTitle = matchedEp?.secondaryOriginalTitle;
-        final epNum = item.episodeSort;
         final String epLabel;
         if (matchedEp != null && matchedEp.type == 1) {
           final s = matchedEp.sort;
-          epLabel =
-              'SP ${s.truncateToDouble() == s ? s.toInt() : s}';
-        } else if (epNum != null && epNum.isFinite && epNum > 0) {
-          epLabel =
-              '第 ${epNum.truncateToDouble() == epNum ? epNum.toInt().toString().padLeft(2, '0') : epNum} 话';
+          epLabel = 'SP ${s.truncateToDouble() == s ? s.toInt() : s}';
         } else {
-          epLabel = item.fileName;
+          epLabel = LocalEpisodeCounts.formatShortEpisodeLabel(
+                item,
+                padMain: true,
+                padSp: false,
+              ) ??
+              item.fileName;
         }
 
         final progress = LocalMediaProgress.of(item);
         final progressTag = progress.isCompleted
             ? '已看完'
             : (progress.isInProgress && progress.percent != null
-                ? '已看 ${progress.percent}%'
-                : null);
+                  ? '已看 ${progress.percent}%'
+                  : null);
 
         final tooltipLines = <String>[
           if (epTitle.isNotEmpty) '$epLabel · $epTitle' else epLabel,
@@ -2061,7 +2054,9 @@ class _PlaylistEpisodesTabState extends ConsumerState<_PlaylistEpisodesTab> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
               side: BorderSide(
-                color: active ? BangumiTheme.sakuraBorder : BangumiTheme.divider,
+                color: active
+                    ? BangumiTheme.sakuraBorder
+                    : BangumiTheme.divider,
               ),
             ),
             child: RowProgressFillBackdrop(
@@ -2082,14 +2077,14 @@ class _PlaylistEpisodesTabState extends ConsumerState<_PlaylistEpisodesTab> {
                         active
                             ? Icons.equalizer_rounded
                             : (progress.isCompleted || item.bgmSynced
-                                ? Icons.check_circle_outline_rounded
-                                : Icons.play_circle_outline_rounded),
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.play_circle_outline_rounded),
                         size: 18,
                         color: active
                             ? BangumiTheme.primaryPink
                             : (progress.isCompleted
-                                ? const Color(0xFF2B8A57)
-                                : const Color(0xFF8C6D73)),
+                                  ? const Color(0xFF2B8A57)
+                                  : const Color(0xFF8C6D73)),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -2105,10 +2100,12 @@ class _PlaylistEpisodesTabState extends ConsumerState<_PlaylistEpisodesTab> {
                               style: TextStyle(
                                 fontSize: 13.5,
                                 height: 1.3,
-                                fontWeight:
-                                    active ? FontWeight.w700 : FontWeight.w600,
-                                color:
-                                    active ? BangumiTheme.onSakuraDark : null,
+                                fontWeight: active
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                                color: active
+                                    ? BangumiTheme.onSakuraDark
+                                    : null,
                               ),
                             ),
                             if (epOriginalTitle != null) ...[
@@ -2552,8 +2549,8 @@ class _UpNextPromptCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final subtitle = autoPlayEnabled
         ? (remainingSeconds != null
-            ? '剩余 ${remainingSeconds}s 后自动连播'
-            : '播完后自动连播下一集')
+              ? '剩余 ${remainingSeconds}s 后自动连播'
+              : '播完后自动连播下一集')
         : '点击立即切换至下一集';
 
     return ConstrainedBox(
@@ -2654,10 +2651,7 @@ class _UpNextPromptCard extends StatelessWidget {
                         ),
                         minimumSize: Size.zero,
                       ),
-                      child: const Text(
-                        '暂不切换',
-                        style: TextStyle(fontSize: 12),
-                      ),
+                      child: const Text('暂不切换', style: TextStyle(fontSize: 12)),
                     ),
                     const SizedBox(width: 6),
                     FilledButton.icon(
@@ -2725,8 +2719,9 @@ class _MiniBottomProgressBar extends StatelessWidget {
                     heightFactor: 1.0,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: BangumiTheme.stageAccentPink
-                            .withValues(alpha: 0.92),
+                        color: BangumiTheme.stageAccentPink.withValues(
+                          alpha: 0.92,
+                        ),
                         borderRadius: const BorderRadius.horizontal(
                           right: Radius.circular(2),
                         ),

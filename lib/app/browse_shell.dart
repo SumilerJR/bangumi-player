@@ -68,6 +68,23 @@ class BrowseShell extends ConsumerStatefulWidget {
 }
 
 class _BrowseShellState extends ConsumerState<BrowseShell> {
+  /// 查找内容区的栏目导航器（ShellRoute 嵌套 Navigator，详情页等二级页面均压在其栈上）。
+  /// 仅在点击 / 按键回调中调用，不在 build 期间遍历元素树。
+  NavigatorState? _shellNavigator() {
+    NavigatorState? found;
+    void visit(Element element) {
+      if (found != null) return;
+      if (element is StatefulElement && element.state is NavigatorState) {
+        found = element.state as NavigatorState;
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    if (mounted) context.visitChildElements(visit);
+    return found;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -105,7 +122,8 @@ class _BrowseShellState extends ConsumerState<BrowseShell> {
   Widget build(BuildContext context) {
     final location = widget.location;
     final index = BrowseShell.tabIndexOf(location);
-    final isPlayerFullscreen = location == '/player' &&
+    final isPlayerFullscreen =
+        location == '/player' &&
         ref.watch(playerControllerProvider.select((s) => s.isFullscreen));
     final hasActionableUpdate = ref.watch(
       appUpdateControllerProvider.select((s) => s.hasActionableUpdate),
@@ -131,7 +149,8 @@ class _BrowseShellState extends ConsumerState<BrowseShell> {
     );
 
     final wide = BrowseShell.isWideLayout(MediaQuery.sizeOf(context));
-    final useMacImmersive = !isPlayerFullscreen &&
+    final useMacImmersive =
+        !isPlayerFullscreen &&
         (widget.immersiveMacTitleBar ??
             (!kIsWeb &&
                 Platform.isMacOS &&
@@ -139,7 +158,11 @@ class _BrowseShellState extends ConsumerState<BrowseShell> {
 
     Future<void> navigate(int target) async {
       final path = BrowseShell._items[target].$1;
-      if (path == location) return;
+      if (path == location) {
+        // 再次点击当前栏目：逐层关闭该栏目内打开的详情等二级页面，回到栏目首页。
+        _shellNavigator()?.popUntil((route) => route.settings is Page);
+        return;
+      }
       // 切换顶层栏目时立即清理上一页残留的顶部 Toast / 底部提示条，避免跨页滞留。
       BangumiToast.dismiss();
       ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
@@ -158,17 +181,42 @@ class _BrowseShellState extends ConsumerState<BrowseShell> {
     }
 
     final searchShortcut = ref.watch(
-      appShortcutsProvider
-          .select((c) => c.bindingOf(AppShortcutAction.openGlobalSearch)),
+      appShortcutsProvider.select(
+        (c) => c.bindingOf(AppShortcutAction.openGlobalSearch),
+      ),
     );
     final isDefaultSearchShortcut = !ref.watch(
-      appShortcutsProvider
-          .select((c) => c.isModified(AppShortcutAction.openGlobalSearch)),
+      appShortcutsProvider.select(
+        (c) => c.isModified(AppShortcutAction.openGlobalSearch),
+      ),
     );
 
     void openSearch() {
       if (!isPlayerFullscreen) {
         navigate(BrowseShell.tabIndexOf('/search'));
+      }
+    }
+
+    final escBinding = ref.watch(
+      appShortcutsProvider.select(
+        (c) => c.bindingOf(AppShortcutAction.exitFullscreen),
+      ),
+    );
+
+    // Esc 与左上角「返回」按钮一致：正在编辑文本时先失焦，否则关闭当前栏目内的二级页面；
+    // 播放页自身会优先处理 Esc（全屏退出全屏 / 非全屏返回），弹窗与菜单仍由其自身关闭。
+    void handleEscBack() {
+      final focusContext = FocusManager.instance.primaryFocus?.context;
+      if (focusContext != null &&
+          (focusContext.widget is EditableText ||
+              focusContext.findAncestorWidgetOfExactType<EditableText>() !=
+                  null)) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        return;
+      }
+      final navigator = _shellNavigator();
+      if (navigator != null && navigator.canPop()) {
+        navigator.maybePop();
       }
     }
 
@@ -178,128 +226,129 @@ class _BrowseShellState extends ConsumerState<BrowseShell> {
         if (isDefaultSearchShortcut && !searchShortcut.control)
           const SingleActivator(LogicalKeyboardKey.keyK, control: true):
               openSearch,
+        escBinding.toActivator(): handleEscBack,
       },
       child: Theme(
-      data: BrowseShell._theme,
-      child: Scaffold(
-        body: Row(
-          children: [
-            if (wide && !isPlayerFullscreen)
-              DecoratedBox(
-                decoration: const BoxDecoration(
-                  color: BangumiTheme.railBg,
-                  border: Border(
-                    right: BorderSide(color: BangumiTheme.divider),
+        data: BrowseShell._theme,
+        child: Scaffold(
+          body: Row(
+            children: [
+              if (wide && !isPlayerFullscreen)
+                DecoratedBox(
+                  decoration: const BoxDecoration(
+                    color: BangumiTheme.railBg,
+                    border: Border(
+                      right: BorderSide(color: BangumiTheme.divider),
+                    ),
                   ),
-                ),
-                child: NavigationRail(
-                  backgroundColor: Colors.transparent,
-                  minWidth: 88,
-                  labelType: NavigationRailLabelType.all,
-                  selectedIndex: index,
-                  onDestinationSelected: navigate,
-                  leading: DragToMoveArea(
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        top: useMacImmersive ? 42 : 16,
-                        bottom: useMacImmersive ? 20 : 26,
-                      ),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x28D85C72),
-                              blurRadius: 10,
-                              offset: Offset(0, 3),
-                            ),
-                          ],
+                  child: NavigationRail(
+                    backgroundColor: Colors.transparent,
+                    minWidth: 88,
+                    labelType: NavigationRailLabelType.all,
+                    selectedIndex: index,
+                    onDestinationSelected: navigate,
+                    leading: DragToMoveArea(
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          top: useMacImmersive ? 42 : 16,
+                          bottom: useMacImmersive ? 20 : 26,
                         ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.asset(
-                            'assets/images/app_logo.png',
-                            width: 44,
-                            height: 44,
-                            fit: BoxFit.cover,
-                            filterQuality: FilterQuality.medium,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x28D85C72),
+                                blurRadius: 10,
+                                offset: Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Image.asset(
+                              'assets/images/app_logo.png',
+                              width: 44,
+                              height: 44,
+                              fit: BoxFit.cover,
+                              filterQuality: FilterQuality.medium,
+                            ),
                           ),
                         ),
                       ),
                     ),
+                    destinations: [
+                      for (final item in BrowseShell._items)
+                        NavigationRailDestination(
+                          icon: _buildNavIcon(
+                            item.$3,
+                            showUpdateDot:
+                                item.$1 == '/settings' && hasActionableUpdate,
+                          ),
+                          selectedIcon: _buildNavIcon(
+                            item.$4,
+                            showUpdateDot:
+                                item.$1 == '/settings' && hasActionableUpdate,
+                          ),
+                          label: Text(item.$2),
+                        ),
+                    ],
                   ),
-                  destinations: [
-                    for (final item in BrowseShell._items)
-                      NavigationRailDestination(
-                        icon: _buildNavIcon(
-                          item.$3,
-                          showUpdateDot:
-                              item.$1 == '/settings' && hasActionableUpdate,
-                        ),
-                        selectedIcon: _buildNavIcon(
-                          item.$4,
-                          showUpdateDot:
-                              item.$1 == '/settings' && hasActionableUpdate,
-                        ),
-                        label: Text(item.$2),
-                      ),
-                  ],
                 ),
-              ),
-            Expanded(
-              child: useMacImmersive
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SizedBox(
-                          height: wide ? 12 : 28,
-                          child: DragToMoveArea(
-                            child: const ColoredBox(
-                              color: BangumiTheme.canvasBg,
-                              child: SizedBox.expand(),
+              Expanded(
+                child: useMacImmersive
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(
+                            height: wide ? 12 : 28,
+                            child: DragToMoveArea(
+                              child: const ColoredBox(
+                                color: BangumiTheme.canvasBg,
+                                child: SizedBox.expand(),
+                              ),
                             ),
                           ),
+                          Expanded(child: widget.child),
+                        ],
+                      )
+                    : widget.child,
+              ),
+            ],
+          ),
+          bottomNavigationBar: (wide || isPlayerFullscreen)
+              ? null
+              : DecoratedBox(
+                  decoration: const BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: BangumiTheme.divider),
+                    ),
+                  ),
+                  child: NavigationBar(
+                    backgroundColor: BangumiTheme.railBg,
+                    height: 68,
+                    selectedIndex: index,
+                    onDestinationSelected: navigate,
+                    destinations: [
+                      for (final item in BrowseShell._items)
+                        NavigationDestination(
+                          icon: _buildNavIcon(
+                            item.$3,
+                            showUpdateDot:
+                                item.$1 == '/settings' && hasActionableUpdate,
+                          ),
+                          selectedIcon: _buildNavIcon(
+                            item.$4,
+                            showUpdateDot:
+                                item.$1 == '/settings' && hasActionableUpdate,
+                          ),
+                          label: item.$2,
                         ),
-                        Expanded(child: widget.child),
-                      ],
-                    )
-                  : widget.child,
-            ),
-          ],
-        ),
-        bottomNavigationBar: (wide || isPlayerFullscreen)
-            ? null
-            : DecoratedBox(
-                decoration: const BoxDecoration(
-                  border: Border(
-                    top: BorderSide(color: BangumiTheme.divider),
+                    ],
                   ),
                 ),
-                child: NavigationBar(
-                  backgroundColor: BangumiTheme.railBg,
-                  height: 68,
-                  selectedIndex: index,
-                  onDestinationSelected: navigate,
-                  destinations: [
-                    for (final item in BrowseShell._items)
-                      NavigationDestination(
-                        icon: _buildNavIcon(
-                          item.$3,
-                          showUpdateDot:
-                              item.$1 == '/settings' && hasActionableUpdate,
-                        ),
-                        selectedIcon: _buildNavIcon(
-                          item.$4,
-                          showUpdateDot:
-                              item.$1 == '/settings' && hasActionableUpdate,
-                        ),
-                        label: item.$2,
-                      ),
-                  ],
-                ),
-              ),
+        ),
       ),
-    ),
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'package:bangumi_player/app/browse_shell.dart';
 import 'package:bangumi_player/app/vertical_tab_transition.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -277,9 +278,7 @@ void main() {
       expect(observer.activeTabIndex, 1);
     });
 
-    testWidgets('从详情页（MaterialPageRoute）推入保留横向动效，再点左侧栏目自动上下衔接', (
-      tester,
-    ) async {
+    testWidgets('从详情页（MaterialPageRoute）推入保留横向动效，再点左侧栏目自动上下衔接', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(1280, 760);
       addTearDown(tester.view.resetPhysicalSize);
@@ -304,10 +303,13 @@ void main() {
       );
 
       // 在追番页内推入番剧详情页（MaterialPageRoute），保持 macOS 原生横向进入
-      final homeContext = tester.element(find.byKey(const ValueKey('page_home')));
+      final homeContext = tester.element(
+        find.byKey(const ValueKey('page_home')),
+      );
       Navigator.of(homeContext, rootNavigator: false).push(
         MaterialPageRoute<void>(
-          builder: (_) => const _MarkerPage('番剧详情页', key: ValueKey('page_detail')),
+          builder: (_) =>
+              const _MarkerPage('番剧详情页', key: ValueKey('page_detail')),
         ),
       );
       await tester.pump();
@@ -385,9 +387,7 @@ void main() {
       expect(observer.activeTabIndex, BrowseShell.tabIndexOf('/library'));
     });
 
-    testWidgets('窄屏底部横向 NavigationBar 时自动切换为左右滑动，且尊重系统减弱动效设置', (
-      tester,
-    ) async {
+    testWidgets('窄屏底部横向 NavigationBar 时自动切换为左右滑动，且尊重系统减弱动效设置', (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(640, 720);
       addTearDown(tester.view.resetPhysicalSize);
@@ -452,6 +452,61 @@ void main() {
         staticRest,
       );
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('Esc 关闭栏目内的详情页；再次点击当前栏目回到栏目首页', (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1280, 760);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final observer = VerticalTabTransitionObserver();
+      final router = _buildTestRouter(
+        observer: observer,
+        initialLocation: '/library',
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp.router(
+            theme: ThemeData(platform: TargetPlatform.macOS),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      void pushDetail(String label) {
+        final ctx = tester.element(find.byKey(const ValueKey('page_library')));
+        Navigator.of(
+          ctx,
+        ).push(MaterialPageRoute<void>(builder: (_) => _MarkerPage(label)));
+      }
+
+      // Esc 等同返回按钮：关闭详情页
+      pushDetail('番剧详情页');
+      await tester.pumpAndSettle();
+      expect(find.text('番剧详情页'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('番剧详情页'), findsNothing);
+      expect(find.text('本地页面'), findsOneWidget);
+
+      // 叠两层二级页后再次点击「本地」：一次性回到栏目首页
+      pushDetail('番剧详情页');
+      await tester.pumpAndSettle();
+      final detailCtx = tester.element(find.text('番剧详情页'));
+      Navigator.of(detailCtx).push(
+        MaterialPageRoute<void>(builder: (_) => const _MarkerPage('三级页面')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('本地'));
+      await tester.pumpAndSettle();
+      expect(find.text('三级页面'), findsNothing);
+      expect(find.text('番剧详情页'), findsNothing);
+      expect(find.text('本地页面'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

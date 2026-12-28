@@ -84,9 +84,9 @@ enum AppShortcutAction {
   ),
   exitFullscreen(
     id: 'exit_fullscreen',
-    group: AppShortcutGroup.playback,
-    label: '退出全屏',
-    description: '退出当前播放器全屏模式',
+    group: AppShortcutGroup.global,
+    label: '返回 / 退出全屏',
+    description: '与左上角「返回」按钮一致：关闭详情等二级页面、从播放页返回；播放全屏时优先退出全屏',
   );
 
   const AppShortcutAction({
@@ -149,12 +149,12 @@ class ShortcutBinding {
   bool get hasAnyModifier => control || shift || alt || meta;
 
   SingleActivator toActivator() => SingleActivator(
-        trigger,
-        control: control,
-        shift: shift,
-        alt: alt,
-        meta: meta,
-      );
+    trigger,
+    control: control,
+    shift: shift,
+    alt: alt,
+    meta: meta,
+  );
 
   /// 过滤单纯按下的修饰键（需搭配实际触发键才构成有效快捷键）。
   static bool isModifierKey(LogicalKeyboardKey key) {
@@ -243,12 +243,12 @@ class ShortcutBinding {
   }
 
   Map<String, Object?> toJson() => {
-        'keyId': keyId,
-        'control': control,
-        'shift': shift,
-        'alt': alt,
-        'meta': meta,
-      };
+    'keyId': keyId,
+    'control': control,
+    'shift': shift,
+    'alt': alt,
+    'meta': meta,
+  };
 
   static ShortcutBinding? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -281,7 +281,9 @@ class ShortcutBinding {
 class AppShortcutsConfig {
   AppShortcutsConfig({
     required Map<AppShortcutAction, ShortcutBinding> bindings,
-  }) : bindings = Map<AppShortcutAction, ShortcutBinding>.unmodifiable(bindings);
+  }) : bindings = Map<AppShortcutAction, ShortcutBinding>.unmodifiable(
+         bindings,
+       );
 
   factory AppShortcutsConfig.defaults({bool? isMacOSOverride}) {
     final isMac = isMacOSOverride ?? (!kIsWeb && Platform.isMacOS);
@@ -382,9 +384,8 @@ class AppShortcutsConfig {
   }
 
   Map<String, Object?> toJson() => {
-        for (final entry in bindings.entries)
-          entry.key.id: entry.value.toJson(),
-      };
+    for (final entry in bindings.entries) entry.key.id: entry.value.toJson(),
+  };
 
   factory AppShortcutsConfig.fromJson(
     Map<dynamic, dynamic> json, {
@@ -419,6 +420,6 @@ class AppShortcutsConfig {
 
   @override
   int get hashCode => Object.hashAllUnordered(
-        bindings.entries.map((e) => Object.hash(e.key, e.value)),
-      );
+    bindings.entries.map((e) => Object.hash(e.key, e.value)),
+  );
 }
