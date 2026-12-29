@@ -11,7 +11,6 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/network/dandan_auth_interceptor.dart';
 import '../../../core/player/mpv_player_engine.dart';
 import '../../../core/player/player_engine.dart';
-import '../../../core/player/vapoursynth_manager.dart';
 import '../../../core/player/video_screenshot_service.dart';
 import '../../../core/utils/external_url_launcher.dart';
 import '../../bangumi/data/bangumi_api_service.dart';
@@ -54,7 +53,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   final _appSecretController = TextEditingController();
   final _proxyUrlController = TextEditingController();
   final _bangumiPatController = TextEditingController();
-  final _vapourSynthPathController = TextEditingController();
   final _screenshotDirController = TextEditingController();
   final _screenshotTemplateController = TextEditingController(
     text: PlaybackPreferencesConfig.defaultScreenshotPathTemplate,
@@ -78,14 +76,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   BangumiApiMode _bangumiApiMode = BangumiApiMode.v0;
 
   ShaderPreset _shaderPreset = ShaderPreset.off;
-  InterpolationMode _interpolationMode = InterpolationMode.off;
   HardwareDecodeMode _hardwareDecodeMode = HardwareDecodeMode.autoSafe;
 
   bool _isTestingBangumi = false;
   String? _bangumiTestResult;
   bool _isTestingDandan = false;
   String? _dandanTestResult;
-  VapourSynthEnvironment? _vsEnv;
 
   @override
   void initState() {
@@ -95,21 +91,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       vsync: this,
       initialIndex: widget.initialTabIndex.clamp(0, _tabCount - 1),
     );
-    _probeVapourSynthEnv();
     Future.microtask(() {
       if (mounted) {
         ref.read(appUpdateControllerProvider.notifier).ensurePreferencesLoaded();
       }
     });
-  }
-
-  Future<void> _probeVapourSynthEnv() async {
-    try {
-      final env = await VapourSynthManager.detectEnvironment();
-      if (mounted) {
-        setState(() => _vsEnv = env);
-      }
-    } catch (_) {}
   }
 
   @override
@@ -160,7 +146,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     _appSecretController.dispose();
     _proxyUrlController.dispose();
     _bangumiPatController.dispose();
-    _vapourSynthPathController.dispose();
     _screenshotDirController.dispose();
     _screenshotTemplateController.dispose();
     _smallSeekController.dispose();
@@ -188,9 +173,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   void _syncEnhancementConfig(VideoEnhancementConfig config) {
     if (_enhancementInitialized) return;
     _shaderPreset = config.shaderPreset;
-    _interpolationMode = config.interpolationMode;
     _hardwareDecodeMode = config.hardwareDecodeMode;
-    _vapourSynthPathController.text = config.vapourSynthScriptPath;
     _enhancementInitialized = true;
   }
 
@@ -334,16 +317,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     if (resetToDefault) {
       setState(() {
         _shaderPreset = ShaderPreset.off;
-        _interpolationMode = InterpolationMode.off;
         _hardwareDecodeMode = HardwareDecodeMode.autoSafe;
-        _vapourSynthPathController.clear();
       });
     }
     final config = VideoEnhancementConfig(
       shaderPreset: _shaderPreset,
-      interpolationMode: _interpolationMode,
+      interpolationMode: InterpolationMode.off,
       hardwareDecodeMode: _hardwareDecodeMode,
-      vapourSynthScriptPath: _vapourSynthPathController.text.trim(),
+      vapourSynthScriptPath: '',
     );
     try {
       await ref.read(videoEnhancementConfigProvider.notifier).save(config);
@@ -353,7 +334,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       if (mounted) {
         _showToast(
           resetToDefault
-              ? '画质增强已恢复默认（超分与补帧均关闭）'
+              ? '画质增强已恢复默认（Anime4K 超分已关闭）'
               : '画质增强与解码配置已保存生效',
           type: BangumiToastType.success,
         );
@@ -789,8 +770,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     enhancementAsync.whenData(_syncEnhancementConfig);
     playbackPrefsAsync.whenData(_syncPlaybackPreferences);
     final detectedRefreshRate = MpvPlayerEngine.resolveDisplayRefreshRate();
-    final targetInterpFps =
-        MpvPlayerEngine.computeEffectiveInterpolationFps(detectedRefreshRate);
 
     final bangumiCard = Card(
       child: Padding(
@@ -1185,7 +1164,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          '画质增强与解码（Anime4K / 平滑补帧）',
+                          '画质增强与解码（Anime4K 超分）',
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
@@ -1203,9 +1182,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                             ),
                           ),
                           child: Text(
-                            (detectedRefreshRate - targetInterpFps).abs() >= 1.0
-                                ? '屏幕 ${detectedRefreshRate.toStringAsFixed(0)}Hz · 补帧 ${targetInterpFps.toStringAsFixed(0)}fps'
-                                : '当前屏幕 ${detectedRefreshRate.toStringAsFixed(0)}Hz',
+                            '当前屏幕 ${detectedRefreshRate.toStringAsFixed(0)}Hz',
                             style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
@@ -1270,84 +1247,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                       ),
                     ],
                   ),
-                  const Divider(height: 28),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '跨平台真运动补帧（VapourSynth MVTools / RIFE · 锁死音频主时钟）',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              _interpolationMode.subtitle,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            if (_vsEnv != null) ...[
-                              const SizedBox(height: 6),
-                              Text(
-                                _vsEnv!.hasMvtools
-                                    ? '本机补帧运行时：MVTools 动漫光流已就绪${_vsEnv!.hasRife ? ' · RIFE Vulkan 已就绪' : ''}'
-                                    : '本机补帧运行时未就绪：${_vsEnv!.setupHint}',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: _vsEnv!.hasMvtools
-                                      ? BangumiTheme.successText
-                                      : Colors.orange.shade800,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      PopupMenuButton<InterpolationMode>(
-                        tooltip: '选择默认帧率补帧模式',
-                        onSelected: (value) {
-                          setState(() => _interpolationMode = value);
-                        },
-                        itemBuilder: (context) => [
-                          for (final mode in InterpolationMode.values)
-                            BangumiPopupItem<InterpolationMode>(
-                              value: mode,
-                              label: mode.label,
-                              checked: _interpolationMode == mode,
-                              leadingIcon: mode == InterpolationMode.off
-                                  ? Icons.motion_photos_off_outlined
-                                  : Icons.motion_photos_on_rounded,
-                            ),
-                        ],
-                        child: BangumiDropdownPill(
-                          label: _interpolationMode.label,
-                          icon: _interpolationMode == InterpolationMode.off
-                              ? Icons.motion_photos_off_outlined
-                              : Icons.motion_photos_on_rounded,
-                          highlighted:
-                              _interpolationMode != InterpolationMode.off,
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_interpolationMode ==
-                      InterpolationMode.vapourSynthRife) ...[
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _vapourSynthPathController,
-                      decoration: const InputDecoration(
-                        labelText: 'VapourSynth RIFE 脚本路径（.vpy）',
-                        hintText: '/path/to/rife_2x.vpy（需本地编译带 vapoursynth 的 libmpv）',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
                   const Divider(height: 28),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,13 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart'
+    show PointerPanZoomUpdateEvent, PointerScrollEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
-import '../../../app/bangumi_toast.dart';
 import '../../../core/player/player_engine.dart';
-import '../../../core/player/vapoursynth_manager.dart';
 import '../../../core/player/video_screenshot_service.dart';
 import '../../danmaku/presentation/danmaku_controller.dart';
 import '../../danmaku/presentation/danmaku_settings_sheet.dart';
@@ -15,7 +16,7 @@ import '../../settings/domain/app_shortcuts.dart';
 import '../../settings/presentation/settings_controller.dart';
 import 'player_controller.dart';
 
-class PlayerControlsOverlay extends ConsumerWidget {
+class PlayerControlsOverlay extends ConsumerStatefulWidget {
   const PlayerControlsOverlay({
     super.key,
     required this.visible,
@@ -29,6 +30,7 @@ class PlayerControlsOverlay extends ConsumerWidget {
     this.onCaptureScreenshot,
     this.onOpenScreenshotDirectory,
     this.onPopoverClosed,
+    this.onPopoverOpenChanged,
   });
 
   final bool visible;
@@ -44,6 +46,7 @@ class PlayerControlsOverlay extends ConsumerWidget {
   final ValueChanged<VideoScreenshotMode>? onCaptureScreenshot;
   final VoidCallback? onOpenScreenshotDirectory;
   final VoidCallback? onPopoverClosed;
+  final ValueChanged<bool>? onPopoverOpenChanged;
 
   static const List<double> _rates = [
     0.5,
@@ -72,6 +75,45 @@ class PlayerControlsOverlay extends ConsumerWidget {
         _ => Icons.fast_forward_rounded,
       };
 
+  @override
+  ConsumerState<PlayerControlsOverlay> createState() =>
+      _PlayerControlsOverlayState();
+}
+
+class _PlayerControlsOverlayState extends ConsumerState<PlayerControlsOverlay> {
+  static const Duration _popoverHoverCloseGrace = Duration(milliseconds: 180);
+
+  OverlayEntry? _activePopoverEntry;
+  String? _activePopoverId;
+  Timer? _popoverCloseTimer;
+  bool _isPointerOnPopover = false;
+  bool _isPointerOnTrigger = false;
+  bool _isDraggingPopoverControl = false;
+  double _volumeBtnPanAcc = 0.0;
+  final Object _popoverTapGroupId = Object();
+
+  @override
+  void didUpdateWidget(covariant PlayerControlsOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.visible && _activePopoverEntry != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.visible) {
+          _closePopoverImmediate();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _popoverCloseTimer?.cancel();
+    _popoverCloseTimer = null;
+    _activePopoverEntry?.remove();
+    _activePopoverEntry = null;
+    _activePopoverId = null;
+    super.dispose();
+  }
+
   String _formatDuration(Duration d) {
     final totalSeconds = d.inSeconds;
     final hours = totalSeconds ~/ 3600;
@@ -85,23 +127,192 @@ class PlayerControlsOverlay extends ConsumerWidget {
     return '$mm:$ss';
   }
 
-  Future<void> _openAnchored(
-    BuildContext buttonContext, {
+  /// 统一打开非模态悬浮浮窗（悬停与点击共用）：
+  /// - 互斥切换：滑向相邻按钮时直接无缝替换旧浮窗；
+  /// - 无阻挡背板：鼠标可在底部各功能按钮之间自由滑动切换；
+  /// - 点击浮窗与触发按钮之外任意区域时通过 `TapRegion` 立即收起。
+  void _openHoverPopover({
+    required String id,
+    required BuildContext anchorContext,
     required double maxWidth,
     required WidgetBuilder builder,
-  }) async {
-    onUserInteraction();
-    await showBangumiAnchoredPopover(
-      anchorContext: buttonContext,
-      maxWidth: maxWidth,
-      dark: true,
-      builder: builder,
+    bool fromHover = false,
+  }) {
+    _popoverCloseTimer?.cancel();
+    _popoverCloseTimer = null;
+    if (fromHover) {
+      _isPointerOnTrigger = true;
+    }
+    widget.onUserInteraction();
+
+    if (_activePopoverId == id && _activePopoverEntry != null) {
+      return;
+    }
+
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+    final overlayBox = overlay.context.findRenderObject() as RenderBox?;
+    final anchorBox = anchorContext.findRenderObject() as RenderBox?;
+    Rect anchorRect = Rect.zero;
+    if (overlayBox != null &&
+        anchorBox != null &&
+        anchorBox.hasSize &&
+        anchorBox.attached) {
+      final topLeft = anchorBox.localToGlobal(
+        Offset.zero,
+        ancestor: overlayBox,
+      );
+      anchorRect = topLeft & anchorBox.size;
+    }
+
+    final hadOpen = _activePopoverEntry != null;
+    _activePopoverEntry?.remove();
+    _activePopoverEntry = null;
+    _activePopoverId = id;
+    _isPointerOnPopover = false;
+    _isDraggingPopoverControl = false;
+
+    final entry = OverlayEntry(
+      builder: (overlayCtx) => CustomSingleChildLayout(
+        delegate: _HoverPopoverLayoutDelegate(
+          anchorRect: anchorRect,
+          maxWidth: maxWidth,
+        ),
+        child: TapRegion(
+          groupId: _popoverTapGroupId,
+          onTapOutside: (_) => _closePopoverImmediate(),
+          child: MouseRegion(
+            onEnter: (_) {
+              _isPointerOnPopover = true;
+              _popoverCloseTimer?.cancel();
+              widget.onUserInteraction();
+            },
+            onExit: (_) {
+              _isPointerOnPopover = false;
+              _scheduleClosePopover(id);
+            },
+            // 底部预留 10px 透明悬停桥接区，鼠标从按钮垂直滑入浮窗零断层
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Material(
+                color: BangumiPopupStyle.darkColor,
+                elevation: 12,
+                shadowColor: const Color(0x66000000),
+                surfaceTintColor: Colors.transparent,
+                shape: BangumiPopupStyle.darkShape(),
+                clipBehavior: Clip.antiAlias,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxWidth),
+                  child: builder(overlayCtx),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
-    onPopoverClosed?.call();
+
+    _activePopoverEntry = entry;
+    overlay.insert(entry);
+    if (!hadOpen) {
+      widget.onPopoverOpenChanged?.call(true);
+    }
+  }
+
+  void _onTriggerExit(String id) {
+    if (_activePopoverId == id) {
+      _isPointerOnTrigger = false;
+      _scheduleClosePopover(id);
+    }
+  }
+
+  void _scheduleClosePopover(String expectedId) {
+    _popoverCloseTimer?.cancel();
+    _popoverCloseTimer = Timer(_popoverHoverCloseGrace, () {
+      if (!mounted) return;
+      if (_activePopoverId != expectedId) return;
+      if (_isPointerOnPopover ||
+          _isPointerOnTrigger ||
+          _isDraggingPopoverControl) {
+        return;
+      }
+      _closePopoverImmediate();
+    });
+  }
+
+  void _setDraggingPopoverControl(bool dragging) {
+    _isDraggingPopoverControl = dragging;
+    if (dragging) {
+      _popoverCloseTimer?.cancel();
+      widget.onUserInteraction();
+    } else {
+      final id = _activePopoverId;
+      if (id != null && !_isPointerOnPopover && !_isPointerOnTrigger) {
+        _scheduleClosePopover(id);
+      }
+    }
+  }
+
+  void _closePopoverImmediate() {
+    _popoverCloseTimer?.cancel();
+    _popoverCloseTimer = null;
+    if (_activePopoverEntry == null) return;
+    _activePopoverEntry?.remove();
+    _activePopoverEntry = null;
+    _activePopoverId = null;
+    _isPointerOnPopover = false;
+    _isPointerOnTrigger = false;
+    _isDraggingPopoverControl = false;
+    widget.onPopoverOpenChanged?.call(false);
+    widget.onPopoverClosed?.call();
+  }
+
+  Widget _buildHoverTrigger({
+    required String id,
+    required double maxWidth,
+    required WidgetBuilder popoverBuilder,
+    required Widget Function(BuildContext btnContext, VoidCallback openOnTap)
+    childBuilder,
+  }) {
+    return Builder(
+      builder: (btnContext) => TapRegion(
+        groupId: _popoverTapGroupId,
+        child: MouseRegion(
+          onEnter: (_) => _openHoverPopover(
+            id: id,
+            anchorContext: btnContext,
+            maxWidth: maxWidth,
+            builder: popoverBuilder,
+            fromHover: true,
+          ),
+          onExit: (_) => _onTriggerExit(id),
+          child: childBuilder(
+            btnContext,
+            () => _openHoverPopover(
+              id: id,
+              anchorContext: btnContext,
+              maxWidth: maxWidth,
+              builder: popoverBuilder,
+              fromHover: false,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final visible = widget.visible;
+    final showTopBar = widget.showTopBar;
+    final onBack = widget.onBack;
+    final onUserInteraction = widget.onUserInteraction;
+    final onOpenDanmakuSearch = widget.onOpenDanmakuSearch;
+    final episodeLabelOverride = widget.episodeLabelOverride;
+    final episodeTitle = widget.episodeTitle;
+    final onCaptureScreenshot = widget.onCaptureScreenshot;
+    final onOpenScreenshotDirectory = widget.onOpenScreenshotDirectory;
+
     final engine = ref.watch(playerEngineProvider);
     final viewState = ref.watch(playerControllerProvider);
     final danmakuState = ref.watch(danmakuControllerProvider);
@@ -386,7 +597,9 @@ class PlayerControlsOverlay extends ConsumerWidget {
                         ),
                       IconButton(
                         icon: Icon(
-                          _smallBackwardIcon(viewState.smallSeekSeconds),
+                          PlayerControlsOverlay._smallBackwardIcon(
+                            viewState.smallSeekSeconds,
+                          ),
                         ),
                         color: Colors.white70,
                         tooltip:
@@ -398,7 +611,9 @@ class PlayerControlsOverlay extends ConsumerWidget {
                       ),
                       IconButton(
                         icon: Icon(
-                          _smallForwardIcon(viewState.smallSeekSeconds),
+                          PlayerControlsOverlay._smallForwardIcon(
+                            viewState.smallSeekSeconds,
+                          ),
                         ),
                         color: Colors.white70,
                         tooltip:
@@ -432,19 +647,19 @@ class PlayerControlsOverlay extends ConsumerWidget {
                           ),
                         ),
                       const Spacer(),
-                      Builder(
-                        builder: (btnContext) => Tooltip(
-                          message: '画质增强（Anime4K 超分 / 平滑补帧）',
+                      _buildHoverTrigger(
+                        id: 'quality',
+                        maxWidth: 312,
+                        popoverBuilder: (_) => const _VideoEnhancementPopover(),
+                        childBuilder: (_, openOnTap) => Semantics(
+                          label: '画质增强（Anime4K 超分）',
+                          button: true,
                           child: MouseRegion(
                             cursor: SystemMouseCursors.click,
                             child: GestureDetector(
+                              key: const Key('osd_quality_button'),
                               behavior: HitTestBehavior.opaque,
-                              onTap: () => _openAnchored(
-                                btnContext,
-                                maxWidth: 332,
-                                builder: (_) =>
-                                    const _VideoEnhancementPopover(),
-                              ),
+                              onTap: openOnTap,
                               child: Container(
                                 margin:
                                     const EdgeInsets.symmetric(horizontal: 4),
@@ -500,8 +715,7 @@ class PlayerControlsOverlay extends ConsumerWidget {
                       if (viewState.filePath != null &&
                           onCaptureScreenshot != null)
                         Builder(
-                          builder: (btnContext) {
-                            final shortcuts = ref.watch(appShortcutsProvider);
+                          builder: (_) {
                             final cleanShotLabel = shortcuts
                                 .bindingOf(AppShortcutAction.screenshotClean)
                                 .formatDisplayLabel();
@@ -510,35 +724,37 @@ class PlayerControlsOverlay extends ConsumerWidget {
                                   AppShortcutAction.screenshotWithDanmaku,
                                 )
                                 .formatDisplayLabel();
-                            return IconButton(
-                              tooltip:
-                                  '一键截图（$cleanShotLabel 纯净 / $fullShotLabel 含弹幕）',
-                              icon: const Icon(
-                                Icons.photo_camera_outlined,
-                                size: 21,
+                            return _buildHoverTrigger(
+                              id: 'screenshot',
+                              maxWidth: 312,
+                              popoverBuilder: (_) => _ScreenshotPopover(
+                                shaderPreset: viewState.shaderPreset,
+                                danmakuEnabled: danmakuState.config.enabled,
+                                cleanShortcutLabel: cleanShotLabel,
+                                fullShortcutLabel: fullShotLabel,
+                                onSelectMode: (mode) {
+                                  _closePopoverImmediate();
+                                  onCaptureScreenshot(mode);
+                                },
+                                onOpenFolder: onOpenScreenshotDirectory == null
+                                    ? null
+                                    : () {
+                                        _closePopoverImmediate();
+                                        onOpenScreenshotDirectory();
+                                      },
                               ),
-                              color: Colors.white,
-                              onPressed: () => _openAnchored(
-                                btnContext,
-                                maxWidth: 320,
-                                builder: (popoverCtx) => _ScreenshotPopover(
-                                  shaderPreset: viewState.shaderPreset,
-                                  interpolationMode:
-                                      viewState.interpolationMode,
-                                  danmakuEnabled: danmakuState.config.enabled,
-                                  cleanShortcutLabel: cleanShotLabel,
-                                  fullShortcutLabel: fullShotLabel,
-                                  onSelectMode: (mode) {
-                                    Navigator.of(popoverCtx).pop();
-                                    onCaptureScreenshot!(mode);
-                                  },
-                                  onOpenFolder:
-                                      onOpenScreenshotDirectory == null
-                                          ? null
-                                          : () {
-                                              Navigator.of(popoverCtx).pop();
-                                              onOpenScreenshotDirectory!();
-                                            },
+                              childBuilder: (_, openOnTap) => Semantics(
+                                label:
+                                    '一键截图（$cleanShotLabel 纯净 / $fullShotLabel 含弹幕）',
+                                button: true,
+                                child: IconButton(
+                                  key: const Key('osd_screenshot_button'),
+                                  icon: const Icon(
+                                    Icons.photo_camera_outlined,
+                                    size: 21,
+                                  ),
+                                  color: Colors.white,
+                                  onPressed: openOnTap,
                                 ),
                               ),
                             );
@@ -546,24 +762,27 @@ class PlayerControlsOverlay extends ConsumerWidget {
                         ),
                       if (viewState.filePath != null &&
                           viewState.subtitleTracks.length > 1)
-                        Builder(
-                          builder: (btnContext) => IconButton(
-                            tooltip: '切换内封 / 外挂字幕轨道',
-                            icon: Icon(
-                              viewState.activeSubtitleId ==
+                        _buildHoverTrigger(
+                          id: 'subtitle',
+                          maxWidth: 320,
+                          popoverBuilder: (_) => const _SubtitleTracksPopover(),
+                          childBuilder: (_, openOnTap) => Semantics(
+                            label: '切换内封 / 外挂字幕轨道',
+                            button: true,
+                            child: IconButton(
+                              key: const Key('osd_subtitle_button'),
+                              icon: Icon(
+                                viewState.activeSubtitleId ==
+                                        PlayerSubtitleOption.off.id
+                                    ? Icons.closed_caption_off_outlined
+                                    : Icons.closed_caption_rounded,
+                                size: 22,
+                              ),
+                              color: viewState.activeSubtitleId ==
                                       PlayerSubtitleOption.off.id
-                                  ? Icons.closed_caption_off_outlined
-                                  : Icons.closed_caption_rounded,
-                              size: 22,
-                            ),
-                            color: viewState.activeSubtitleId ==
-                                    PlayerSubtitleOption.off.id
-                                ? Colors.white54
-                                : BangumiTheme.stageAccentPink,
-                            onPressed: () => _openAnchored(
-                              btnContext,
-                              maxWidth: 320,
-                              builder: (_) => const _SubtitleTracksPopover(),
+                                  ? Colors.white54
+                                  : BangumiTheme.stageAccentPink,
+                              onPressed: openOnTap,
                             ),
                           ),
                         ),
@@ -583,16 +802,19 @@ class PlayerControlsOverlay extends ConsumerWidget {
                           danmakuNotifier.toggleEnabled();
                         },
                       ),
-                      Builder(
-                        builder: (btnContext) => IconButton(
-                          icon: const Icon(Icons.tune_rounded),
-                          color: Colors.white,
-                          tooltip: '弹幕样式设置',
-                          onPressed: () => _openAnchored(
-                            btnContext,
-                            maxWidth: 368,
-                            builder: (_) =>
-                                const DanmakuSettingsPopover(dark: true),
+                      _buildHoverTrigger(
+                        id: 'danmakuStyle',
+                        maxWidth: 368,
+                        popoverBuilder: (_) =>
+                            const DanmakuSettingsPopover(dark: true),
+                        childBuilder: (_, openOnTap) => Semantics(
+                          label: '弹幕样式设置',
+                          button: true,
+                          child: IconButton(
+                            key: const Key('osd_danmaku_style_button'),
+                            icon: const Icon(Icons.tune_rounded),
+                            color: Colors.white,
+                            onPressed: openOnTap,
                           ),
                         ),
                       ),
@@ -601,20 +823,21 @@ class PlayerControlsOverlay extends ConsumerWidget {
                         initialData: engine.currentRate,
                         builder: (context, snap) {
                           final rate = snap.data ?? 1.0;
-                          return Builder(
-                            builder: (btnContext) => Tooltip(
-                              message: '倍速播放',
+                          return _buildHoverTrigger(
+                            id: 'rate',
+                            maxWidth: 184,
+                            popoverBuilder: (_) => const _PlaybackRatePopover(
+                              rates: PlayerControlsOverlay._rates,
+                            ),
+                            childBuilder: (_, openOnTap) => Semantics(
+                              label: '倍速播放',
+                              button: true,
                               child: MouseRegion(
                                 cursor: SystemMouseCursors.click,
                                 child: GestureDetector(
+                                  key: const Key('osd_rate_button'),
                                   behavior: HitTestBehavior.opaque,
-                                  onTap: () => _openAnchored(
-                                    btnContext,
-                                    maxWidth: 176,
-                                    builder: (_) => const _PlaybackRatePopover(
-                                      rates: _rates,
-                                    ),
-                                  ),
+                                  onTap: openOnTap,
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 8,
@@ -641,47 +864,80 @@ class PlayerControlsOverlay extends ConsumerWidget {
                         builder: (context, snap) {
                           final volume =
                               (snap.data ?? 100.0).clamp(0.0, 100.0);
-                          return Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: Icon(
-                                  volume == 0
-                                      ? Icons.volume_off_rounded
-                                      : volume < 50
-                                          ? Icons.volume_down_rounded
-                                          : Icons.volume_up_rounded,
-                                ),
-                                color: Colors.white,
-                                onPressed: () {
-                                  onUserInteraction();
-                                  controller.setVolume(volume == 0 ? 100 : 0);
+                          final isMuted = volume <= 0;
+                          return Builder(
+                            builder: (btnContext) => TapRegion(
+                              groupId: _popoverTapGroupId,
+                              child: Listener(
+                                onPointerSignal: (event) {
+                                  if (event is PointerScrollEvent &&
+                                      event.scrollDelta.dy != 0 &&
+                                      event.scrollDelta.dy.abs() >=
+                                          event.scrollDelta.dx.abs()) {
+                                    onUserInteraction();
+                                    final delta =
+                                        event.scrollDelta.dy < 0 ? 5.0 : -5.0;
+                                    unawaited(controller.adjustVolume(delta));
+                                  }
                                 },
-                              ),
-                              if (MediaQuery.sizeOf(context).width >= 760)
-                                SizedBox(
-                                  width: 84,
-                                  child: SliderTheme(
-                                    data: SliderTheme.of(context).copyWith(
-                                      trackHeight: 3,
-                                      activeTrackColor: Colors.white,
-                                      inactiveTrackColor: Colors.white24,
-                                      thumbColor: Colors.white,
-                                      thumbShape: const RoundSliderThumbShape(
-                                        enabledThumbRadius: 5,
-                                      ),
+                                onPointerPanZoomStart: (_) =>
+                                    _volumeBtnPanAcc = 0.0,
+                                onPointerPanZoomUpdate: (event) {
+                                  if ((event.scale - 1.0).abs() > 0.02) return;
+                                  final dy = event.panDelta.dy;
+                                  if (dy == 0 ||
+                                      event.panDelta.dx.abs() > dy.abs()) {
+                                    return;
+                                  }
+                                  _volumeBtnPanAcc += -dy;
+                                  if (_volumeBtnPanAcc.abs() >= 14.0) {
+                                    final steps =
+                                        (_volumeBtnPanAcc / 14.0).truncate();
+                                    _volumeBtnPanAcc -= steps * 14.0;
+                                    onUserInteraction();
+                                    unawaited(
+                                      controller.adjustVolume(steps * 5.0),
+                                    );
+                                  }
+                                },
+                                onPointerPanZoomEnd: (_) =>
+                                    _volumeBtnPanAcc = 0.0,
+                                child: MouseRegion(
+                                  onEnter: (_) => _openHoverPopover(
+                                    id: 'volume',
+                                    anchorContext: btnContext,
+                                    maxWidth: 64,
+                                    builder: (_) => _VerticalVolumePopover(
+                                      onDragStateChanged:
+                                          _setDraggingPopoverControl,
                                     ),
-                                    child: Slider(
-                                      value: volume,
-                                      max: 100,
-                                      onChanged: (v) {
+                                    fromHover: true,
+                                  ),
+                                  onExit: (_) => _onTriggerExit('volume'),
+                                  child: Semantics(
+                                    label: isMuted ? '取消静音' : '静音与音量调节',
+                                    button: true,
+                                    child: IconButton(
+                                      key: const Key('osd_volume_button'),
+                                      icon: Icon(
+                                        isMuted
+                                            ? Icons.volume_off_rounded
+                                            : volume < 50
+                                                ? Icons.volume_down_rounded
+                                                : Icons.volume_up_rounded,
+                                      ),
+                                      color: isMuted
+                                          ? const Color(0xFFFF8A9B)
+                                          : Colors.white,
+                                      onPressed: () {
                                         onUserInteraction();
-                                        controller.setVolume(v);
+                                        unawaited(controller.toggleMute());
                                       },
                                     ),
                                   ),
                                 ),
-                            ],
+                              ),
+                            ),
                           );
                         },
                       ),
@@ -724,7 +980,6 @@ class _VideoEnhancementPopover extends ConsumerStatefulWidget {
 class _VideoEnhancementPopoverState
     extends ConsumerState<_VideoEnhancementPopover> {
   PlayerDiagnosticStats? _stats;
-  VapourSynthEnvironment? _vsEnv;
   Timer? _pollTimer;
   StreamSubscription<bool>? _playingSub;
   int? _prevVoDrops;
@@ -735,7 +990,6 @@ class _VideoEnhancementPopoverState
   void initState() {
     super.initState();
     _refreshStats();
-    _probeVapourSynth();
     final engine = ref.read(playerEngineProvider);
     _syncPollingForPlayback(engine.isPlaying);
     _playingSub = engine.playingStream.listen((playing) {
@@ -765,15 +1019,6 @@ class _VideoEnhancementPopoverState
     _playingSub?.cancel();
     _pollTimer?.cancel();
     super.dispose();
-  }
-
-  Future<void> _probeVapourSynth() async {
-    try {
-      final env = await VapourSynthManager.detectEnvironment();
-      if (mounted) {
-        setState(() => _vsEnv = env);
-      }
-    } catch (_) {}
   }
 
   void _resetDropBaseline() {
@@ -812,50 +1057,25 @@ class _VideoEnhancementPopoverState
     } catch (_) {}
   }
 
-  String? _trailingBadgeForMode(InterpolationMode mode) {
-    final env = _vsEnv;
-    if (env == null) return null;
-    if (mode != InterpolationMode.off && !env.libmpvSupportsVapourSynth) {
-      return '内核不支持';
-    }
-    return switch (mode) {
-      InterpolationMode.off => null,
-      InterpolationMode.mvtoolsOpticalFlow =>
-        env.hasMvtools ? '已就绪' : '未装插件',
-      InterpolationMode.rifeVulkanAi => env.hasRife ? '已就绪' : '需 RIFE',
-      InterpolationMode.vapourSynthRife => null,
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     final viewState = ref.watch(playerControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
     final stats = _stats;
-    final env = _vsEnv;
+    final shaderActive = viewState.shaderPreset != ShaderPreset.off;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+    return BangumiPopoverPanel(
+      title: 'Anime4K 超分',
+      leadingIcon: Icons.auto_fix_high_rounded,
+      badgeText: viewState.shaderPreset.shortBadge ?? '原画',
+      badgeHighlighted: shaderActive,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: Text(
-              '超分清晰度 · Anime4K',
-              style: TextStyle(
-                color: Colors.white54,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
           for (final preset in ShaderPreset.values)
             BangumiSelectableRow(
-              label: preset == ShaderPreset.off
-                  ? 'Anime4K 超分：关闭'
-                  : preset.label,
+              label: preset.label,
               checked: viewState.shaderPreset == preset,
               leadingIcon: preset == ShaderPreset.off
                   ? Icons.auto_fix_off_rounded
@@ -867,70 +1087,6 @@ class _VideoEnhancementPopoverState
                 unawaited(_refreshStats());
               },
             ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: Divider(
-              height: 1,
-              color: Colors.white.withValues(alpha: 0.12),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 2, 16, 4),
-            child: Text(
-              '跨平台真运动补帧 · VapourSynth (音频主时钟锁定)',
-              style: TextStyle(
-                color: Colors.white54,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          for (final mode in InterpolationMode.values)
-            if (mode != InterpolationMode.vapourSynthRife ||
-                viewState.vapourSynthScriptPath.trim().isNotEmpty ||
-                viewState.interpolationMode ==
-                    InterpolationMode.vapourSynthRife)
-              BangumiSelectableRow(
-                label: mode == InterpolationMode.off
-                    ? '运动补帧：关闭'
-                    : mode.label,
-                trailingText: _trailingBadgeForMode(mode),
-                checked: viewState.interpolationMode == mode,
-                leadingIcon: mode == InterpolationMode.off
-                    ? Icons.motion_photos_off_outlined
-                    : Icons.motion_photos_on_rounded,
-                dark: true,
-                onTap: () async {
-                  if (mode != InterpolationMode.off &&
-                      env != null &&
-                      !env.libmpvSupportsVapourSynth) {
-                    BangumiToast.show(
-                      context,
-                      env.setupHint,
-                      type: BangumiToastType.warning,
-                    );
-                  } else if (mode == InterpolationMode.mvtoolsOpticalFlow &&
-                      env != null &&
-                      !env.hasMvtools) {
-                    BangumiToast.show(
-                      context,
-                      '未检测到 MVTools 插件：${env.setupHint}',
-                      type: BangumiToastType.warning,
-                    );
-                  } else if (mode == InterpolationMode.rifeVulkanAi &&
-                      env != null &&
-                      !env.hasRife) {
-                    BangumiToast.show(
-                      context,
-                      '当前尚未安装 vs-rife 插件，可先使用 MVTools 动漫光流 60fps',
-                      type: BangumiToastType.warning,
-                    );
-                  }
-                  _resetDropBaseline();
-                  await controller.setInterpolationMode(mode);
-                  unawaited(_refreshStats());
-                },
-              ),
           if (stats != null) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -940,60 +1096,26 @@ class _VideoEnhancementPopoverState
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    [
-                      if (stats.containerFps != null &&
-                          stats.estimatedVfFps != null)
-                        '${stats.containerFps!.toStringAsFixed(2)} → ${stats.estimatedVfFps!.toStringAsFixed(2)}fps'
-                      else if (stats.containerFps != null)
-                        '片源 ${stats.containerFps!.toStringAsFixed(2)}fps',
-                      if (stats.outputResolutionLabel != null)
-                        stats.outputResolutionLabel!,
-                      if (stats.avSyncSeconds != null)
-                        '音画差 ${stats.avSyncMs >= 0 ? '+${stats.avSyncMs}' : '${stats.avSyncMs}'}ms',
-                      _voDropRatePerSec >= 0.5
-                          ? '丢帧 +${_voDropRatePerSec.toStringAsFixed(1)}/s (累计 ${stats.voDropCount})'
-                          : '丢帧 0/s (累计 ${stats.voDropCount})',
-                    ].join(' · '),
-                    style: TextStyle(
-                      color: (stats.avSyncMs.abs() > 45 ||
-                              _voDropRatePerSec >= 1.5)
-                          ? Colors.amberAccent
-                          : Colors.white54,
-                      fontSize: 10.5,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  if (viewState.interpolationMode != InterpolationMode.off &&
-                      env != null &&
-                      !env.libmpvSupportsVapourSynth) ...[
-                    const SizedBox(height: 3),
-                    const Text(
-                      '当前内置 libmpv 未启用 VapourSynth，已自动保持满血超分',
-                      style: TextStyle(
-                        color: Colors.amberAccent,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ] else if (viewState.interpolationMode !=
-                          InterpolationMode.off &&
-                      viewState.shaderPreset.requires2xFbo) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      viewState.shaderPreset == ShaderPreset.anime4kQuality
-                          ? '60fps 协同：线条复原 + 轻量超分 · 真 4K'
-                          : '60fps 协同：线条复原 + 轻量超分 · 2K',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.42),
-                        fontSize: 10,
-                      ),
-                    ),
-                  ],
-                ],
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+              child: Text(
+                [
+                  if (stats.containerFps != null)
+                    '片源 ${stats.containerFps!.toStringAsFixed(2)}fps',
+                  if (stats.outputResolutionLabel != null)
+                    stats.outputResolutionLabel!,
+                  if (stats.avSyncSeconds != null)
+                    '音画差 ${stats.avSyncMs >= 0 ? '+${stats.avSyncMs}' : '${stats.avSyncMs}'}ms',
+                  _voDropRatePerSec >= 0.5
+                      ? '丢帧 +${_voDropRatePerSec.toStringAsFixed(1)}/s (累计 ${stats.voDropCount})'
+                      : '丢帧 0/s (累计 ${stats.voDropCount})',
+                ].join(' · '),
+                style: TextStyle(
+                  color: (stats.avSyncMs.abs() > 45 || _voDropRatePerSec >= 1.5)
+                      ? Colors.amberAccent
+                      : Colors.white54,
+                  fontSize: 10.5,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
           ],
@@ -1010,24 +1132,22 @@ class _SubtitleTracksPopover extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final viewState = ref.watch(playerControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
+    final availableCount = viewState.subtitleTracks
+        .where((t) => t.id != PlayerSubtitleOption.off.id)
+        .length;
+    final subActive = viewState.activeSubtitleId != PlayerSubtitleOption.off.id;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+    return BangumiPopoverPanel(
+      title: '字幕轨道',
+      leadingIcon: subActive
+          ? Icons.closed_caption_rounded
+          : Icons.closed_caption_off_outlined,
+      badgeText: '$availableCount 轨',
+      badgeHighlighted: subActive,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: Text(
-              '字幕轨道',
-              style: TextStyle(
-                color: Colors.white54,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
           for (final sub in viewState.subtitleTracks)
             Tooltip(
               message: sub.externalPath ?? sub.label,
@@ -1071,23 +1191,15 @@ class _PlaybackRatePopoverState extends ConsumerState<_PlaybackRatePopover> {
       initialData: engine.currentRate,
       builder: (context, snap) {
         final activeRate = _optimisticRate ?? snap.data ?? 1.0;
-        return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+        return BangumiPopoverPanel(
+          title: '倍速播放',
+          leadingIcon: Icons.speed_rounded,
+          badgeText: '${activeRate}x',
+          badgeHighlighted: (activeRate - 1.0).abs() >= 0.01,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 4, 16, 4),
-                child: Text(
-                  '播放速度',
-                  style: TextStyle(
-                    color: Colors.white54,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
               for (final r in widget.rates)
                 BangumiSelectableRow(
                   label: '${r}x',
@@ -1109,7 +1221,6 @@ class _PlaybackRatePopoverState extends ConsumerState<_PlaybackRatePopover> {
 class _ScreenshotPopover extends StatelessWidget {
   const _ScreenshotPopover({
     required this.shaderPreset,
-    required this.interpolationMode,
     required this.danmakuEnabled,
     required this.cleanShortcutLabel,
     required this.fullShortcutLabel,
@@ -1118,7 +1229,6 @@ class _ScreenshotPopover extends StatelessWidget {
   });
 
   final ShaderPreset shaderPreset;
-  final InterpolationMode interpolationMode;
   final bool danmakuEnabled;
   final String cleanShortcutLabel;
   final String fullShortcutLabel;
@@ -1128,49 +1238,25 @@ class _ScreenshotPopover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shaderActive = shaderPreset != ShaderPreset.off;
-    final interpActive = interpolationMode != InterpolationMode.off;
-    final enhancementHint = shaderActive
-        ? '将保留 ${shaderPreset.shortBadge ?? 'Anime4K'} 超分${interpActive ? ' + 补帧当前帧' : ''}与字幕'
-        : interpActive
-            ? '将截取补帧当前帧与字幕'
-            : '当前为原画直出（保留 ASS 字幕）';
+    final badgeText = shaderActive
+        ? '含 ${shaderPreset.shortBadge ?? 'Anime4K'} · 字幕'
+        : '原画 · 含字幕';
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+    return BangumiPopoverPanel(
+      title: '一键截图',
+      leadingIcon: Icons.photo_camera_outlined,
+      badgeText: badgeText,
+      badgeHighlighted: shaderActive,
+      scrollable: false,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '视频帧截图',
-                  style: TextStyle(
-                    color: Colors.white54,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  enhancementHint,
-                  style: TextStyle(
-                    color: shaderActive
-                        ? BangumiTheme.stageSoftPink
-                        : Colors.white60,
-                    fontSize: 11,
-                  ),
-                ),
-              ],
-            ),
-          ),
           BangumiSelectableRow(
             label: '纯净截图（无弹幕）',
             trailingText: cleanShortcutLabel,
             checked: false,
+            showCheckSlot: false,
             leadingIcon: Icons.crop_original_rounded,
             dark: true,
             onTap: () => onSelectMode(VideoScreenshotMode.cleanVideo),
@@ -1179,15 +1265,23 @@ class _ScreenshotPopover extends StatelessWidget {
             label: danmakuEnabled ? '完整截图（含弹幕）' : '完整截图（弹幕已关）',
             trailingText: fullShortcutLabel,
             checked: false,
+            showCheckSlot: false,
             leadingIcon: Icons.subtitles_rounded,
             dark: true,
             onTap: () => onSelectMode(VideoScreenshotMode.withDanmaku),
           ),
           if (onOpenFolder != null) ...[
-            const Divider(height: 12, color: Colors.white12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: Divider(
+                height: 1,
+                color: Colors.white.withValues(alpha: 0.12),
+              ),
+            ),
             BangumiSelectableRow(
               label: '打开截图文件夹',
               checked: false,
+              showCheckSlot: false,
               leadingIcon: Icons.folder_open_rounded,
               dark: true,
               onTap: onOpenFolder!,
@@ -1196,5 +1290,215 @@ class _ScreenshotPopover extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// 悬停音量图标弹出的竖向音量滑块浮窗：支持上下拖拽调音，拉到最底部自动静音，底部提供独立静音图标切换。
+class _VerticalVolumePopover extends ConsumerStatefulWidget {
+  const _VerticalVolumePopover({required this.onDragStateChanged});
+
+  final ValueChanged<bool> onDragStateChanged;
+
+  @override
+  ConsumerState<_VerticalVolumePopover> createState() =>
+      _VerticalVolumePopoverState();
+}
+
+class _VerticalVolumePopoverState
+    extends ConsumerState<_VerticalVolumePopover> {
+  double? _dragVolume;
+  double _panAcc = 0.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final engine = ref.watch(playerEngineProvider);
+    final controller = ref.read(playerControllerProvider.notifier);
+
+    return StreamBuilder<double>(
+      stream: engine.volumeStream,
+      initialData: engine.currentVolume,
+      builder: (context, snap) {
+        final volume = (_dragVolume ?? snap.data ?? engine.currentVolume)
+            .clamp(0.0, 100.0)
+            .toDouble();
+        final pct = volume.round();
+        final isMuted = pct <= 0;
+
+        return Listener(
+          onPointerSignal: (event) {
+            if (event is PointerScrollEvent &&
+                event.scrollDelta.dy != 0 &&
+                event.scrollDelta.dy.abs() >= event.scrollDelta.dx.abs()) {
+              final delta = event.scrollDelta.dy < 0 ? 5.0 : -5.0;
+              final next = (volume + delta).clamp(0.0, 100.0).toDouble();
+              setState(() => _dragVolume = null);
+              unawaited(controller.setVolume(next));
+            }
+          },
+          onPointerPanZoomStart: (_) => _panAcc = 0.0,
+          onPointerPanZoomUpdate: (PointerPanZoomUpdateEvent event) {
+            if ((event.scale - 1.0).abs() > 0.02) return;
+            final dy = event.panDelta.dy;
+            if (dy == 0 || event.panDelta.dx.abs() > dy.abs()) return;
+            _panAcc += -dy;
+            if (_panAcc.abs() >= 14.0) {
+              final steps = (_panAcc / 14.0).truncate();
+              _panAcc -= steps * 14.0;
+              final next = (volume + steps * 5.0).clamp(0.0, 100.0).toDouble();
+              setState(() => _dragVolume = null);
+              unawaited(controller.setVolume(next));
+            }
+          },
+          onPointerPanZoomEnd: (_) => _panAcc = 0.0,
+          child: SizedBox(
+            key: const Key('osd_vertical_volume_popover'),
+            width: 58,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(6, 12, 6, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    isMuted ? '静音' : '$pct%',
+                    style: TextStyle(
+                      color: isMuted ? const Color(0xFFFF8A9B) : Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 124,
+                    width: 36,
+                    child: RotatedBox(
+                      quarterTurns: 3,
+                      child: SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 4,
+                          activeTrackColor: BangumiTheme.stageAccentPink,
+                          inactiveTrackColor: Colors.white24,
+                          thumbColor: Colors.white,
+                          overlayColor: BangumiTheme.stageAccentPink.withValues(
+                            alpha: 0.22,
+                          ),
+                          thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 6,
+                          ),
+                          overlayShape: const RoundSliderOverlayShape(
+                            overlayRadius: 12,
+                          ),
+                        ),
+                        child: Slider(
+                          key: const Key('osd_vertical_volume_slider'),
+                          value: volume,
+                          min: 0,
+                          max: 100,
+                          onChangeStart: (v) {
+                            widget.onDragStateChanged(true);
+                            setState(() => _dragVolume = v);
+                          },
+                          onChanged: (v) {
+                            final rounded = v.roundToDouble();
+                            setState(() => _dragVolume = rounded);
+                            unawaited(controller.setVolume(rounded));
+                          },
+                          onChangeEnd: (v) {
+                            final rounded = v.roundToDouble();
+                            setState(() => _dragVolume = null);
+                            unawaited(controller.setVolume(rounded));
+                            widget.onDragStateChanged(false);
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Semantics(
+                    label: isMuted ? '取消静音' : '静音',
+                    button: true,
+                    child: IconButton(
+                      key: const Key('osd_vertical_volume_mute_btn'),
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 30,
+                        height: 30,
+                      ),
+                      icon: Icon(
+                        isMuted
+                            ? Icons.volume_off_rounded
+                            : volume < 50
+                                ? Icons.volume_down_rounded
+                                : Icons.volume_up_rounded,
+                        size: 18,
+                      ),
+                      color: isMuted ? const Color(0xFFFF8A9B) : Colors.white70,
+                      onPressed: () {
+                        setState(() => _dragVolume = null);
+                        unawaited(controller.toggleMute());
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 将非模态悬浮浮窗锚定在触发按钮正上方（底部自带 10px 悬停桥接区，自动钳制视口边距）。
+class _HoverPopoverLayoutDelegate extends SingleChildLayoutDelegate {
+  const _HoverPopoverLayoutDelegate({
+    required this.anchorRect,
+    required this.maxWidth,
+  });
+
+  final Rect anchorRect;
+  final double maxWidth;
+
+  static const double _edgeMargin = 12.0;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final allowedWidth =
+        math.min(maxWidth, math.max(56.0, constraints.maxWidth - 24.0));
+    final allowedHeight = math.max(120.0, constraints.maxHeight - 24.0);
+    return BoxConstraints(
+      maxWidth: allowedWidth,
+      maxHeight: allowedHeight,
+    );
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    if (anchorRect == Rect.zero) {
+      return Offset(
+        (size.width - childSize.width) / 2,
+        (size.height - childSize.height) / 2,
+      );
+    }
+    final maxLeft =
+        math.max(_edgeMargin, size.width - childSize.width - _edgeMargin);
+    final dx =
+        (anchorRect.center.dx - childSize.width / 2).clamp(_edgeMargin, maxLeft);
+
+    // 子节点底部自带 10px 悬停桥接区，直接贴合 anchorRect.top 消除鼠标上移断层
+    final aboveTop = anchorRect.top - childSize.height;
+    final maxTop =
+        math.max(_edgeMargin, size.height - childSize.height - _edgeMargin);
+    final dy = aboveTop >= _edgeMargin
+        ? aboveTop
+        : (anchorRect.bottom).clamp(_edgeMargin, maxTop);
+    return Offset(dx, dy);
+  }
+
+  @override
+  bool shouldRelayout(covariant _HoverPopoverLayoutDelegate oldDelegate) {
+    return anchorRect != oldDelegate.anchorRect ||
+        maxWidth != oldDelegate.maxWidth;
   }
 }

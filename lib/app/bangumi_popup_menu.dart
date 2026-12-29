@@ -194,6 +194,157 @@ abstract final class BangumiPopupStyle {
       );
 }
 
+/// 统一的悬浮浮窗状态徽标胶囊（如 `4K`、`原画`、`含 4K · 字幕`、`1.0x`、`2 轨`）。
+class BangumiPopoverBadge extends StatelessWidget {
+  const BangumiPopoverBadge({
+    super.key,
+    required this.label,
+    this.highlighted = false,
+    this.dark = true,
+  });
+
+  final String label;
+  final bool highlighted;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = highlighted
+        ? (dark ? const Color(0x36F09199) : BangumiTheme.sakuraSoft)
+        : (dark
+            ? Colors.white.withValues(alpha: 0.08)
+            : BangumiTheme.mutedCardBg);
+    final border = highlighted
+        ? (dark ? const Color(0x6EF09199) : BangumiTheme.sakuraBorder)
+        : (dark ? Colors.white.withValues(alpha: 0.12) : BangumiTheme.divider);
+    final textColor = highlighted
+        ? (dark ? BangumiTheme.stageSoftPink : BangumiTheme.onSakuraDark)
+        : (dark ? Colors.white60 : const Color(0xFF6E5B5F));
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border, width: 0.9),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7.5, vertical: 2.5),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: textColor,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            height: 1.15,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 统一的桌面端悬浮浮窗内容骨架：
+/// 顶部单行标题栏（可选图标 + 左主标题 + 右状态胶囊 / 操作区）+ 极细分隔线 + 可滚动内容区，
+/// 保证播放器底部与侧栏所有浮窗视觉节奏、字号层级与留白完全一致。
+class BangumiPopoverPanel extends StatelessWidget {
+  const BangumiPopoverPanel({
+    super.key,
+    required this.title,
+    required this.child,
+    this.leadingIcon,
+    this.leadingIconColor,
+    this.badgeText,
+    this.badgeHighlighted = false,
+    this.trailing,
+    this.dark = true,
+    this.contentPadding = const EdgeInsets.symmetric(vertical: 6),
+    this.scrollable = true,
+  });
+
+  final String title;
+  final Widget child;
+  final IconData? leadingIcon;
+  final Color? leadingIconColor;
+  final String? badgeText;
+  final bool badgeHighlighted;
+  final Widget? trailing;
+  final bool dark;
+  final EdgeInsetsGeometry contentPadding;
+  final bool scrollable;
+
+  @override
+  Widget build(BuildContext context) {
+    final primaryText = dark ? Colors.white : const Color(0xFF241B1D);
+    final secondaryText = dark ? Colors.white60 : const Color(0xFF6E5B5F);
+    final accent =
+        dark ? BangumiTheme.stageAccentPink : BangumiTheme.primaryPink;
+    final dividerColor =
+        dark ? Colors.white.withValues(alpha: 0.10) : BangumiTheme.divider;
+
+    final body = scrollable
+        ? Flexible(
+            child: SingleChildScrollView(
+              padding: contentPadding,
+              child: child,
+            ),
+          )
+        : Padding(padding: contentPadding, child: child);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 9),
+          child: Row(
+            children: [
+              if (leadingIcon != null) ...[
+                Icon(
+                  leadingIcon,
+                  size: 15.5,
+                  color: leadingIconColor ??
+                      (badgeHighlighted ? accent : secondaryText),
+                ),
+                const SizedBox(width: 6.5),
+              ],
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: primaryText,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
+                ),
+              ),
+              if (badgeText != null) ...[
+                const SizedBox(width: 8),
+                BangumiPopoverBadge(
+                  label: badgeText!,
+                  highlighted: badgeHighlighted,
+                  dark: dark,
+                ),
+              ],
+              if (trailing != null) ...[
+                const SizedBox(width: 6),
+                trailing!,
+              ],
+            ],
+          ),
+        ),
+        Divider(height: 1, thickness: 1, color: dividerColor),
+        body,
+      ],
+    );
+  }
+}
+
 /// 统一的樱花粉工具栏下拉触发器胶囊按钮。
 class BangumiDropdownPill extends StatelessWidget {
   const BangumiDropdownPill({
@@ -272,6 +423,7 @@ class BangumiSelectableRow extends StatefulWidget {
     required this.label,
     required this.onTap,
     this.checked = false,
+    this.showCheckSlot = true,
     this.enabled = true,
     this.leadingIcon,
     this.leadingColor,
@@ -282,6 +434,9 @@ class BangumiSelectableRow extends StatefulWidget {
   final String label;
   final VoidCallback onTap;
   final bool checked;
+
+  /// 是否在右侧为勾选对号保留 26px 占位槽位；纯动作菜单项（如一键截图）设为 `false` 以消除右侧空白。
+  final bool showCheckSlot;
   final bool enabled;
   final IconData? leadingIcon;
   final Color? leadingColor;
@@ -414,17 +569,19 @@ class _BangumiSelectableRowState extends State<BangumiSelectableRow> {
                             ),
                           ),
                         ],
-                        const SizedBox(width: 10),
-                        SizedBox(
-                          width: 16,
-                          child: checked
-                              ? Icon(
-                                  Icons.check_rounded,
-                                  size: 16,
-                                  color: checkColor,
-                                )
-                              : null,
-                        ),
+                        if (widget.showCheckSlot || checked) ...[
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            width: 16,
+                            child: checked
+                                ? Icon(
+                                    Icons.check_rounded,
+                                    size: 16,
+                                    color: checkColor,
+                                  )
+                                : null,
+                          ),
+                        ],
                       ],
                     ),
                   ),

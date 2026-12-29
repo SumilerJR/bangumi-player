@@ -354,11 +354,11 @@ void main() {
       // 选 1.25x 作为常规倍速，后续用来验证长按松手能否精准复原为 1.25x
       await tester.tap(find.text('1.25x'));
       await tester.pumpAndSettle();
-      // 点击舞台外区域收起倍速弹窗并移出鼠标让控制栏重新隐藏
-      await tester.tapAt(const Offset(50, 50));
+      // 点击顶栏空白处收起倍速弹窗并移出鼠标让控制栏重新隐藏
+      await tester.tapAt(const Offset(240, 36));
       await tester.pumpAndSettle();
       await mouse.moveTo(const Offset(10, 10));
-      await tester.pump(const Duration(milliseconds: 1400));
+      await tester.pumpAndSettle();
       expect(engine.currentRate, 1.25);
       expect(miniOpacity().opacity, 1.0);
 
@@ -380,6 +380,8 @@ void main() {
         engine.currentPosition,
         equals(posBeforeSmallFwd + const Duration(seconds: 5)),
       );
+      // 键盘方向键快进不弹出操作面板（细进度条保持可见）
+      expect(miniOpacity().opacity, 1.0);
 
       // 按左键 -> 默认小跳 -5 秒
       await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
@@ -403,6 +405,7 @@ void main() {
         engine.currentPosition,
         equals(posBeforeSmallFwd + const Duration(seconds: 85)),
       );
+      expect(miniOpacity().opacity, 1.0);
 
       // 动态更新自定义时长（小跳 12s / 大跳 90s / 长按 4.0x），无需重启立即生效
       container.read(playerControllerProvider.notifier).applyPlaybackPreferences(

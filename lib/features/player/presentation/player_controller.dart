@@ -444,6 +444,7 @@ class PlayerController extends Notifier<PlayerViewState> {
   bool _enhancementPrefsLoaded = false;
   bool _playbackPrefsLoaded = false;
   bool _disposed = false;
+  double _lastAudibleVolume = 100.0;
 
   /// 播放期间续播进度兜底写盘间隔（暂停、切集、返回、播完及退出应用均会立即落盘，此间隔仅作异常崩溃兜底）。
   static const Duration progressSaveInterval = Duration(seconds: 10);
@@ -1573,11 +1574,31 @@ class PlayerController extends Notifier<PlayerViewState> {
     }
   }
 
-  Future<void> adjustVolume(double delta) {
-    return _engine.setVolume(_engine.currentVolume + delta);
+  Future<void> adjustVolume(double delta) =>
+      setVolume(_engine.currentVolume + delta);
+
+  Future<void> setVolume(double volume) {
+    final clamped = volume.clamp(0.0, 100.0).toDouble();
+    if (clamped > 0) {
+      _lastAudibleVolume = clamped;
+    }
+    return _engine.setVolume(clamped);
   }
 
-  Future<void> setVolume(double volume) => _engine.setVolume(volume);
+  /// 一键静音切换：静音前记住非零音量，取消静音时恢复原音量（若此前过小或为 0 则恢复至 50%）。
+  Future<double> toggleMute() async {
+    final current = _engine.currentVolume;
+    if (current > 0) {
+      if (current >= 5) {
+        _lastAudibleVolume = current;
+      }
+      await _engine.setVolume(0);
+      return 0;
+    }
+    final restored = _lastAudibleVolume >= 5 ? _lastAudibleVolume : 50.0;
+    await _engine.setVolume(restored);
+    return restored;
+  }
 
   Future<void> setRate(double rate) => _engine.setRate(rate);
 

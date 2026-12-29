@@ -1,6 +1,13 @@
 import 'dart:async';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/gestures.dart'
+    show
+        PointerPanZoomEndEvent,
+        PointerPanZoomStartEvent,
+        PointerPanZoomUpdateEvent,
+        PointerScrollEvent,
+        PointerSignalEvent;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -120,8 +127,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   bool _controlsVisible = false;
   bool _isPointerInsideStage = false;
+  bool _isOverlayPopoverOpen = false;
   bool _isDragging = false;
   bool _isCapturingScreenshot = false;
+  bool _volumeHudVisible = false;
+  double _volumeHudValue = 100.0;
+  Timer? _volumeHudTimer;
+  double _wheelVolumeAccumulator = 0.0;
+  DateTime? _lastWheelScrollAt;
+  Duration? _lastWheelEventTimestamp;
   bool _showSideWorkbench = true;
   _SideTab _activeTab = _SideTab.danmaku;
   int _centerFeedbackSeq = 0;
@@ -162,6 +176,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   @override
   void dispose() {
+    _hideTimer?.cancel();
+    _volumeHudTimer?.cancel();
     _holdForwardTimer?.cancel();
     _holdForwardTimer = null;
     if (_holdForwardActive) {
@@ -252,7 +268,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       if (_holdForwardActive) {
         _endHoldForward();
       } else {
-        _showControlsTemporarily();
         unawaited(
           ref.read(playerControllerProvider.notifier).seekSmallForward(),
         );
@@ -288,24 +303,121 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     return KeyEventResult.ignored;
   }
 
+  void _showVolumeHud(double volume) {
+    final clamped = volume.clamp(0.0, 100.0).toDouble();
+    setState(() {
+      _volumeHudValue = clamped;
+      _volumeHudVisible = true;
+    });
+    _volumeHudTimer?.cancel();
+    _volumeHudTimer = Timer(const Duration(milliseconds: 1100), () {
+      if (!mounted) return;
+      setState(() => _volumeHudVisible = false);
+    });
+  }
+
+  bool _canAdjustVolumeByPointer() {
+    if (_isOverlayPopoverOpen || ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    return !ref.read(playerControllerProvider).isPreparing;
+  }
+
+  void _applyPointerVolumeDelta(double delta) {
+    if (delta == 0.0) return;
+    final engine = ref.read(playerEngineProvider);
+    final controller = ref.read(playerControllerProvider.notifier);
+    final next = (engine.currentVolume + delta).clamp(0.0, 100.0).toDouble();
+    controller.setVolume(next);
+    _showVolumeHud(next);
+  }
+
+  /// 视频画面上滚动物理鼠标滚轮调节音量（不弹出底部 OSD，右侧贴边竖条实时指示）：
+  /// - 物理步进滚轮单格（`|dy| >= 10` 或间隔 `>= 60ms` 的单格慢滚，兼容 macOS Retina 慢滚 `1~5px` 小增量）立即步进 `±5%`；
+  /// - 60Hz/120Hz 平滑滚轮连续微增量流（`< 60ms` 且 `|dy| < 10`）按 10px 累计步进 `±5%`。
+  void _handleStagePointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_canAdjustVolumeByPointer()) return;
+
+    final dy = event.scrollDelta.dy;
+    final dx = event.scrollDelta.dx;
+    if (dy == 0 || dx.abs() > dy.abs()) return;
+
+    final now = DateTime.now();
+    final eventTs = event.timeStamp > Duration.zero ? event.timeStamp : null;
+    final int elapsedMs;
+    if (eventTs != null && _lastWheelEventTimestamp != null) {
+      elapsedMs = (eventTs - _lastWheelEventTimestamp!).inMilliseconds.abs();
+    } else if (_lastWheelScrollAt != null) {
+      elapsedMs = now.difference(_lastWheelScrollAt!).inMilliseconds;
+    } else {
+      elapsedMs = 9999;
+    }
+    if (elapsedMs > 400) {
+      _wheelVolumeAccumulator = 0.0;
+    }
+    _lastWheelScrollAt = now;
+    if (eventTs != null) {
+      _lastWheelEventTimestamp = eventTs;
+    }
+
+    if (dy.abs() >= 10.0 || elapsedMs >= 60) {
+      _wheelVolumeAccumulator = 0.0;
+      _applyPointerVolumeDelta(dy < 0 ? 5.0 : -5.0);
+      return;
+    }
+
+    _wheelVolumeAccumulator += -dy;
+    const fineStepPx = 10.0;
+    if (_wheelVolumeAccumulator.abs() >= fineStepPx) {
+      final steps = (_wheelVolumeAccumulator / fineStepPx).truncate();
+      _wheelVolumeAccumulator -= steps * fineStepPx;
+      _applyPointerVolumeDelta(steps * 5.0);
+    }
+  }
+
+  void _handleStagePanZoomStart(PointerPanZoomStartEvent event) {
+    _wheelVolumeAccumulator = 0.0;
+    _lastWheelScrollAt = DateTime.now();
+  }
+
+  /// macOS 触控板双指上下滑动 / Magic Mouse / 平滑滚轮工具在 Flutter 中以 `PointerPanZoomUpdateEvent` 派发。
+  void _handleStagePanZoomUpdate(PointerPanZoomUpdateEvent event) {
+    if (!_canAdjustVolumeByPointer()) return;
+    // 忽略双指捏合缩放与横向滑动
+    if ((event.scale - 1.0).abs() > 0.02) return;
+    final dy = event.panDelta.dy;
+    final dx = event.panDelta.dx;
+    if (dy == 0 || dx.abs() > dy.abs()) return;
+
+    _wheelVolumeAccumulator += -dy;
+    const trackpadStepPx = 14.0;
+    if (_wheelVolumeAccumulator.abs() >= trackpadStepPx) {
+      final steps = (_wheelVolumeAccumulator / trackpadStepPx).truncate();
+      _wheelVolumeAccumulator -= steps * trackpadStepPx;
+      _applyPointerVolumeDelta(steps * 5.0);
+    }
+  }
+
+  void _handleStagePanZoomEnd(PointerPanZoomEndEvent event) {
+    _wheelVolumeAccumulator = 0.0;
+  }
+
+  static const Duration _idleHideControlsDelay = Duration(milliseconds: 1500);
+
   void _onStagePointerEnterOrHover() {
     _isPointerInsideStage = true;
     if (!_controlsVisible) {
       setState(() => _controlsVisible = true);
     }
-    // 全屏模式下无法将鼠标移出屏幕边界，保留 3 秒静止自动隐藏光标与浮层；窗口模式下只要鼠标在视频内即保持显示，移出视频立即渐隐。
-    if (ref.read(playerControllerProvider).isFullscreen) {
-      _scheduleFullscreenIdleHide();
-    } else {
-      _hideTimer?.cancel();
-    }
+    // 窗口模式与全屏模式保持一致（无论播放还是暂停）：鼠标静止 1.5 秒后自动隐藏 OSD 浮层，移出画面立即隐藏。
+    _scheduleIdleHide();
   }
 
   void _onStagePointerExit() {
     _isPointerInsideStage = false;
     _hideTimer?.cancel();
-    // 若用户刚刚点开了倍速或字幕 PopupMenu（压入临时顶层路由导致底层触发 onExit），等菜单关闭后再收起
-    if (ModalRoute.of(context)?.isCurrent == false) {
+    // 若倍速/音量/画质等悬浮弹窗或菜单正处于打开状态，等待其关闭后再收起 OSD
+    if (_isOverlayPopoverOpen || ModalRoute.of(context)?.isCurrent == false) {
       return;
     }
     if (_controlsVisible) {
@@ -323,30 +435,41 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     }
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(milliseconds: 1200), () {
-      if (!mounted || _isPointerInsideStage) return;
+      if (!mounted || _isPointerInsideStage || _isOverlayPopoverOpen) return;
       setState(() => _controlsVisible = false);
     });
   }
 
-  void _scheduleFullscreenIdleHide() {
+  void _scheduleIdleHide() {
     _hideTimer?.cancel();
-    _hideTimer = Timer(const Duration(seconds: 3), () {
+    _hideTimer = Timer(_idleHideControlsDelay, () {
       if (!mounted) return;
-      final isFullscreen = ref.read(playerControllerProvider).isFullscreen;
-      final engine = ref.read(playerEngineProvider);
-      if (isFullscreen && engine.isPlaying) {
+      // 悬浮弹窗/子菜单打开期间保持 OSD 可见，待其关闭后再重新计时收起
+      if (_isOverlayPopoverOpen || ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+      if (_controlsVisible) {
         setState(() => _controlsVisible = false);
       }
     });
   }
 
-  void _onOverlayPopoverClosed() {
+  void _onOverlayPopoverOpenChanged(bool open) {
+    _isOverlayPopoverOpen = open;
+    if (open) {
+      _hideTimer?.cancel();
+      if (!_controlsVisible && mounted) {
+        setState(() => _controlsVisible = true);
+      }
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (!_isPointerInsideStage &&
-          ModalRoute.of(context)?.isCurrent == true &&
-          _controlsVisible) {
+      if (!mounted || _isOverlayPopoverOpen) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if (!_isPointerInsideStage && _controlsVisible) {
         setState(() => _controlsVisible = false);
+      } else if (_isPointerInsideStage && _controlsVisible) {
+        _scheduleIdleHide();
       }
     });
   }
@@ -625,13 +748,25 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     return null;
   }
 
+  static String _formatExtraEpisodeCode(int type, double sort) {
+    final s = sort.truncateToDouble() == sort ? '${sort.toInt()}' : '$sort';
+    final prefix = switch (type) {
+      1 => 'SP',
+      2 => 'OP',
+      3 => 'ED',
+      4 => 'PV',
+      5 => 'MAD',
+      _ => '其它',
+    };
+    return '$prefix $s';
+  }
+
   static String? _formatCurrentEpisodeLabel(
     PlayerViewState viewState,
     BangumiEpisode? matchedEp,
   ) {
-    if (matchedEp != null && matchedEp.type == 1) {
-      final s = matchedEp.sort;
-      return 'SP ${s.truncateToDouble() == s ? s.toInt() : s}';
+    if (matchedEp != null && matchedEp.type != 0) {
+      return _formatExtraEpisodeCode(matchedEp.type, matchedEp.sort);
     }
     return viewState.formattedEpisodeLabel;
   }
@@ -646,14 +781,20 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final engine = ref.watch(playerEngineProvider);
     final controller = ref.read(playerControllerProvider.notifier);
 
-    final stageStack = MouseRegion(
-      onEnter: (_) => _onStagePointerEnterOrHover(),
-      onHover: (_) => _onStagePointerEnterOrHover(),
-      onExit: (_) => _onStagePointerExit(),
-      cursor: (_controlsVisible || viewState.isPreparing || !isFullscreen)
-          ? SystemMouseCursors.basic
-          : SystemMouseCursors.none,
-      child: Stack(
+    final stageStack = Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerSignal: _handleStagePointerSignal,
+      onPointerPanZoomStart: _handleStagePanZoomStart,
+      onPointerPanZoomUpdate: _handleStagePanZoomUpdate,
+      onPointerPanZoomEnd: _handleStagePanZoomEnd,
+      child: MouseRegion(
+        onEnter: (_) => _onStagePointerEnterOrHover(),
+        onHover: (_) => _onStagePointerEnterOrHover(),
+        onExit: (_) => _onStagePointerExit(),
+        cursor: (_controlsVisible || viewState.isPreparing || !isFullscreen)
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.none,
+        child: Stack(
         fit: StackFit.expand,
         children: [
           GestureDetector(
@@ -674,10 +815,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   _centerFeedbackIcon = nextIcon;
                 }
               });
-              if (isFullscreen) {
-                _scheduleFullscreenIdleHide();
-              }
               unawaited(controller.togglePlayOrPause());
+              _scheduleIdleHide();
             },
             onDoubleTap: () {
               controller.toggleFullscreen();
@@ -945,6 +1084,21 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               ),
             ),
 
+          if (!viewState.isPreparing)
+            Positioned(
+              right: 20,
+              top: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: Center(
+                  child: _RightEdgeVolumeHud(
+                    visible: _volumeHudVisible,
+                    volume: _volumeHudValue,
+                  ),
+                ),
+              ),
+            ),
+
           PlayerControlsOverlay(
             visible: _controlsVisible && !viewState.isPreparing,
             showTopBar: isFullscreen,
@@ -954,7 +1108,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             onOpenDanmakuSearch: _openDanmakuSearch,
             onCaptureScreenshot: _captureScreenshot,
             onOpenScreenshotDirectory: _openScreenshotDirectory,
-            onPopoverClosed: _onOverlayPopoverClosed,
+            onPopoverOpenChanged: _onOverlayPopoverOpenChanged,
             onBack: _handleBack,
           ),
 
@@ -977,6 +1131,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               ),
             ),
         ],
+      ),
       ),
     );
 
@@ -1097,33 +1252,35 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       bindings: <ShortcutActivator, VoidCallback>{
         shortcuts.bindingOf(AppShortcutAction.togglePlayPause).toActivator():
             () => guardTextInput(AppShortcutAction.togglePlayPause, () {
-              _showControlsTemporarily();
               controller.togglePlayOrPause();
             }),
         shortcuts.bindingOf(AppShortcutAction.seekBackward).toActivator(): () =>
             guardTextInput(AppShortcutAction.seekBackward, () {
-              _showControlsTemporarily();
               controller.seekSmallBackward();
             }),
         shortcuts.bindingOf(AppShortcutAction.seekLargeBackward).toActivator():
             () => guardTextInput(AppShortcutAction.seekLargeBackward, () {
-              _showControlsTemporarily();
               controller.seekLargeBackward();
             }),
         shortcuts.bindingOf(AppShortcutAction.seekLargeForward).toActivator():
             () => guardTextInput(AppShortcutAction.seekLargeForward, () {
-              _showControlsTemporarily();
               controller.seekLargeForward();
             }),
         shortcuts.bindingOf(AppShortcutAction.volumeUp).toActivator(): () =>
             guardTextInput(AppShortcutAction.volumeUp, () {
-              _showControlsTemporarily();
-              controller.adjustVolume(5);
+              final next = (ref.read(playerEngineProvider).currentVolume + 5)
+                  .clamp(0.0, 100.0)
+                  .toDouble();
+              controller.setVolume(next);
+              _showVolumeHud(next);
             }),
         shortcuts.bindingOf(AppShortcutAction.volumeDown).toActivator(): () =>
             guardTextInput(AppShortcutAction.volumeDown, () {
-              _showControlsTemporarily();
-              controller.adjustVolume(-5);
+              final next = (ref.read(playerEngineProvider).currentVolume - 5)
+                  .clamp(0.0, 100.0)
+                  .toDouble();
+              controller.setVolume(next);
+              _showVolumeHud(next);
             }),
         shortcuts
             .bindingOf(AppShortcutAction.exitFullscreen)
@@ -1435,7 +1592,7 @@ class _PrePlayLoadingOverlay extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   _PrepStepRow(
-                    label: '初始化画质管线（超分 / 补帧）',
+                    label: '初始化画质管线（Anime4K 超分）',
                     done: viewState.enhancementReady,
                     active: viewState.mediaReady && !viewState.enhancementReady,
                   ),
@@ -2067,9 +2224,11 @@ class _PlaylistEpisodesTabState extends ConsumerState<_PlaylistEpisodesTab> {
         final epTitle = matchedEp?.displayTitle ?? '';
         final epOriginalTitle = matchedEp?.secondaryOriginalTitle;
         final String epLabel;
-        if (matchedEp != null && matchedEp.type == 1) {
-          final s = matchedEp.sort;
-          epLabel = 'SP ${s.truncateToDouble() == s ? s.toInt() : s}';
+        if (matchedEp != null && matchedEp.type != 0) {
+          epLabel = _PlayerPageState._formatExtraEpisodeCode(
+            matchedEp.type,
+            matchedEp.sort,
+          );
         } else {
           epLabel = LocalEpisodeCounts.formatShortEpisodeLabel(
                 item,
@@ -2785,6 +2944,121 @@ class _MiniBottomProgressBar extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+/// 播放器右侧贴边居中垂直音量指示器（按 `↑` / `↓` 或滚轮调音量时淡入展示，0% 时展示独立静音图标）。
+class _RightEdgeVolumeHud extends StatelessWidget {
+  const _RightEdgeVolumeHud({required this.visible, required this.volume});
+
+  final bool visible;
+  final double volume;
+
+  static const double _barHeight = 104;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = volume.round().clamp(0, 100);
+    final isMuted = pct <= 0;
+    final fillHeight = _barHeight * (pct / 100.0);
+    final IconData icon = isMuted
+        ? Icons.volume_off_rounded
+        : pct < 50
+            ? Icons.volume_down_rounded
+            : Icons.volume_up_rounded;
+
+    return AnimatedOpacity(
+      key: const Key('player_edge_volume_hud'),
+      opacity: visible ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
+      child: AnimatedSlide(
+        offset: visible ? Offset.zero : const Offset(0.18, 0),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xCC181114),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.16),
+              width: 1,
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x55000000),
+                blurRadius: 16,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: SizedBox(
+            width: 52,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    isMuted ? '静音' : '$pct%',
+                    style: TextStyle(
+                      color: isMuted
+                          ? const Color(0xFFFF8A9B)
+                          : Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: 5.5,
+                    height: _barHeight,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.22),
+                        ),
+                        child: Align(
+                          alignment: Alignment.bottomCenter,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 110),
+                            curve: Curves.easeOutCubic,
+                            width: 5.5,
+                            height: fillHeight,
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.bottomCenter,
+                                end: Alignment.topCenter,
+                                colors: [
+                                  BangumiTheme.primaryPink,
+                                  BangumiTheme.stageAccentPink,
+                                ],
+                              ),
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(999),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Icon(
+                    icon,
+                    key: ValueKey('edge_volume_icon_${isMuted ? 'muted' : 'audible'}'),
+                    size: 20,
+                    color: isMuted ? const Color(0xFFFF8A9B) : Colors.white,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

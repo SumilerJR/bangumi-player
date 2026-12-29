@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/bangumi_popup_menu.dart';
 import '../../../app/bangumi_theme.dart';
 import 'danmaku_controller.dart';
 import 'danmaku_filter_dialog.dart';
@@ -313,60 +314,55 @@ class DanmakuSettingsPopover extends ConsumerWidget {
       );
     }
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+    final countBadge = state.blockedCommentCount > 0
+        ? '${state.comments.length} 条 · 滤 ${state.blockedCommentCount}'
+        : '${state.comments.length} 条';
+
+    return BangumiPopoverPanel(
+      title: '弹幕设置',
+      leadingIcon: cfg.enabled
+          ? Icons.subtitles_rounded
+          : Icons.subtitles_off_outlined,
+      leadingIconColor: cfg.enabled ? accent : secondaryText,
+      badgeText: countBadge,
+      badgeHighlighted: cfg.enabled,
+      dark: dark,
+      contentPadding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (state.dandanEpisodeId != null && state.dandanEpisodeId! > 0)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+              tooltip: '强制刷新弹幕池',
+              onPressed: state.isLoading ? null : notifier.refreshComments,
+              icon: Icon(
+                Icons.refresh_rounded,
+                size: 16,
+                color: secondaryText,
+              ),
+            ),
+          SizedBox(
+            height: 26,
+            child: Transform.scale(
+              scale: 0.78,
+              child: Switch(
+                value: cfg.enabled,
+                activeThumbColor: Colors.white,
+                activeTrackColor: accent,
+                onChanged: (v) =>
+                    notifier.updateConfig(cfg.copyWith(enabled: v)),
+              ),
+            ),
+          ),
+        ],
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(
-                cfg.enabled
-                    ? Icons.subtitles_rounded
-                    : Icons.subtitles_off_outlined,
-                size: 17,
-                color: cfg.enabled ? accent : secondaryText,
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  state.blockedCommentCount > 0
-                      ? '弹幕设置（${state.comments.length} 条 · 已过滤 ${state.blockedCommentCount}）'
-                      : '弹幕设置（${state.comments.length} 条）',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: primaryText,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              if (state.dandanEpisodeId != null && state.dandanEpisodeId! > 0)
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: '强制刷新弹幕池',
-                  onPressed: state.isLoading ? null : notifier.refreshComments,
-                  icon: Icon(
-                    Icons.refresh_rounded,
-                    size: 17,
-                    color: secondaryText,
-                  ),
-                ),
-              Transform.scale(
-                scale: 0.82,
-                child: Switch(
-                  value: cfg.enabled,
-                  activeThumbColor: Colors.white,
-                  activeTrackColor: accent,
-                  onChanged: (v) =>
-                      notifier.updateConfig(cfg.copyWith(enabled: v)),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
           Wrap(
             spacing: 6,
             runSpacing: 6,
