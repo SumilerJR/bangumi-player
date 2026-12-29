@@ -517,10 +517,11 @@ class _SubjectEpisodeListViewState extends State<SubjectEpisodeListView> {
               ],
             ),
 
-          if (visibleExtra.isNotEmpty) ...[
+          for (final group
+              in BangumiDetailedEpisode.groupExtraByType(visibleExtra)) ...[
             const SizedBox(height: 16),
             Text(
-              'SP / 特典与其它章节（${visibleExtra.length}）',
+              '${group.label}（${group.episodes.length}）',
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
@@ -530,11 +531,11 @@ class _SubjectEpisodeListViewState extends State<SubjectEpisodeListView> {
             const SizedBox(height: 8),
             _EpisodeGroupFrame(
               children: [
-                for (var i = 0; i < visibleExtra.length; i++) ...[
+                for (var i = 0; i < group.episodes.length; i++) ...[
                   if (i > 0) const Divider(height: 1),
                   _EpisodeDetailRow(
-                    episode: visibleExtra[i],
-                    localFile: widget.matchFile(visibleExtra[i]),
+                    episode: group.episodes[i],
+                    localFile: widget.matchFile(group.episodes[i]),
                     canSyncBangumi: widget.canSyncBangumi,
                     onPlayFile: widget.onPlayFile,
                     onRestartFile: widget.onRestartFile,
@@ -681,8 +682,7 @@ class _EpisodeDetailRow extends StatelessWidget {
     final status = episode.userStatus;
     final isWatched = status == BangumiEpisodeStatus.watched;
 
-    final String epPrefix =
-        episode.type == 0 ? 'EP ${episode.formattedSort}' : 'SP ${episode.formattedSort}';
+    final String epPrefix = episode.formattedCode;
 
     final (Color badgeBg, Color badgeFg) = switch (status) {
       BangumiEpisodeStatus.watched => (BangumiTheme.primaryPink, Colors.white),
@@ -1044,8 +1044,8 @@ class _QuickCheckInButton extends StatelessWidget {
       _ => '点格子',
     };
     final tooltip = isWatched
-        ? '点击撤销 EP ${episode.formattedSort}「看过」状态'
-        : '点击点亮 EP ${episode.formattedSort} 为「看过」';
+        ? '点击撤销 ${episode.formattedCode}「看过」状态'
+        : '点击点亮 ${episode.formattedCode} 为「看过」';
 
     if (isWatched) {
       return Tooltip(

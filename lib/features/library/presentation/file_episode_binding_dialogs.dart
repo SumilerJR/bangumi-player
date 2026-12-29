@@ -20,9 +20,16 @@ String _formatEpisodeSort(double sort) =>
     sort == sort.truncateToDouble() ? '${sort.toInt()}' : '$sort';
 
 String _formatEpisodeOption(BangumiEpisode ep) {
-  final prefix = ep.type == 1
-      ? 'SP ${_formatEpisodeSort(ep.sort)}'
-      : '第 ${_formatEpisodeSort(ep.sort)} 话';
+  final sortStr = _formatEpisodeSort(ep.sort);
+  final prefix = switch (ep.type) {
+    0 => '第 $sortStr 话',
+    1 => 'SP $sortStr',
+    2 => 'OP $sortStr',
+    3 => 'ED $sortStr',
+    4 => 'PV $sortStr',
+    5 => 'MAD $sortStr',
+    _ => '其它 $sortStr',
+  };
   final title = (ep.nameCn != null && ep.nameCn!.trim().isNotEmpty)
       ? ep.nameCn!.trim()
       : ep.name.trim();

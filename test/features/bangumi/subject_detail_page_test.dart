@@ -179,7 +179,7 @@ void main() {
               Response<Map<String, dynamic>>(
                 requestOptions: options,
                 data: {
-                  'total': 4,
+                  'total': 3,
                   'data': [
                     for (var i = 1; i <= 4; i++)
                       {
@@ -1147,5 +1147,185 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(capturedCancelToken!.isCancelled, isTrue);
     holdGate.complete();
+  });
+
+  testWidgets('详情页按真实章节类型（SP / OP / ED）独立分组展示，评分与吐槽输入框上限对齐 Bangumi 380 字', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 960);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final publicDio = Dio();
+    final authDio = Dio();
+    publicDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/v0/subjects/501234') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'id': 501234,
+                  'name': 'FX戦士くるみちゃん',
+                  'name_cn': 'FX战士久留美',
+                  'date': '2026-10-01',
+                  'platform': 'TV',
+                  'eps': 2,
+                  'total_episodes': 2,
+                },
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<List<dynamic>>(requestOptions: options, data: const []),
+          );
+        },
+      ),
+    );
+    authDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/v0/me') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {'id': 1, 'username': 'demo'},
+              ),
+            );
+            return;
+          }
+          if (options.path == '/v0/users/demo/collections/501234') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'subject_id': 501234,
+                  'subject_type': 2,
+                  'type': BangumiCollectionType.doing,
+                  'rate': 7,
+                  'ep_status': 1,
+                },
+              ),
+            );
+            return;
+          }
+          if (options.path == '/v0/users/-/collections/501234/episodes') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'total': 3,
+                  'data': [
+                    {
+                      'type': BangumiEpisodeStatus.watched,
+                      'episode': {
+                        'id': 1001,
+                        'subject_id': 501234,
+                        'type': 0,
+                        'sort': 1,
+                        'name': 'EP 1',
+                      },
+                    },
+                    {
+                      'type': BangumiEpisodeStatus.none,
+                      'episode': {
+                        'id': 1002,
+                        'subject_id': 501234,
+                        'type': 2,
+                        'sort': 1,
+                        'name': 'OP Theme',
+                      },
+                    },
+                    {
+                      'type': BangumiEpisodeStatus.none,
+                      'episode': {
+                        'id': 1003,
+                        'subject_id': 501234,
+                        'type': 3,
+                        'sort': 1,
+                        'name': r'$ · ¥ · €',
+                      },
+                    },
+                  ],
+                },
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<void>(requestOptions: options, statusCode: 204),
+          );
+        },
+      ),
+    );
+
+    final detailService = BangumiSubjectDetailService(
+      publicDio: publicDio,
+      authDio: authDio,
+      settingsRepo: _FakeSettingsRepo(token: 'pat-token'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bangumiSubjectDetailServiceProvider.overrideWithValue(detailService),
+          collectionAccountProvider.overrideWith(_NullAccount.new),
+          localAnimeIndexProvider.overrideWith((_) => Stream.value(const {})),
+        ],
+        child: const MaterialApp(home: SubjectDetailPage(subjectId: 501234)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. 格子视图：不再合并为「SP / 特典与其它章节」，而是按真实类型独立分节显示 OP 与 ED
+    expect(find.text('SP / 特典与其它章节'), findsNothing);
+    expect(find.text('片头曲 (OP)'), findsOneWidget);
+    expect(find.text('片尾曲 (ED)'), findsOneWidget);
+    expect(find.text('特别篇 (SP)'), findsNothing);
+
+    // 2. 切到详单视图：同样按 OP / ED 独立分组，且徽标前缀准确为 OP 01 / ED 01（不再错标为 SP 01）
+    await tester.ensureVisible(find.text('详单'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('详单'));
+    await tester.pumpAndSettle();
+    expect(find.text('片头曲 (OP)（1）'), findsOneWidget);
+    expect(find.text('片尾曲 (ED)（1）'), findsOneWidget);
+    expect(find.text('OP 01'), findsOneWidget);
+    expect(find.text('ED 01'), findsOneWidget);
+    expect(find.text('SP 01'), findsNothing);
+
+    // 3. 打开「评分与吐槽」弹窗：吐槽输入框上限为 Bangumi 官方 380 字
+    await tester.ensureVisible(find.textContaining('我的评分 7'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('我的评分 7'));
+    await tester.pumpAndSettle();
+    final commentField = tester.widget<TextField>(find.byType(TextField).last);
+    expect(commentField.maxLength, 380);
+    expect(find.textContaining('最多 380 字'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // 4. 宽屏点击章节格子打开单集弹窗：采用左右分栏（左信息操作，右全高吐槽讨论）
+    await tester.ensureVisible(find.text('格子'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('格子'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('01').first);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('episode_action_dialog_split')),
+      findsOneWidget,
+    );
+    final leftRect = tester.getRect(
+      find.byKey(const ValueKey('episode_dialog_left_pane')),
+    );
+    final rightRect = tester.getRect(
+      find.byKey(const ValueKey('episode_dialog_right_pane')),
+    );
+    expect(rightRect.left, greaterThan(leftRect.right));
+    expect(rightRect.height, greaterThan(400));
   });
 }

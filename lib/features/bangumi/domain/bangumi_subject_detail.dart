@@ -312,13 +312,54 @@ class BangumiDetailedEpisode {
     return raw.isNotEmpty ? raw : '第 $formattedSort 话';
   }
 
-  String get typeSectionLabel => switch (type) {
+  /// Bangumi 章节类型的短码前缀（`0=EP`, `1=SP`, `2=OP`, `3=ED`, `4=PV`, `5=MAD`）。
+  static String shortCodeOfType(int type) => switch (type) {
+        0 => 'EP',
+        1 => 'SP',
+        2 => 'OP',
+        3 => 'ED',
+        4 => 'PV',
+        5 => 'MAD',
+        _ => '其它',
+      };
+
+  /// Bangumi 章节类型的分组标题文案。
+  static String sectionLabelOfType(int type) => switch (type) {
         0 => '本篇',
         1 => '特别篇 (SP)',
         2 => '片头曲 (OP)',
         3 => '片尾曲 (ED)',
+        4 => '预告 / 宣传 (PV)',
+        5 => 'MAD',
         _ => '其它章节',
       };
+
+  String get typeShortCode => shortCodeOfType(type);
+
+  /// 带真实类型前缀的章节编号，如 `EP 08`、`SP 01`、`OP 01`、`ED 01`。
+  String get formattedCode => '$typeShortCode $formattedSort';
+
+  String get typeSectionLabel => sectionLabelOfType(type);
+
+  /// 将非本篇章节按真实 `type` 拆分为独立分组（按 `SP → OP → ED → PV → MAD → 其它` 顺序，仅保留有数据的分组）。
+  static List<({int type, String label, List<BangumiDetailedEpisode> episodes})>
+      groupExtraByType(List<BangumiDetailedEpisode> extras) {
+    if (extras.isEmpty) return const [];
+    final buckets = <int, List<BangumiDetailedEpisode>>{};
+    for (final ep in extras) {
+      final bucketKey = (ep.type >= 1 && ep.type <= 5) ? ep.type : 6;
+      (buckets[bucketKey] ??= <BangumiDetailedEpisode>[]).add(ep);
+    }
+    final orderedKeys = buckets.keys.toList()..sort();
+    return [
+      for (final typeKey in orderedKeys)
+        (
+          type: typeKey,
+          label: sectionLabelOfType(typeKey),
+          episodes: List<BangumiDetailedEpisode>.unmodifiable(buckets[typeKey]!),
+        ),
+    ];
+  }
 
   BangumiDetailedEpisode copyWith({int? userStatus}) {
     return BangumiDetailedEpisode(
