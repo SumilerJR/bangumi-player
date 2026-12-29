@@ -157,4 +157,40 @@ void main() {
     expect(spy.readCalls, 0);
     expect(spy.writeCalls, 0);
   });
+
+  test('PlaybackPreferencesConfig 正确持久化与回退默认截图路径命名模板', () async {
+    final repo = SettingsRepository(
+      storage: _SpySecureStorage(),
+      supportDirProvider: () async => tempDir,
+      useLocalFileOnly: true,
+    );
+
+    final initial = await repo.loadPlaybackPreferences();
+    expect(
+      initial.screenshotPathTemplate,
+      PlaybackPreferencesConfig.defaultScreenshotPathTemplate,
+    );
+
+    const customTemplate = '{title}-{subject_id}/{ep}_{ep_title}_{pos}_{danmaku}';
+    await repo.savePlaybackPreferences(
+      initial.copyWith(
+        screenshotDirectory: '/tmp/anime-shots',
+        screenshotPathTemplate: customTemplate,
+      ),
+    );
+
+    final loaded = await repo.loadPlaybackPreferences();
+    expect(loaded.screenshotDirectory, '/tmp/anime-shots');
+    expect(loaded.screenshotPathTemplate, customTemplate);
+
+    // 传入空模板时自动安全回退默认模板
+    await repo.savePlaybackPreferences(
+      loaded.copyWith(screenshotPathTemplate: '   '),
+    );
+    final reset = await repo.loadPlaybackPreferences();
+    expect(
+      reset.screenshotPathTemplate,
+      PlaybackPreferencesConfig.defaultScreenshotPathTemplate,
+    );
+  });
 }

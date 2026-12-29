@@ -458,14 +458,49 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   Future<void> _openScreenshotDirectory() async {
     try {
       final prefs = ref.read(playbackPreferencesProvider).asData?.value;
-      final dir = await VideoScreenshotService.resolveSaveDirectory(
+      final rootDir = await VideoScreenshotService.resolveSaveDirectory(
         customDirectory: prefs?.screenshotDirectory,
       );
-      final opened = await ExternalUrlLauncher.openLocalDirectory(dir.path);
+      var targetPath = rootDir.path;
+      final viewState = ref.read(playerControllerProvider);
+      if (viewState.filePath != null) {
+        final danmakuState = ref.read(danmakuControllerProvider);
+        final effectiveSubjectId =
+            viewState.bgmSubjectId ??
+            viewState.playlist.map((f) => f.bgmSubjectId).nonNulls.firstOrNull;
+        final bgmEpisodes = (effectiveSubjectId != null && effectiveSubjectId > 0)
+            ? (ref
+                      .read(playerPlaylistEpisodesProvider(effectiveSubjectId))
+                      .asData
+                      ?.value ??
+                  const <BangumiEpisode>[])
+            : const <BangumiEpisode>[];
+        final currentEp = _matchCurrentEpisode(viewState, bgmEpisodes);
+        final baseTitle =
+            viewState.subjectTitle ??
+            danmakuState.animeTitle ??
+            p.basenameWithoutExtension(viewState.fileName ?? 'Bangumi');
+        final resolved = VideoScreenshotService.resolvePathFromTemplate(
+          template: prefs?.screenshotPathTemplate,
+          baseTitle: baseTitle,
+          subjectId: effectiveSubjectId,
+          episodeSort: currentEp?.sort ?? viewState.parsedEpisode,
+          episodeType: currentEp?.type,
+          episodeLabel: _formatCurrentEpisodeLabel(viewState, currentEp),
+          episodeTitle: currentEp?.displayTitle,
+          position: Duration.zero,
+          mode: VideoScreenshotMode.cleanVideo,
+        );
+        targetPath = VideoScreenshotService.resolveExistingSubdirectoryPath(
+          rootDir,
+          resolved.subDirectories,
+        );
+      }
+      final opened = await ExternalUrlLauncher.openLocalDirectory(targetPath);
       if (mounted && !opened) {
         BangumiToast.show(
           context,
-          '截图目录：${dir.path}',
+          '截图目录：$targetPath',
           type: BangumiToastType.info,
         );
       }
@@ -497,6 +532,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       final danmakuState = ref.read(danmakuControllerProvider);
       final prefs = ref.read(playbackPreferencesProvider).asData?.value;
       final dpr = MediaQuery.devicePixelRatioOf(context);
+      final effectiveSubjectId =
+          viewState.bgmSubjectId ??
+          viewState.playlist.map((f) => f.bgmSubjectId).nonNulls.firstOrNull;
+      final bgmEpisodes = (effectiveSubjectId != null && effectiveSubjectId > 0)
+          ? (ref
+                    .read(playerPlaylistEpisodesProvider(effectiveSubjectId))
+                    .asData
+                    ?.value ??
+                const <BangumiEpisode>[])
+          : const <BangumiEpisode>[];
+      final currentEp = _matchCurrentEpisode(viewState, bgmEpisodes);
       final baseTitle =
           viewState.subjectTitle ??
           danmakuState.animeTitle ??
@@ -509,9 +555,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         engine: engine,
         devicePixelRatio: dpr,
         baseTitle: baseTitle,
-        episodeLabel: viewState.formattedEpisodeLabel,
+        subjectId: effectiveSubjectId,
+        episodeSort: currentEp?.sort ?? viewState.parsedEpisode,
+        episodeType: currentEp?.type,
+        episodeLabel: _formatCurrentEpisodeLabel(viewState, currentEp),
+        episodeTitle: currentEp?.displayTitle,
         position: engine.currentPosition,
         customSaveDirectory: prefs?.screenshotDirectory,
+        pathTemplate: prefs?.screenshotPathTemplate,
         danmakuEnabled: danmakuState.config.enabled,
       );
 

@@ -56,6 +56,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   final _bangumiPatController = TextEditingController();
   final _vapourSynthPathController = TextEditingController();
   final _screenshotDirController = TextEditingController();
+  final _screenshotTemplateController = TextEditingController(
+    text: PlaybackPreferencesConfig.defaultScreenshotPathTemplate,
+  );
   final _smallSeekController = TextEditingController();
   final _largeSeekController = TextEditingController();
 
@@ -159,6 +162,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     _bangumiPatController.dispose();
     _vapourSynthPathController.dispose();
     _screenshotDirController.dispose();
+    _screenshotTemplateController.dispose();
     _smallSeekController.dispose();
     _largeSeekController.dispose();
     super.dispose();
@@ -193,6 +197,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   void _syncPlaybackPreferences(PlaybackPreferencesConfig config) {
     if (_playbackPrefsInitialized) return;
     _screenshotDirController.text = config.screenshotDirectory;
+    _screenshotTemplateController.text = config.screenshotPathTemplate;
     _autoPlayNextEpisode = config.autoPlayNextEpisode;
     _showMiniProgressBar = config.showMiniProgressBar;
     _smallSeekSeconds = config.smallSeekSeconds;
@@ -203,8 +208,35 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     _playbackPrefsInitialized = true;
   }
 
+  void _insertScreenshotToken(String token) {
+    final text = _screenshotTemplateController.text;
+    final sel = _screenshotTemplateController.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
+    final before = text.substring(0, start);
+    final after = text.substring(end);
+    final needSeparator = before.isNotEmpty &&
+        !before.endsWith('/') &&
+        !before.endsWith('-') &&
+        !before.endsWith('_') &&
+        !before.endsWith(' ') &&
+        !before.endsWith('[') &&
+        !before.endsWith('(');
+    final insertion = needSeparator ? '_$token' : token;
+    final nextText = '$before$insertion$after';
+    setState(() {
+      _screenshotTemplateController.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(
+          offset: before.length + insertion.length,
+        ),
+      );
+    });
+  }
+
   Future<void> _savePlaybackPreferences({
     bool resetScreenshotDir = false,
+    bool resetScreenshotTemplate = false,
     bool resetSeekAndSpeed = false,
     String? toastMessage,
   }) async {
@@ -212,6 +244,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
         resetScreenshotDir ? '' : _screenshotDirController.text.trim();
     if (resetScreenshotDir) {
       _screenshotDirController.clear();
+    }
+
+    final rawTemplate = resetScreenshotTemplate
+        ? PlaybackPreferencesConfig.defaultScreenshotPathTemplate
+        : _screenshotTemplateController.text.trim();
+    final nextTemplate = rawTemplate.isNotEmpty
+        ? rawTemplate
+        : PlaybackPreferencesConfig.defaultScreenshotPathTemplate;
+    if (resetScreenshotTemplate || rawTemplate.isEmpty) {
+      _screenshotTemplateController.text = nextTemplate;
     }
 
     int nextSmall;
@@ -246,6 +288,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
 
     final config = PlaybackPreferencesConfig(
       screenshotDirectory: nextDir,
+      screenshotPathTemplate: nextTemplate,
       autoPlayNextEpisode: _autoPlayNextEpisode,
       showMiniProgressBar: _showMiniProgressBar,
       smallSeekSeconds: nextSmall,
@@ -257,11 +300,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     if (mounted) {
       _showToast(
         toastMessage ??
-            (resetScreenshotDir
-                ? '已恢复默认截图保存目录'
-                : resetSeekAndSpeed
-                    ? '已恢复默认快进时长与长按倍速'
-                    : '已保存播放体验与截图偏好'),
+            (resetScreenshotDir && resetScreenshotTemplate
+                ? '已恢复默认截图目录与命名模板'
+                : resetScreenshotDir
+                    ? '已恢复默认截图保存目录'
+                    : resetScreenshotTemplate
+                        ? '已恢复默认截图命名模板'
+                        : resetSeekAndSpeed
+                            ? '已恢复默认快进时长与长按倍速'
+                            : '已保存播放体验与截图偏好'),
         type: BangumiToastType.success,
       );
     }
@@ -1582,13 +1629,154 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                     ],
                   ),
                   const Divider(height: 24),
+                  Text(
+                    '截图保存目录与路径命名模板',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '支持使用 / 划分子文件夹（默认按番剧分目录）；空参数（如未关联 Bangumi ID 或原画直出）会自动折叠多余分隔符。快捷键 $cleanShotKey 纯净无弹幕 / $fullShotKey 完整含弹幕。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _screenshotDirController,
-                    decoration: InputDecoration(
-                      labelText: '截图保存目录（留空则默认存入系统图片目录 Pictures/BangumiPlayer）',
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText:
+                          '截图保存根目录（留空则默认存入系统图片目录 Pictures/BangumiPlayer）',
+                      hintText: '支持自定义绝对路径，例如 /Users/name/Pictures/AnimeShots',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final preset
+                          in VideoScreenshotService.templatePresets)
+                        ChoiceChip(
+                          label: Text(preset.label),
+                          selected:
+                              _screenshotTemplateController.text.trim() ==
+                                  preset.template,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) {
+                            setState(() {
+                              _screenshotTemplateController.text =
+                                  preset.template;
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const Key('settings_screenshot_template_field'),
+                    controller: _screenshotTemplateController,
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (_) => _savePlaybackPreferences(),
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12.5,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: '子目录与文件命名模板',
                       hintText:
-                          '支持自定义绝对路径；快捷键 $cleanShotKey 纯净无弹幕 / $fullShotKey 完整含弹幕',
-                      border: const OutlineInputBorder(),
+                          PlaybackPreferencesConfig.defaultScreenshotPathTemplate,
+                      suffixText: '.png',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    '点击参数即可插入到当前光标位置：',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final item in VideoScreenshotService.templateTokens)
+                        Tooltip(
+                          message: '${item.label}（示例：${item.example}）',
+                          waitDuration: const Duration(milliseconds: 300),
+                          child: ActionChip(
+                            label: Text(
+                              '${item.token} ${item.label}',
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 0,
+                            ),
+                            onPressed: () => _insertScreenshotToken(item.token),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    key: const Key('settings_screenshot_template_preview'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: BangumiTheme.sakuraSoft.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: BangumiTheme.sakuraBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.preview_rounded,
+                              size: 15,
+                              color: BangumiTheme.primaryPink,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '实时路径预览',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelMedium
+                                  ?.copyWith(
+                                    color: BangumiTheme.onSakuraDark,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '纯净超分：${VideoScreenshotService.buildPreviewPath(template: _screenshotTemplateController.text, customRootDirectory: _screenshotDirController.text, mode: VideoScreenshotMode.cleanVideo)}',
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11.5,
+                            color: Color(0xFF3A282C),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '含弹幕：　${VideoScreenshotService.buildPreviewPath(template: _screenshotTemplateController.text, customRootDirectory: _screenshotDirController.text, mode: VideoScreenshotMode.withDanmaku)}',
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11.5,
+                            color: Color(0xFF6B555A),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -1599,7 +1787,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                       FilledButton.icon(
                         onPressed: _savePlaybackPreferences,
                         icon: const Icon(Icons.save_outlined, size: 18),
-                        label: const Text('保存截图目录'),
+                        label: const Text('保存截图配置'),
                       ),
                       OutlinedButton.icon(
                         onPressed: _openScreenshotDir,
@@ -1607,9 +1795,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                         label: const Text('打开截图目录'),
                       ),
                       OutlinedButton(
-                        onPressed: () =>
-                            _savePlaybackPreferences(resetScreenshotDir: true),
-                        child: const Text('恢复默认目录'),
+                        onPressed: () => _savePlaybackPreferences(
+                          resetScreenshotDir: true,
+                          resetScreenshotTemplate: true,
+                        ),
+                        child: const Text('恢复默认目录与模板'),
                       ),
                     ],
                   ),

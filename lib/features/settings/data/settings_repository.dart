@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/network/dandan_auth_interceptor.dart';
 import '../../../core/player/player_engine.dart';
+import '../../../core/player/video_screenshot_service.dart';
 import '../../bangumi/domain/bangumi_models.dart';
 import '../../danmaku/domain/danmaku_models.dart';
 import '../domain/app_shortcuts.dart';
@@ -92,12 +93,16 @@ class BangumiSettingsConfig {
 class PlaybackPreferencesConfig {
   const PlaybackPreferencesConfig({
     this.screenshotDirectory = '',
+    this.screenshotPathTemplate = VideoScreenshotService.defaultPathTemplate,
     this.autoPlayNextEpisode = true,
     this.showMiniProgressBar = true,
     this.smallSeekSeconds = defaultSmallSeekSeconds,
     this.largeSeekSeconds = defaultLargeSeekSeconds,
     this.holdSpeedRate = defaultHoldSpeedRate,
   });
+
+  static const String defaultScreenshotPathTemplate =
+      VideoScreenshotService.defaultPathTemplate;
 
   static const int defaultSmallSeekSeconds = 5;
   static const int minSmallSeekSeconds = 1;
@@ -112,6 +117,9 @@ class PlaybackPreferencesConfig {
 
   /// 自定义截图保存目录；为空时自动解析系统默认图片目录（`Pictures/BangumiPlayer`）。
   final String screenshotDirectory;
+
+  /// 截图子目录与文件命名模板（支持 `/` 分层及 `{title}` / `{subject_id}` / `{ep}` 等占位符）。
+  final String screenshotPathTemplate;
 
   /// 当前集播放完毕后是否自动连播下一集（默认开启）。
   final bool autoPlayNextEpisode;
@@ -141,6 +149,7 @@ class PlaybackPreferencesConfig {
 
   PlaybackPreferencesConfig copyWith({
     String? screenshotDirectory,
+    String? screenshotPathTemplate,
     bool? autoPlayNextEpisode,
     bool? showMiniProgressBar,
     int? smallSeekSeconds,
@@ -149,6 +158,8 @@ class PlaybackPreferencesConfig {
   }) {
     return PlaybackPreferencesConfig(
       screenshotDirectory: screenshotDirectory ?? this.screenshotDirectory,
+      screenshotPathTemplate:
+          screenshotPathTemplate ?? this.screenshotPathTemplate,
       autoPlayNextEpisode: autoPlayNextEpisode ?? this.autoPlayNextEpisode,
       showMiniProgressBar: showMiniProgressBar ?? this.showMiniProgressBar,
       smallSeekSeconds: smallSeekSeconds != null
@@ -168,6 +179,7 @@ class PlaybackPreferencesConfig {
       identical(this, other) ||
       other is PlaybackPreferencesConfig &&
           other.screenshotDirectory == screenshotDirectory &&
+          other.screenshotPathTemplate == screenshotPathTemplate &&
           other.autoPlayNextEpisode == autoPlayNextEpisode &&
           other.showMiniProgressBar == showMiniProgressBar &&
           other.smallSeekSeconds == smallSeekSeconds &&
@@ -177,6 +189,7 @@ class PlaybackPreferencesConfig {
   @override
   int get hashCode => Object.hash(
         screenshotDirectory,
+        screenshotPathTemplate,
         autoPlayNextEpisode,
         showMiniProgressBar,
         smallSeekSeconds,
@@ -519,9 +532,14 @@ class SettingsRepository {
         final rawSmall = (decoded['smallSeekSeconds'] as num?)?.round();
         final rawLarge = (decoded['largeSeekSeconds'] as num?)?.round();
         final rawHold = (decoded['holdSpeedRate'] as num?)?.toDouble();
+        final rawTemplate =
+            (decoded['screenshotPathTemplate'] as String?)?.trim() ?? '';
         return PlaybackPreferencesConfig(
           screenshotDirectory:
               (decoded['screenshotDirectory'] as String?)?.trim() ?? '',
+          screenshotPathTemplate: rawTemplate.isNotEmpty
+              ? rawTemplate
+              : PlaybackPreferencesConfig.defaultScreenshotPathTemplate,
           autoPlayNextEpisode: decoded['autoPlayNextEpisode'] != false,
           showMiniProgressBar: decoded['showMiniProgressBar'] != false,
           smallSeekSeconds: rawSmall != null
@@ -542,8 +560,12 @@ class SettingsRepository {
   Future<void> savePlaybackPreferences(PlaybackPreferencesConfig config) async {
     try {
       final file = await _playbackPreferencesFile();
+      final rawTemplate = config.screenshotPathTemplate.trim();
       final payload = <String, Object>{
         'screenshotDirectory': config.screenshotDirectory.trim(),
+        'screenshotPathTemplate': rawTemplate.isNotEmpty
+            ? rawTemplate
+            : PlaybackPreferencesConfig.defaultScreenshotPathTemplate,
         'autoPlayNextEpisode': config.autoPlayNextEpisode,
         'showMiniProgressBar': config.showMiniProgressBar,
         'smallSeekSeconds':

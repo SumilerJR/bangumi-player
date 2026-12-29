@@ -66,6 +66,44 @@ class VideoScreenshotResult {
   String get resolutionLabel => '$width×$height';
 }
 
+/// 截图路径与命名模板支持的参数元信息（供解析引擎与设置页可点击参数标签共用）。
+class VideoScreenshotTemplateToken {
+  const VideoScreenshotTemplateToken({
+    required this.token,
+    required this.label,
+    required this.example,
+  });
+
+  final String token;
+  final String label;
+  final String example;
+}
+
+/// 设置页快捷模板预设。
+class VideoScreenshotTemplatePreset {
+  const VideoScreenshotTemplatePreset({
+    required this.label,
+    required this.template,
+  });
+
+  final String label;
+  final String template;
+}
+
+/// 模板解析后的安全相对路径（相对于用户配置的截图根目录）。
+class ResolvedScreenshotPath {
+  const ResolvedScreenshotPath({
+    required this.subDirectories,
+    required this.fileName,
+  });
+
+  final List<String> subDirectories;
+  final String fileName;
+
+  String get relativePosixPath =>
+      [...subDirectories, fileName].join('/');
+}
+
 /// 跨平台（macOS / Windows）视频帧高分截图与弹幕合成服务：
 /// - 优先通过 `RepaintBoundary` 捕获 `media_kit_video` GPU 纹理层，完整保留 Anime4K GLSL 4K 超分、
 ///   VapourSynth 补帧当前帧与 `libass` 矢量字幕；
@@ -77,6 +115,95 @@ class VideoScreenshotService {
 
   /// 单边最大输出分辨率限制（覆盖 4K `3840×2160`，防止超宽屏内存暴涨）。
   static const int maxCaptureDimension = 3840;
+
+  /// 默认截图子目录与文件命名模板：
+  /// 按作品单层分目录（`作品名-BangumiID`），文件名为 `EP08_06m44s_20261228-182209_4K_DM.png`（空参数自动折叠）。
+  static const String defaultPathTemplate =
+      '{title}-{subject_id}/{ep}_{pos}_{datetime}_{quality}_{danmaku}';
+
+  /// 含弹幕截图在 `{danmaku}` 占位符中的短标识（与 `EP08` / `SP01` / `4K` 保持统一大写英文风格）。
+  static const String danmakuFileTag = 'DM';
+
+  /// 模板支持的全部可用参数清单（供设置页渲染可点击插入胶囊与说明）。
+  static const List<VideoScreenshotTemplateToken> templateTokens = [
+    VideoScreenshotTemplateToken(
+      token: '{title}',
+      label: '作品名',
+      example: 'FX战士久留美',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{subject_id}',
+      label: 'Bangumi ID',
+      example: '501234',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{ep}',
+      label: '剧集编号',
+      example: 'EP08 / SP01',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{ep_title}',
+      label: '单集标题',
+      example: '没有未实现损失最棒了',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{pos}',
+      label: '片内时间(秒)',
+      example: '06m44s',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{pos_ms}',
+      label: '片内时间(厘秒)',
+      example: '06m44.57s',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{datetime}',
+      label: '截图时间',
+      example: '20261228-182209',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{date}',
+      label: '截图日期',
+      example: '2026-12-28',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{time}',
+      label: '截图时刻',
+      example: '18-22-09',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{quality}',
+      label: '超分画质',
+      example: '4K / 4K-HQ',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{danmaku}',
+      label: '含弹幕标记',
+      example: 'DM',
+    ),
+    VideoScreenshotTemplateToken(
+      token: '{res}',
+      label: '分辨率',
+      example: '3840x2160',
+    ),
+  ];
+
+  /// 设置页提供的一键切换常用路径模板预设。
+  static const List<VideoScreenshotTemplatePreset> templatePresets = [
+    VideoScreenshotTemplatePreset(
+      label: '番剧分目录（默认）',
+      template: defaultPathTemplate,
+    ),
+    VideoScreenshotTemplatePreset(
+      label: '番剧分目录 + 单集标题',
+      template:
+          '{title}-{subject_id}/{ep}_{ep_title}_{pos}_{datetime}_{quality}_{danmaku}',
+    ),
+    VideoScreenshotTemplatePreset(
+      label: '扁平不建子文件夹',
+      template: '{title}_{ep}_{pos}_{datetime}_{quality}_{danmaku}',
+    ),
+  ];
 
   /// 解析默认截图目录：优先使用用户系统图片目录 `Pictures/BangumiPlayer`，不可用时回退至应用文档目录。
   static Future<Directory> resolveSaveDirectory({
@@ -234,46 +361,320 @@ class VideoScreenshotService {
     return opaqueCount > 0 && nonZeroRgbCount > 0;
   }
 
-  /// 生成跨平台安全文件名，例如：`孤独摇滚_第08话_14-22-350_4K_弹幕.png`。
+  /// 格式化规范英文剧集编号：正片 `EP08`（小数集 `EP12.5`）、特典 `SP01`、`OP01`、`ED01`。
+  static String formatEpisodeCode({
+    double? episodeSort,
+    int? episodeType,
+    String? episodeLabel,
+  }) {
+    String formatNumber(double n) {
+      if (n.truncateToDouble() == n) {
+        final v = n.toInt();
+        return v < 10 ? v.toString().padLeft(2, '0') : '$v';
+      }
+      return n.toString();
+    }
+
+    if (episodeSort != null && episodeSort.isFinite && episodeSort > 0) {
+      final prefix = switch (episodeType) {
+        1 => 'SP',
+        2 => 'OP',
+        3 => 'ED',
+        4 => 'PV',
+        5 => 'MAD',
+        6 => 'OTHER',
+        _ => 'EP',
+      };
+      return '$prefix${formatNumber(episodeSort)}';
+    }
+
+    final raw = episodeLabel?.trim() ?? '';
+    if (raw.isEmpty) return '';
+
+    final specialMatch = RegExp(
+      r'^(SP|OVA|OAD|OP|ED|PV|EP)\s*(\d+(?:\.\d+)?)$',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    if (specialMatch != null) {
+      final prefix = specialMatch.group(1)!.toUpperCase();
+      final numVal = double.tryParse(specialMatch.group(2)!);
+      if (numVal != null && numVal > 0) {
+        return '$prefix${formatNumber(numVal)}';
+      }
+    }
+
+    final cnMatch = RegExp(
+      r'^第\s*(\d+(?:\.\d+)?)\s*[话話集]$',
+    ).firstMatch(raw);
+    if (cnMatch != null) {
+      final numVal = double.tryParse(cnMatch.group(1)!);
+      if (numVal != null && numVal > 0) {
+        return 'EP${formatNumber(numVal)}';
+      }
+    }
+
+    return _sanitizePathComponent(raw.replaceAll(' ', ''), fallback: '');
+  }
+
+  /// 格式化片内播放时间（秒级字母单位）：`06m44s`，超过 1 小时自动为 `1h06m44s`。
+  static String formatPositionCompact(Duration position) {
+    final totalSec = position.isNegative ? 0 : position.inSeconds;
+    final hours = totalSec ~/ 3600;
+    final minutes = (totalSec % 3600) ~/ 60;
+    final seconds = totalSec % 60;
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = seconds.toString().padLeft(2, '0');
+    return hours > 0 ? '${hours}h${mm}m${ss}s' : '${mm}m${ss}s';
+  }
+
+  /// 格式化片内播放时间（厘秒精度）：`06m44.57s`，超过 1 小时为 `1h06m44.57s`。
+  static String formatPositionCentis(Duration position) {
+    final totalMs = position.isNegative ? 0 : position.inMilliseconds;
+    final hours = totalMs ~/ 3600000;
+    final minutes = (totalMs % 3600000) ~/ 60000;
+    final seconds = (totalMs % 60000) ~/ 1000;
+    final centis = (totalMs % 1000) ~/ 10;
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = seconds.toString().padLeft(2, '0');
+    final cc = centis.toString().padLeft(2, '0');
+    return hours > 0 ? '${hours}h${mm}m$ss.${cc}s' : '${mm}m$ss.${cc}s';
+  }
+
+  /// 将 Anime4K 预设转换为紧凑干净的英文文件名画质标记（原画直出返回空串）。
+  static String formatQualityTag(ShaderPreset preset) {
+    return switch (preset) {
+      ShaderPreset.off => '',
+      ShaderPreset.anime4kRestore => 'Restore',
+      ShaderPreset.anime4kFast => '4K',
+      ShaderPreset.anime4kSoft => '4K-Soft',
+      ShaderPreset.anime4kQuality => '4K-HQ',
+    };
+  }
+
+  /// 按路径模板解析相对子目录列表与安全文件名（自动折叠空参数相邻分隔符并阻断路径穿越）。
+  static ResolvedScreenshotPath resolvePathFromTemplate({
+    String? template,
+    required String baseTitle,
+    int? subjectId,
+    double? episodeSort,
+    int? episodeType,
+    String? episodeLabel,
+    String? episodeTitle,
+    required Duration position,
+    DateTime? capturedAt,
+    required VideoScreenshotMode mode,
+    String? qualityTag,
+    int? width,
+    int? height,
+  }) {
+    final effectiveTemplate =
+        (template != null && template.trim().isNotEmpty)
+            ? template.trim()
+            : defaultPathTemplate;
+    final ts = capturedAt ?? DateTime.now();
+
+    final yyyy = ts.year.toString().padLeft(4, '0');
+    final mo = ts.month.toString().padLeft(2, '0');
+    final dd = ts.day.toString().padLeft(2, '0');
+    final hh = ts.hour.toString().padLeft(2, '0');
+    final mi = ts.minute.toString().padLeft(2, '0');
+    final ss = ts.second.toString().padLeft(2, '0');
+
+    final safeTitle = _sanitizePathComponent(baseTitle, fallback: 'Bangumi');
+    final safeSubjectId =
+        (subjectId != null && subjectId > 0) ? '$subjectId' : '';
+    final safeEp = formatEpisodeCode(
+      episodeSort: episodeSort,
+      episodeType: episodeType,
+      episodeLabel: episodeLabel,
+    );
+    final safeEpTitle =
+        (episodeTitle != null && episodeTitle.trim().isNotEmpty)
+            ? _sanitizePathComponent(
+                episodeTitle,
+                fallback: '',
+                maxLength: 36,
+              )
+            : '';
+    final safeQuality = (qualityTag != null && qualityTag.trim().isNotEmpty)
+        ? _sanitizePathComponent(
+            qualityTag.trim().replaceAll(' ', '-'),
+            fallback: '',
+            maxLength: 20,
+          )
+        : '';
+    final safeDanmaku =
+        mode == VideoScreenshotMode.withDanmaku ? danmakuFileTag : '';
+    final safeRes =
+        (width != null && height != null && width > 0 && height > 0)
+            ? '${width}x$height'
+            : '';
+
+    final values = <String, String>{
+      'title': safeTitle,
+      'subject_id': safeSubjectId,
+      'ep': safeEp,
+      'ep_title': safeEpTitle,
+      'pos': formatPositionCompact(position),
+      'pos_ms': formatPositionCentis(position),
+      'datetime': '$yyyy$mo$dd-$hh$mi$ss',
+      'date': '$yyyy-$mo-$dd',
+      'time': '$hh-$mi-$ss',
+      'quality': safeQuality,
+      'danmaku': safeDanmaku,
+      'res': safeRes,
+    };
+
+    var normalizedTemplate = effectiveTemplate.replaceAll('\\', '/');
+    if (normalizedTemplate.toLowerCase().endsWith('.png')) {
+      normalizedTemplate =
+          normalizedTemplate.substring(0, normalizedTemplate.length - 4);
+    }
+
+    final rawSegments = normalizedTemplate.split('/');
+    final resolvedSegments = <String>[];
+
+    for (var i = 0; i < rawSegments.length; i++) {
+      final isLast = i == rawSegments.length - 1;
+      final seg = _renderTemplateSegment(
+        rawSegments[i],
+        values,
+        maxLength: isLast ? 120 : 80,
+      );
+      if (seg.isNotEmpty) {
+        resolvedSegments.add(seg);
+      }
+    }
+
+    if (resolvedSegments.isEmpty) {
+      final fallbackStem = [
+        safeTitle,
+        if (safeEp.isNotEmpty) safeEp,
+        values['pos']!,
+        values['datetime']!,
+      ].join('_');
+      return ResolvedScreenshotPath(
+        subDirectories: const [],
+        fileName: '$fallbackStem.png',
+      );
+    }
+
+    final fileStem = resolvedSegments.last;
+    final subDirs = resolvedSegments.length > 1
+        ? resolvedSegments.sublist(0, resolvedSegments.length - 1)
+        : const <String>[];
+    return ResolvedScreenshotPath(
+      subDirectories: subDirs,
+      fileName: '$fileStem.png',
+    );
+  }
+
+  /// 使用内置示例数据实时预览模板输出路径（供设置页实时展示效果）。
+  static String buildPreviewPath({
+    required String template,
+    String? customRootDirectory,
+    required VideoScreenshotMode mode,
+    bool includeSubjectId = true,
+    bool includeQuality = true,
+    DateTime? sampleTime,
+  }) {
+    final resolved = resolvePathFromTemplate(
+      template: template,
+      baseTitle: 'FX战士久留美',
+      subjectId: includeSubjectId ? 501234 : null,
+      episodeSort: 8,
+      episodeType: 0,
+      episodeTitle: '没有未实现损失最棒了',
+      position: const Duration(minutes: 6, seconds: 44, milliseconds: 570),
+      capturedAt: sampleTime ?? DateTime(2026, 12, 28, 18, 22, 9),
+      mode: mode,
+      qualityTag: includeQuality ? '4K' : null,
+      width: 3840,
+      height: 2160,
+    );
+    final root = customRootDirectory?.trim() ?? '';
+    final rootPrefix = root.isNotEmpty ? root.replaceAll('\\', '/') : 'Pictures/BangumiPlayer';
+    final cleanPrefix = rootPrefix.endsWith('/')
+        ? rootPrefix.substring(0, rootPrefix.length - 1)
+        : rootPrefix;
+    return '$cleanPrefix/${resolved.relativePosixPath}';
+  }
+
+  /// 生成跨平台安全文件名（兼容直接调用场景，默认输出扁平文件名）。
   static String buildFileName({
     required String baseTitle,
     String? episodeLabel,
     required Duration position,
     required VideoScreenshotMode mode,
     String? enhancementTag,
+    DateTime? capturedAt,
   }) {
-    final safeTitle = _sanitizePathComponent(baseTitle, fallback: 'Bangumi');
-    final safeEp = episodeLabel != null && episodeLabel.trim().isNotEmpty
-        ? _sanitizePathComponent(episodeLabel.replaceAll(' ', ''), fallback: '')
-        : '';
+    final resolved = resolvePathFromTemplate(
+      template: '{title}_{ep}_{pos}_{datetime}_{quality}_{danmaku}',
+      baseTitle: baseTitle,
+      episodeLabel: episodeLabel,
+      position: position,
+      capturedAt: capturedAt,
+      mode: mode,
+      qualityTag: enhancementTag,
+    );
+    return resolved.fileName;
+  }
 
-    final totalMs = position.isNegative ? 0 : position.inMilliseconds;
-    final hours = totalMs ~/ 3600000;
-    final minutes = (totalMs % 3600000) ~/ 60000;
-    final seconds = (totalMs % 60000) ~/ 1000;
-    final millis = totalMs % 1000;
-    final timeCode = hours > 0
-        ? '${hours.toString().padLeft(2, '0')}-${minutes.toString().padLeft(2, '0')}-${seconds.toString().padLeft(2, '0')}-${millis.toString().padLeft(3, '0')}'
-        : '${minutes.toString().padLeft(2, '0')}-${seconds.toString().padLeft(2, '0')}-${millis.toString().padLeft(3, '0')}';
+  static String _renderTemplateSegment(
+    String rawSegment,
+    Map<String, String> values, {
+    required int maxLength,
+  }) {
+    final trimmed = rawSegment.trim();
+    if (trimmed.isEmpty || trimmed == '.' || trimmed == '..') return '';
 
-    final parts = <String>[
-      safeTitle,
-      if (safeEp.isNotEmpty) safeEp,
-      timeCode,
-      if (enhancementTag != null && enhancementTag.trim().isNotEmpty)
-        _sanitizePathComponent(
-          enhancementTag.replaceAll(' ', ''),
-          fallback: '',
-        ),
-      if (mode == VideoScreenshotMode.withDanmaku) '弹幕',
-    ].where((part) => part.isNotEmpty).toList(growable: false);
+    const sentinel = '\u0000';
+    var rendered = trimmed.replaceAllMapped(
+      RegExp(r'\{([a-zA-Z0-9_]+)\}'),
+      (m) {
+        final key = m.group(1)!.toLowerCase();
+        if (!values.containsKey(key)) {
+          return m.group(0)!;
+        }
+        final v = values[key]!;
+        return v.isEmpty ? sentinel : v;
+      },
+    );
 
-    return '${parts.join('_')}.png';
+    // 1. 剥离仅包裹空参数的成对括号，如 `[{quality}]` -> `\u0000`
+    rendered = rendered.replaceAll(
+      RegExp(r'[\(\[【（]\s*\u0000+\s*[\)\]】）]'),
+      sentinel,
+    );
+    // 2. 合并相邻空参数及其中间分隔符
+    rendered = rendered.replaceAll(
+      RegExp(r'\u0000(?:[\s_\-\.·]+\u0000)+'),
+      sentinel,
+    );
+    // 3. 空参数夹在两个非空内容之间时仅保留单侧分隔符
+    rendered = rendered.replaceAllMapped(
+      RegExp(r'([\s_\-\.·])\u0000[\s_\-\.·]+'),
+      (m) => m.group(1)!,
+    );
+    // 4. 清理段首与段尾因空参数残留的分隔符
+    rendered = rendered.replaceAll(RegExp(r'^\u0000+[\s_\-\.·]*'), '');
+    rendered = rendered.replaceAll(RegExp(r'[\s_\-\.·]*\u0000+$'), '');
+    rendered = rendered.replaceAll(sentinel, '');
+
+    final sanitized = _sanitizePathComponent(
+      rendered,
+      fallback: '',
+      maxLength: maxLength,
+    );
+    if (sanitized == '.' || sanitized == '..') return '';
+    return sanitized;
   }
 
   static String _sanitizePathComponent(
     String raw, {
     required String fallback,
+    int maxLength = 56,
   }) {
     var cleaned = raw
         .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F\x7F]'), '_')
@@ -281,10 +682,20 @@ class VideoScreenshotService {
         .trim();
     cleaned = cleaned.replaceAll(RegExp(r'^\.+|\.+$'), '').trim();
     if (cleaned.isEmpty) return fallback;
-    if (cleaned.length > 56) {
-      cleaned = cleaned.substring(0, 56).trim();
+    if (cleaned.length > maxLength) {
+      cleaned = cleaned.substring(0, maxLength).trim();
     }
     return cleaned.isEmpty ? fallback : cleaned;
+  }
+
+  /// 若 `rootDir` 下已存在模板对应的子目录，则返回该子目录路径；否则回退返回 `rootDir.path`。
+  static String resolveExistingSubdirectoryPath(
+    Directory rootDir,
+    List<String> subDirectories,
+  ) {
+    if (subDirectories.isEmpty) return rootDir.path;
+    final subDir = Directory(p.joinAll([rootDir.path, ...subDirectories]));
+    return subDir.existsSync() ? subDir.path : rootDir.path;
   }
 
   /// 确保目标目录内不会覆盖同名截图文件（若存在冲突则依次追加 `_1`、`_2`）。
@@ -404,9 +815,14 @@ class VideoScreenshotService {
     required PlayerEngine engine,
     required double devicePixelRatio,
     required String baseTitle,
+    int? subjectId,
+    double? episodeSort,
+    int? episodeType,
     String? episodeLabel,
+    String? episodeTitle,
     required Duration position,
     String? customSaveDirectory,
+    String? pathTemplate,
     bool danmakuEnabled = true,
   }) async {
     final videoBoundary =
@@ -521,23 +937,38 @@ class VideoScreenshotService {
             !usedNativeFallback && hasLetterbox && danmakuImage != null,
       );
 
-      final saveDir = await resolveSaveDirectory(
+      final rootDir = await resolveSaveDirectory(
         customDirectory: customSaveDirectory,
       );
-      final fileName = buildFileName(
+      final qualityTag = (shaderActive && capturedFromGpuTexture)
+          ? formatQualityTag(engine.activeShaderPreset)
+          : null;
+      final resolvedPath = resolvePathFromTemplate(
+        template: pathTemplate,
         baseTitle: baseTitle,
+        subjectId: subjectId,
+        episodeSort: episodeSort,
+        episodeType: episodeType,
         episodeLabel: episodeLabel,
+        episodeTitle: episodeTitle,
         position: position,
         mode: mode,
-        enhancementTag:
-            (shaderActive && capturedFromGpuTexture) ? enhancementBadge : null,
+        qualityTag: qualityTag,
+        width: composed.width,
+        height: composed.height,
       );
-      final targetFile = allocateUniqueFile(saveDir, fileName);
+      final targetDir = resolvedPath.subDirectories.isEmpty
+          ? rootDir
+          : Directory(p.joinAll([rootDir.path, ...resolvedPath.subDirectories]));
+      if (!targetDir.existsSync()) {
+        await targetDir.create(recursive: true);
+      }
+      final targetFile = allocateUniqueFile(targetDir, resolvedPath.fileName);
       await targetFile.writeAsBytes(composed.pngBytes, flush: true);
 
       return VideoScreenshotResult(
         filePath: targetFile.path,
-        directoryPath: saveDir.path,
+        directoryPath: targetDir.path,
         width: composed.width,
         height: composed.height,
         mode: mode,

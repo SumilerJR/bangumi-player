@@ -179,17 +179,80 @@ void main() {
       }
     });
 
-    test('buildFileName 清洗非法路径字符并附加超分与弹幕标识，allocateUniqueFile 避免重名覆盖', () async {
-      final name = VideoScreenshotService.buildFileName(
-        baseTitle: 'Re:从零开始/异世界?生活*',
-        episodeLabel: '第 08 话',
-        position: const Duration(minutes: 14, seconds: 22, milliseconds: 350),
-        mode: VideoScreenshotMode.withDanmaku,
-        enhancementTag: '4K HQ',
+    test('模板路径解析：支持番剧单层分目录、EP/SP 英文编号、字母时间单位、DM 弹幕标识与空参数折叠', () async {
+      final sampleNow = DateTime(2026, 12, 28, 18, 22, 9);
+
+      // 1. 默认模板：正片第 8 话 + 4K 纯净截图
+      final clean = VideoScreenshotService.resolvePathFromTemplate(
+        baseTitle: 'FX战士久留美',
+        subjectId: 501234,
+        episodeSort: 8,
+        episodeType: 0,
+        position: const Duration(minutes: 6, seconds: 44, milliseconds: 570),
+        capturedAt: sampleNow,
+        mode: VideoScreenshotMode.cleanVideo,
+        qualityTag: '4K',
+        width: 3840,
+        height: 2160,
       );
-      expect(name, 'Re_从零开始_异世界_生活__第08话_14-22-350_4KHQ_弹幕.png');
-      expect(name.contains('/'), isFalse);
-      expect(name.contains(':'), isFalse);
+      expect(clean.subDirectories, ['FX战士久留美-501234']);
+      expect(clean.fileName, 'EP08_06m44s_20261228-182209_4K.png');
+
+      // 2. 特典 SP01 + 超过 1 小时 + 含弹幕 DM + 4K-HQ
+      final spDanmaku = VideoScreenshotService.resolvePathFromTemplate(
+        baseTitle: 'Re:从零开始/异世界?生活*',
+        subjectId: 4019,
+        episodeSort: 1,
+        episodeType: 1,
+        position: const Duration(hours: 1, minutes: 2, seconds: 5),
+        capturedAt: sampleNow,
+        mode: VideoScreenshotMode.withDanmaku,
+        qualityTag: '4K-HQ',
+      );
+      expect(spDanmaku.subDirectories, ['Re_从零开始_异世界_生活_-4019']);
+      expect(spDanmaku.fileName, 'SP01_1h02m05s_20261228-182209_4K-HQ_DM.png');
+      expect(spDanmaku.fileName.contains('/'), isFalse);
+      expect(spDanmaku.fileName.contains(':'), isFalse);
+
+      // 3. 空参数折叠：无 Bangumi ID、无超分（原画）、纯净无弹幕 -> 不残留多余 `-` 或 `_`
+      final unlinked = VideoScreenshotService.resolvePathFromTemplate(
+        baseTitle: '本地散片',
+        subjectId: null,
+        episodeLabel: '第 12.5 话',
+        position: const Duration(minutes: 14, seconds: 3),
+        capturedAt: sampleNow,
+        mode: VideoScreenshotMode.cleanVideo,
+        qualityTag: null,
+      );
+      expect(unlinked.subDirectories, ['本地散片']);
+      expect(unlinked.fileName, 'EP12.5_14m03s_20261228-182209.png');
+
+      // 4. 自定义模板：带单集标题、厘秒时间、分辨率，且自动抵御 `../` 路径穿越
+      final custom = VideoScreenshotService.resolvePathFromTemplate(
+        template: '../../{title}/{ep}_{ep_title}_{pos_ms}_{res}.png',
+        baseTitle: '四叠半神话大系',
+        episodeSort: 1,
+        episodeType: 0,
+        episodeTitle: '地面潜航艇',
+        position: const Duration(minutes: 6, seconds: 44, milliseconds: 570),
+        capturedAt: sampleNow,
+        mode: VideoScreenshotMode.cleanVideo,
+        width: 3840,
+        height: 2160,
+      );
+      expect(custom.subDirectories, ['四叠半神话大系']);
+      expect(custom.fileName, 'EP01_地面潜航艇_06m44.57s_3840x2160.png');
+
+      // 5. buildPreviewPath 与 allocateUniqueFile 防重名覆盖
+      final preview = VideoScreenshotService.buildPreviewPath(
+        template: VideoScreenshotService.defaultPathTemplate,
+        mode: VideoScreenshotMode.withDanmaku,
+        sampleTime: sampleNow,
+      );
+      expect(
+        preview,
+        'Pictures/BangumiPlayer/FX战士久留美-501234/EP08_06m44s_20261228-182209_4K_DM.png',
+      );
 
       final tempDir = await Directory.systemTemp.createTemp('shot_unique_');
       addTearDown(() async {
