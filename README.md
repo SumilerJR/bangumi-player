@@ -172,7 +172,7 @@ flutter test
 flutter run -d macos # 或 -d windows
 ```
 
-推送形如 `v0.1.5` 的 Git Tag 后，GitHub Actions（[build.yml](.github/workflows/build.yml)）会自动执行静态分析与单元测试、构建 macOS `.dmg` 与 Windows 便携版 `.zip`、生成 `sha256sums.txt`，并自动发布对应的 GitHub Release。
+推送形如 `v0.1.6` 的 Git Tag 后，GitHub Actions（[build.yml](.github/workflows/build.yml)）会自动执行静态分析与单元测试、构建 macOS `.dmg` 与 Windows 便携版 `.zip`、生成 `sha256sums.txt`，并自动发布对应的 GitHub Release。
 
 ## 隐私说明
 
