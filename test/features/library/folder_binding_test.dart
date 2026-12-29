@@ -17,6 +17,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/database_v1.dart';
+
 const _subject = BangumiSubject(id: 111, name: '作品', nameCn: '动画');
 BangumiEpisode _ep(int n) => BangumiEpisode(
   id: 1000 + n,
@@ -79,18 +81,15 @@ void main() {
     return file.writeAsString('测试视频', encoding: utf8);
   }
 
-  test('旧版数据库只增加规则表，已存在的目录保留原编号和路径', () async {
+  test('旧版数据库升级后规则表为空，已存在的目录保留原编号和路径', () async {
     await db.close();
     db = AppDatabase(
       NativeDatabase.memory(
         setup: (db) {
-          db.execute(
-            'CREATE TABLE library_folders (id INTEGER PRIMARY KEY, path TEXT, name TEXT, last_scanned_at INTEGER)',
-          );
+          db.execute(databaseV1Schema);
           db.execute(
             "INSERT INTO library_folders VALUES (7, '/local', '番剧', NULL)",
           );
-          db.execute('PRAGMA user_version = 1');
         },
       ),
     );

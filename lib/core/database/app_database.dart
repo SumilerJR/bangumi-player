@@ -33,16 +33,28 @@ class AppDatabase extends _$AppDatabase {
       await m.createAll();
     },
     onUpgrade: (m, from, to) async {
-      // 历史记录没有经过用户确认，不能从已有文件反推整目录的绑定。
-      if (from < 2) await m.createTable(folderBindings);
-      if (from < 3) {
-        final tables = await customSelect(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'local_media_files'",
-        ).get();
-        if (tables.isNotEmpty) {
-          await m.addColumn(localMediaFiles, localMediaFiles.episodeType);
+      await transaction(() async {
+        // 历史记录没有经过用户确认，不能从已有文件反推整目录的绑定。
+        if (from < 2) await m.createTable(folderBindings);
+        if (from < 3) {
+          final tables = await customSelect(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'local_media_files'",
+          ).get();
+          // v1 起就有媒体表，缺表意味着旧库不完整，创建空表会掩盖历史数据缺失。
+          if (tables.isEmpty) {
+            throw StateError('数据库升级失败，缺少 local_media_files 表');
+          }
+          final columns = await customSelect(
+            "PRAGMA table_info('local_media_files')",
+          ).get();
+          final hasEpisodeType = columns.any(
+            (row) => row.read<String>('name') == 'episode_type',
+          );
+          if (!hasEpisodeType) {
+            await m.addColumn(localMediaFiles, localMediaFiles.episodeType);
+          }
         }
-      }
+      });
     },
     beforeOpen: (OpeningDetails details) async {
       await customStatement('PRAGMA foreign_keys = ON');
