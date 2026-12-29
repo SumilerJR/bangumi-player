@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:window_manager/window_manager.dart';
 
 import 'app/app.dart';
+import 'core/constants/app_constants.dart';
 import 'core/network/bangumi_image_cache.dart';
 import 'core/network/system_proxy_resolver.dart';
 import 'core/window/desktop_window_persistence.dart';
@@ -113,6 +114,7 @@ Future<void> _disposeDanglingVideoOutputs(List<int> handles) async {
 Future<void> main() async {
   final danglingHandles = _detachDanglingMpvWakeupCallbacksSync();
   WidgetsFlutterBinding.ensureInitialized();
+  await AppConstants.ensureVersionInitialized();
   BangumiCachedImage.ensureDesktopImageCacheConfigured();
   await _disposeDanglingVideoOutputs(danglingHandles);
   MediaKit.ensureInitialized();

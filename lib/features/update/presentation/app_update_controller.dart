@@ -145,6 +145,8 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
     if (!ref.mounted) return;
 
     final service = ref.read(appUpdaterServiceProvider);
+    // 本地版本未知时，既无法安全比较版本，也无法确定应清理的安装包。
+    if (!service.hasResolvedVersion) return;
     unawaited(service.removeCurrentVersionCache());
 
     if (!state.preferences.autoCheckOnStartup) return;
@@ -452,6 +454,7 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
   }
 
   static String _formatError(Object error) {
+    if (error is StateError) return error.message;
     if (error is FormatException) {
       return error.message;
     }

@@ -64,13 +64,13 @@ class AppUpdaterService {
               BaseOptions(
                 connectTimeout: const Duration(seconds: 15),
                 receiveTimeout: const Duration(seconds: 45),
-                headers: const {
+                headers: {
                   'User-Agent': AppConstants.bangumiUserAgent,
                 },
               ),
             ),
         _repoSlug = repoSlug ?? AppConstants.githubRepoSlug,
-        _currentVersion = currentVersion ?? AppConstants.appVersion,
+        _currentVersionOverride = currentVersion,
         _assetSuffixOverride = assetSuffixOverride,
         _operatingSystemOverride = operatingSystemOverride,
         _tempDirProvider = tempDirProvider ?? getTemporaryDirectory,
@@ -158,7 +158,7 @@ if (Test-Path -LiteralPath $exePath) {
 
   final Dio _dio;
   final String _repoSlug;
-  final String _currentVersion;
+  final String? _currentVersionOverride;
   final String? _assetSuffixOverride;
   final String? _operatingSystemOverride;
   final Future<Directory> Function() _tempDirProvider;
@@ -173,7 +173,10 @@ if (Test-Path -LiteralPath $exePath) {
 
   CancelToken? _activeCancelToken;
 
-  String get currentVersion => _currentVersion;
+  String get currentVersion => _currentVersionOverride ?? AppConstants.appVersion;
+
+  bool get hasResolvedVersion =>
+      _currentVersionOverride != null || AppConstants.hasResolvedVersion;
 
   String get _os => _operatingSystemOverride ?? Platform.operatingSystem;
 
@@ -228,6 +231,9 @@ if (Test-Path -LiteralPath $exePath) {
   /// 请求 `/releases/latest` 的 `302 Location` 重定向头提取 Tag，并与当前版本号做 SemVer 比对。
   /// 返回 `null` 表示当前已是最新或仓库尚未发布正式 Release。
   Future<AppReleaseInfo?> checkForUpdate() async {
+    if (!hasResolvedVersion) {
+      throw StateError('无法获取本地版本，请重启应用后再检查更新');
+    }
     final ts = DateTime.now().millisecondsSinceEpoch;
     final url = 'https://github.com/$_repoSlug/releases/latest?t=$ts';
     final response = await _dio.get<void>(
@@ -257,7 +263,7 @@ if (Test-Path -LiteralPath $exePath) {
     final remoteTag = Uri.decodeComponent(segments[tagIdx + 1]).trim();
     if (remoteTag.isEmpty) return null;
 
-    if (compareSemVer(remoteTag, _currentVersion) <= 0) {
+    if (compareSemVer(remoteTag, currentVersion) <= 0) {
       return null;
     }
 
@@ -296,10 +302,10 @@ if (Test-Path -LiteralPath $exePath) {
 
   /// 清理当前已运行版本对应的历史安装包缓存。
   Future<void> removeCurrentVersionCache() async {
-    if (!isInAppDownloadSupported) return;
+    if (!hasResolvedVersion || !isInAppDownloadSupported) return;
     final dir = await _updateCacheDir();
     if (!dir.existsSync()) return;
-    final name = buildAssetFileName('v$_currentVersion');
+    final name = buildAssetFileName('v$currentVersion');
     for (final file in [
       File(p.join(dir.path, name)),
       File(p.join(dir.path, '$name.part')),

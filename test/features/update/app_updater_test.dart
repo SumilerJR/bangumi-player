@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:bangumi_player/app/browse_shell.dart';
+import 'package:bangumi_player/core/constants/app_constants.dart';
 import 'package:bangumi_player/core/network/dandan_auth_interceptor.dart';
 import 'package:bangumi_player/features/settings/data/settings_repository.dart';
 import 'package:bangumi_player/features/settings/presentation/settings_controller.dart';
@@ -73,16 +74,15 @@ class _InMemoryPrefsStore extends AppUpdatePreferencesStore {
 
 class _StubUpdaterService extends AppUpdaterService {
   _StubUpdaterService({
+    super.currentVersion = '0.1.0',
     this.nextRelease,
     this.downloadedFile,
-  }) : super(
-          currentVersion: '0.1.0',
-          operatingSystemOverride: 'macos',
-        );
+  }) : super(operatingSystemOverride: 'macos');
 
   AppReleaseInfo? nextRelease;
   File? downloadedFile;
   int checkCalls = 0;
+  int removeCacheCalls = 0;
   int downloadCalls = 0;
   int installCalls = 0;
   Completer<File>? pendingDownload;
@@ -97,7 +97,9 @@ class _StubUpdaterService extends AppUpdaterService {
   Future<File?> findCachedPackage(String tagName) async => null;
 
   @override
-  Future<void> removeCurrentVersionCache() async {}
+  Future<void> removeCurrentVersionCache() async {
+    removeCacheCalls += 1;
+  }
 
   @override
   Future<File> downloadAndVerify(
@@ -211,6 +213,86 @@ short_hash  broken.dmg
       );
       await store.save(updated);
       expect(await store.load(), updated);
+    });
+  });
+
+  group('本地版本解析与更新检查', () {
+    setUp(() {
+      AppConstants.resetVersionForTesting(compiledVersionOverride: '');
+    });
+    tearDown(AppConstants.resetVersionForTesting);
+
+    // 显式传入的 0.0.0 与请求头兜底值相同，启动逻辑只能根据解析状态判断。
+    for (final (version, calls) in [(null, 0), ('0.0.0', 1)]) {
+      test('本地版本为 ${version ?? '未知'} 时启动检查和缓存清理各执行 $calls 次', () async {
+        final service = _StubUpdaterService(currentVersion: version);
+        final container = ProviderContainer(
+          overrides: [
+            appUpdaterServiceProvider.overrideWithValue(service),
+            appUpdatePreferencesStoreProvider.overrideWithValue(
+              _InMemoryPrefsStore(),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final notifier = container.read(appUpdateControllerProvider.notifier);
+        await notifier.scheduleStartupCheck(forceInDebug: true);
+        expect(service.checkCalls, calls);
+        expect(service.removeCacheCalls, calls);
+      });
+    }
+
+    test('版本未知时手动检查报错，版本恢复后不会推荐较旧的远端版本', () async {
+      final dio = Dio();
+      addTearDown(dio.close);
+      var requestCount = 0;
+      dio.httpClientAdapter = _FakeHttpClientAdapter((options) async {
+        requestCount++;
+        return ResponseBody.fromString(
+          '',
+          302,
+          headers: {
+            'location': ['${AppConstants.githubRepoUrl}/releases/tag/v9.8.6'],
+          },
+        );
+      });
+      final service = AppUpdaterService(
+        dio: dio,
+        operatingSystemOverride: 'macos',
+        tempDirProvider: () => fail('版本未知时不应访问缓存目录'),
+      );
+      expect(service.hasResolvedVersion, isFalse);
+      await service.removeCurrentVersionCache();
+      await expectLater(service.checkForUpdate(), throwsStateError);
+
+      final prefsStore = _InMemoryPrefsStore();
+      final container = ProviderContainer(
+        overrides: [
+          appUpdaterServiceProvider.overrideWithValue(service),
+          appUpdatePreferencesStoreProvider.overrideWithValue(prefsStore),
+        ],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(appUpdateControllerProvider.notifier);
+      await notifier.checkForUpdate(manual: true);
+      final state = container.read(appUpdateControllerProvider);
+      expect(state.status, AppUpdateStatus.error);
+      expect(state.errorMessage, contains('无法获取本地版本'));
+      expect(state.hasActionableUpdate, isFalse);
+      expect(prefsStore.saveCount, 0);
+      expect(requestCount, 0);
+
+      await AppConstants.ensureVersionInitialized(
+        versionLoader: () async => '9.8.7',
+      );
+      await notifier.checkForUpdate();
+      expect(service.currentVersion, '9.8.7');
+      expect(requestCount, 1);
+      expect(
+        container.read(appUpdateControllerProvider).status,
+        AppUpdateStatus.upToDate,
+      );
     });
   });
 

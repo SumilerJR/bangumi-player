@@ -509,6 +509,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     final updateState = ref.watch(appUpdateControllerProvider);
     final updateNotifier = ref.read(appUpdateControllerProvider.notifier);
     final updaterService = ref.read(appUpdaterServiceProvider);
+    final versionLabel = updaterService.hasResolvedVersion
+        ? 'v${updaterService.currentVersion}'
+        : '版本未知';
     final release = updateState.release;
 
     final (String badgeText, Color badgeBg, Color badgeBorder, Color badgeFg) =
@@ -562,7 +565,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
           Colors.red.shade700,
         ),
       AppUpdateStatus.idle => (
-          'v${updaterService.currentVersion}',
+          versionLabel,
           BangumiTheme.sakuraSoft,
           BangumiTheme.sakuraBorder,
           BangumiTheme.onSakuraDark,
@@ -608,7 +611,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
             ),
             const SizedBox(height: 8),
             Text(
-              '${AppConstants.appName} v${updaterService.currentVersion} · ${AppConstants.githubRepoSlug}',
+              '${AppConstants.appName} $versionLabel · ${AppConstants.githubRepoSlug}',
               style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -1909,12 +1912,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
               children: [
                 _buildAppUpdateCard(context),
                 const SizedBox(height: 8),
-                const ListTile(
+                ListTile(
                   dense: true,
-                  leading: Icon(Icons.info_outline_rounded, size: 18),
+                  leading: const Icon(Icons.info_outline_rounded, size: 18),
                   title: Text(
                     AppConstants.bangumiUserAgent,
-                    style: TextStyle(fontSize: 12),
+                    style: const TextStyle(fontSize: 12),
                   ),
                 ),
               ],

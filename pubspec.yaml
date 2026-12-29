@@ -40,6 +40,7 @@ dependencies:
   # Desktop integration & utilities
   window_manager: ^0.7.2
   desktop_drop: ^0.9.2
+  package_info_plus: ^10.2.2
   crypto: ^3.0.8
   convert: ^3.1.2
 

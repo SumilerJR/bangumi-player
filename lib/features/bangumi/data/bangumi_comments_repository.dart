@@ -17,7 +17,7 @@ final nextBangumiDioProvider = Provider<Dio>((ref) {
       baseUrl: 'https://next.bgm.tv',
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 15),
-      headers: const {
+      headers: {
         'Accept': 'application/json',
         'User-Agent': AppConstants.bangumiUserAgent,
       },
