@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:bangumi_player/features/bangumi/domain/bangumi_models.dart';
 import 'package:bangumi_player/features/season/data/bangumi_season_repository.dart';
 import 'package:bangumi_player/features/season/domain/anime_season.dart';
 import 'package:dio/dio.dart';
@@ -195,6 +196,7 @@ void main() {
             'air_date': ['>=2024-03-25', '<2024-06-25'],
             'nsfw': false,
             'meta_tags': ['TV'],
+            'rank': ['>0'],
           },
         });
         return _jsonResponse({
@@ -255,6 +257,97 @@ void main() {
         ),
         throwsA(isA<FormatException>()),
       );
+    });
+
+    test('按评分排序附加 rank>0 过滤，按热度不附加；全季无上榜条目时自动回退', () async {
+      final recorded = <Map<String, dynamic>>[];
+      final adapter = _RecordingAdapter((options) {
+        final body = Map<String, dynamic>.from(options.data as Map);
+        recorded.add(body);
+        final filter = body['filter'] as Map;
+        if (filter['rank'] != null) {
+          // 模拟尚未开播的未来季度没有任何上榜条目
+          return _jsonResponse({'total': 0, 'data': const <Object>[]});
+        }
+        return _jsonResponse({
+          'total': 1,
+          'data': [
+            {
+              'id': 700001,
+              'type': 2,
+              'name': 'Future Anime',
+              'name_cn': '未来新番',
+              'date': '2027-07-02',
+              'rating': {'rank': 0, 'total': 1, 'score': 9.0},
+            },
+          ],
+        });
+      });
+
+      final dio = Dio(BaseOptions(baseUrl: 'https://api.bgm.tv'))
+        ..httpClientAdapter = adapter;
+      final repo = BangumiSeasonRepository(dio);
+
+      final fallbackPage = await repo.fetchSeasonArchive(
+        const SeasonArchiveQuery(
+          season: AnimeSeason(year: 2027, cour: AnimeCour.summer),
+          sort: SeasonSortOrder.score,
+        ),
+      );
+      expect(fallbackPage.items.single.title, '未来新番');
+      expect(recorded, hasLength(2));
+      expect((recorded[0]['filter'] as Map)['rank'], ['>0']);
+      expect((recorded[1]['filter'] as Map).containsKey('rank'), isFalse);
+
+      recorded.clear();
+      await repo.fetchSeasonArchive(
+        const SeasonArchiveQuery(
+          season: AnimeSeason(year: 2027, cour: AnimeCour.summer),
+          sort: SeasonSortOrder.heat,
+        ),
+      );
+      expect(recorded, hasLength(1));
+      expect((recorded.single['filter'] as Map).containsKey('rank'), isFalse);
+    });
+
+    test('p1 季度内关键词按排名检索同样附加 rank>0 并支持零结果回退', () async {
+      final recorded = <Map<String, dynamic>>[];
+      final adapter = _RecordingAdapter((options) {
+        expect(options.path, '/p1/search/subjects');
+        final body = Map<String, dynamic>.from(options.data as Map);
+        recorded.add(body);
+        final filter = body['filter'] as Map;
+        if (filter['rank'] != null) {
+          return _jsonResponse({'total': 0, 'data': const <Object>[]});
+        }
+        return _jsonResponse({
+          'total': 1,
+          'data': [
+            {
+              'id': 700002,
+              'type': 2,
+              'name': 'Unranked P1',
+              'nameCN': '未上榜新作',
+            },
+          ],
+        });
+      });
+
+      final dio = Dio(BaseOptions(baseUrl: 'https://next.bgm.tv'))
+        ..httpClientAdapter = adapter;
+      final repo = BangumiSeasonRepository(dio, apiMode: BangumiApiMode.p1);
+
+      final page = await repo.fetchSeasonArchive(
+        const SeasonArchiveQuery(
+          season: AnimeSeason(year: 2026, cour: AnimeCour.autumn),
+          sort: SeasonSortOrder.rank,
+          keyword: '未上榜',
+        ),
+      );
+      expect(page.items.single.title, '未上榜新作');
+      expect(recorded, hasLength(2));
+      expect((recorded[0]['filter'] as Map)['rank'], ['>0']);
+      expect((recorded[1]['filter'] as Map).containsKey('rank'), isFalse);
     });
   });
 }

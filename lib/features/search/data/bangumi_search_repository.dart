@@ -87,46 +87,62 @@ class BangumiSearchRepository implements AnimeSearchRepository {
       }
     }
 
-    final response = await _publicDio.post<Object?>(
-      apiMode.isP1 ? '/p1/search/subjects' : '/v0/search/subjects',
-      queryParameters: {
-        'limit': safeLimit,
-        'offset': offset,
-      },
-      data: {
-        'keyword': sanitizedKeyword,
-        'sort': query.sort.apiValue,
-        'filter': filter,
-      },
-    );
+    Future<AnimeSearchPage> send(Map<String, Object> activeFilter) async {
+      final response = await _publicDio.post<Object?>(
+        apiMode.isP1 ? '/p1/search/subjects' : '/v0/search/subjects',
+        queryParameters: {
+          'limit': safeLimit,
+          'offset': offset,
+        },
+        data: {
+          'keyword': sanitizedKeyword,
+          'sort': query.sort.apiValue,
+          'filter': activeFilter,
+        },
+      );
 
-    final body = response.data;
-    if (body is! Map || body['data'] is! List) {
-      throw const FormatException('Bangumi 搜索结果返回格式异常');
+      final body = response.data;
+      if (body is! Map || body['data'] is! List) {
+        throw const FormatException('Bangumi 搜索结果返回格式异常');
+      }
+
+      final rows = body['data'] as List;
+      if (rows.length > safeLimit) {
+        throw const FormatException('Bangumi 搜索分页条数超出上限');
+      }
+      final rawTotal = body['total'];
+      final total = rawTotal is int && rawTotal >= 0 ? rawTotal : rows.length;
+
+      final parsedItems = <int, SeasonalAnimeItem>{};
+      for (final row in rows) {
+        final item = BangumiSeasonRepository.parseSearchSubjectItem(row);
+        if (item != null) {
+          parsedItems.putIfAbsent(item.subjectId, () => item);
+        }
+      }
+
+      return AnimeSearchPage(
+        items: List.unmodifiable(parsedItems.values),
+        total: total,
+        offset: offset,
+        limit: safeLimit,
+        rawCount: rows.length,
+      );
     }
 
-    final rows = body['data'] as List;
-    if (rows.length > safeLimit) {
-      throw const FormatException('Bangumi 搜索分页条数超出上限');
-    }
-    final rawTotal = body['total'];
-    final total = rawTotal is int && rawTotal >= 0 ? rawTotal : rows.length;
-
-    final parsedItems = <int, SeasonalAnimeItem>{};
-    for (final row in rows) {
-      final item = BangumiSeasonRepository.parseSearchSubjectItem(row);
-      if (item != null) {
-        parsedItems.putIfAbsent(item.subjectId, () => item);
+    final preferRanked = query.sort == AnimeSearchSort.rank ||
+        query.sort == AnimeSearchSort.score;
+    if (preferRanked) {
+      final rankedPage = await send({
+        ...filter,
+        'rank': const ['>0'],
+      });
+      if (rankedPage.total > 0 || rankedPage.rawCount > 0) {
+        return rankedPage;
       }
     }
 
-    return AnimeSearchPage(
-      items: List.unmodifiable(parsedItems.values),
-      total: total,
-      offset: offset,
-      limit: safeLimit,
-      rawCount: rows.length,
-    );
+    return send(filter);
   }
 
   Future<AnimeSearchPage> _lookupDirectSubject(int subjectId) async {

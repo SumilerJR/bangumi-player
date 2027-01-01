@@ -167,45 +167,13 @@ class BangumiSeasonRepository implements SeasonRepository {
       filter['meta_tags'] = [query.format.metaTag!];
     }
 
-    final response = await _publicDio.post<Object?>(
-      '/v0/search/subjects',
-      queryParameters: {
-        'limit': safeLimit,
-        'offset': offset,
-      },
-      data: {
-        'keyword': sanitizedKeyword,
-        'sort': query.sort.apiValue,
-        'filter': filter,
-      },
-    );
-
-    final body = response.data;
-    if (body is! Map || body['data'] is! List) {
-      throw const FormatException('Bangumi 季度番剧索引返回格式异常');
-    }
-
-    final rows = body['data'] as List;
-    if (rows.length > safeLimit) {
-      throw const FormatException('Bangumi 季度分页条数超出上限');
-    }
-    final rawTotal = body['total'];
-    final total = rawTotal is int && rawTotal >= 0 ? rawTotal : rows.length;
-
-    final parsedItems = <int, SeasonalAnimeItem>{};
-    for (final row in rows) {
-      final item = parseSearchSubjectItem(row);
-      if (item != null) {
-        parsedItems.putIfAbsent(item.subjectId, () => item);
-      }
-    }
-
-    return SeasonArchivePage(
-      items: List.unmodifiable(parsedItems.values),
-      total: total,
+    return _postSeasonSearch(
+      path: '/v0/search/subjects',
+      sanitizedKeyword: sanitizedKeyword,
+      sort: query.sort,
+      baseFilter: filter,
       offset: offset,
-      limit: safeLimit,
-      rawCount: rows.length,
+      safeLimit: safeLimit,
     );
   }
 
@@ -284,45 +252,82 @@ class BangumiSeasonRepository implements SeasonRepository {
       filter['metaTags'] = [query.format.metaTag!];
     }
 
-    final response = await _publicDio.post<Object?>(
-      '/p1/search/subjects',
-      queryParameters: {
-        'limit': safeLimit,
-        'offset': offset,
-      },
-      data: {
-        'keyword': sanitizedKeyword,
-        'sort': query.sort.apiValue,
-        'filter': filter,
-      },
+    return _postSeasonSearch(
+      path: '/p1/search/subjects',
+      sanitizedKeyword: sanitizedKeyword,
+      sort: query.sort,
+      baseFilter: filter,
+      offset: offset,
+      safeLimit: safeLimit,
     );
+  }
 
-    final body = response.data;
-    if (body is! Map || body['data'] is! List) {
-      throw const FormatException('Bangumi 季度番剧索引返回格式异常');
-    }
-    final rows = body['data'] as List;
-    if (rows.length > safeLimit) {
-      throw const FormatException('Bangumi 季度分页条数超出上限');
-    }
-    final rawTotal = body['total'];
-    final total = rawTotal is int && rawTotal >= 0 ? rawTotal : rows.length;
+  /// Bangumi 搜索接口对未上榜条目以 `rank = 0` 升序排在最前，且 `sort=score` 不卡最低评分人数；
+  /// 在按排名或评分排序时附加 `filter.rank: [">0"]` 屏蔽未上榜噪点，并在全季尚无上榜条目时回退。
+  static bool _shouldPreferRankedFilter(SeasonSortOrder sort) =>
+      sort == SeasonSortOrder.rank || sort == SeasonSortOrder.score;
 
-    final parsedItems = <int, SeasonalAnimeItem>{};
-    for (final row in rows) {
-      final item = parseSearchSubjectItem(row);
-      if (item != null) {
-        parsedItems.putIfAbsent(item.subjectId, () => item);
+  Future<SeasonArchivePage> _postSeasonSearch({
+    required String path,
+    required String sanitizedKeyword,
+    required SeasonSortOrder sort,
+    required Map<String, Object> baseFilter,
+    required int offset,
+    required int safeLimit,
+  }) async {
+    Future<SeasonArchivePage> send(Map<String, Object> filter) async {
+      final response = await _publicDio.post<Object?>(
+        path,
+        queryParameters: {
+          'limit': safeLimit,
+          'offset': offset,
+        },
+        data: {
+          'keyword': sanitizedKeyword,
+          'sort': sort.apiValue,
+          'filter': filter,
+        },
+      );
+
+      final body = response.data;
+      if (body is! Map || body['data'] is! List) {
+        throw const FormatException('Bangumi 季度番剧索引返回格式异常');
+      }
+      final rows = body['data'] as List;
+      if (rows.length > safeLimit) {
+        throw const FormatException('Bangumi 季度分页条数超出上限');
+      }
+      final rawTotal = body['total'];
+      final total = rawTotal is int && rawTotal >= 0 ? rawTotal : rows.length;
+
+      final parsedItems = <int, SeasonalAnimeItem>{};
+      for (final row in rows) {
+        final item = parseSearchSubjectItem(row);
+        if (item != null) {
+          parsedItems.putIfAbsent(item.subjectId, () => item);
+        }
+      }
+
+      return SeasonArchivePage(
+        items: List.unmodifiable(parsedItems.values),
+        total: total,
+        offset: offset,
+        limit: safeLimit,
+        rawCount: rows.length,
+      );
+    }
+
+    if (_shouldPreferRankedFilter(sort)) {
+      final rankedPage = await send({
+        ...baseFilter,
+        'rank': const ['>0'],
+      });
+      if (rankedPage.total > 0 || rankedPage.rawCount > 0) {
+        return rankedPage;
       }
     }
 
-    return SeasonArchivePage(
-      items: List.unmodifiable(parsedItems.values),
-      total: total,
-      offset: offset,
-      limit: safeLimit,
-      rawCount: rows.length,
-    );
+    return send(baseFilter);
   }
 
   /// 过滤控制字符与磁盘路径分隔符，限制最大检索词长度。

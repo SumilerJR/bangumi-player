@@ -181,6 +181,7 @@ void main() {
       expect(filter['type'], [2]);
       expect(filter['meta_tags'], ['TV']);
       expect(filter['air_date'], ['>=2022-01-01', '<2023-01-01']);
+      expect(filter['rank'], ['>0']);
 
       // 2. 粘贴链接直达
       final direct = await repo.searchSubjects(
@@ -203,6 +204,67 @@ void main() {
         ),
         throwsA(isA<FormatException>()),
       );
+    });
+
+    test('BangumiSearchRepository 按排名/评分搜索优先过滤 rank>0，无上榜结果时回退；热度与相关度不附加',
+        () async {
+      final recorded = <Map<String, dynamic>>[];
+      final dio = Dio(BaseOptions(baseUrl: 'https://api.bgm.tv'))
+        ..httpClientAdapter = _MockAdapter((options) {
+          final body = Map<String, dynamic>.from(options.data as Map);
+          recorded.add(body);
+          final filter = body['filter'] as Map;
+          if (filter['rank'] != null) {
+            return ResponseBody.fromString(
+              jsonEncode({'total': 0, 'data': const <Object>[]}),
+              200,
+              headers: {
+                Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          }
+          return ResponseBody.fromString(
+            jsonEncode({
+              'total': 1,
+              'data': [
+                {
+                  'id': 433671,
+                  'type': 2,
+                  'name': '전자오락수호대',
+                  'name_cn': '电子游戏守护队',
+                  'rating': {'score': 10.0, 'total': 1, 'rank': 0},
+                },
+              ],
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+      final repo = BangumiSearchRepository(dio);
+
+      final rankedFallback = await repo.searchSubjects(
+        const AnimeSearchQuery(
+          keyword: '电子游戏守护队',
+          sort: AnimeSearchSort.rank,
+        ),
+      );
+      expect(rankedFallback.items.single.subjectId, 433671);
+      expect(recorded, hasLength(2));
+      expect((recorded[0]['filter'] as Map)['rank'], ['>0']);
+      expect((recorded[1]['filter'] as Map).containsKey('rank'), isFalse);
+
+      recorded.clear();
+      await repo.searchSubjects(
+        const AnimeSearchQuery(
+          keyword: '电子游戏守护队',
+          sort: AnimeSearchSort.heat,
+        ),
+      );
+      expect(recorded, hasLength(1));
+      expect((recorded.single['filter'] as Map).containsKey('rank'), isFalse);
     });
 
     test('SearchHistoryStore 支持去重、置顶、删除与上限裁剪持久化', () async {
