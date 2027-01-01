@@ -988,7 +988,7 @@ class _GridMetrics {
         crossAxisCount: columns,
         crossAxisSpacing: gap,
         mainAxisSpacing: gap,
-        mainAxisExtent: tileWidth * 1.42 + 82,
+        mainAxisExtent: tileWidth * 1.42 + SeasonalAnimeCard.footerHeight,
       ),
     );
   }

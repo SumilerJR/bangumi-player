@@ -10,7 +10,8 @@ import '../../library/domain/local_episode_counts.dart';
 import '../domain/anime_season.dart';
 
 /// 新番放送与季度索引通用海报卡片：
-/// 展示高清封面、评分、排名/载体类型、本地已关联集数与完整五态收藏徽标（在看/想看/看过/搁置/抛弃），
+/// 展示高清封面、左上角站内排名（不设名次上限）、右上角大众评分、封面底部个人状态
+/// （本地已关联集数与五态收藏徽标），以及紧凑双行信息区（单行标题 + 完整首播年份/话数 + 右下角在看人数）。
 /// 点击进入完整番剧详情页。
 class SeasonalAnimeCard extends StatelessWidget {
   const SeasonalAnimeCard({
@@ -20,20 +21,27 @@ class SeasonalAnimeCard extends StatelessWidget {
     this.collectionType,
   });
 
+  /// 卡片底部文字区固定高度（单行标题 + 单行元信息与在看人数）。
+  static const double footerHeight = 62;
+
   final SeasonalAnimeItem item;
   final List<LocalMediaFile>? localFiles;
 
   /// 用户对该番剧的收藏状态：`1`=想看, `2`=看过, `3`=在看, `4`=搁置, `5`=抛弃。
   final int? collectionType;
 
-  static String _formatWatchers(int count) {
+  /// 格式化右下角紧凑在看人数（控制宽度，支持 k / w 缩写）。
+  static String formatCompactWatchers(int count) {
+    if (count >= 100000) {
+      return '${(count / 10000).toStringAsFixed(0)}w';
+    }
     if (count >= 10000) {
-      return '${(count / 10000).toStringAsFixed(1)}w 在看';
+      return '${(count / 10000).toStringAsFixed(1)}w';
     }
     if (count >= 1000) {
-      return '${(count / 1000).toStringAsFixed(1)}k 在看';
+      return '${(count / 1000).toStringAsFixed(1)}k';
     }
-    return '$count 在看';
+    return '$count';
   }
 
   String _buildSubtitle() {
@@ -79,11 +87,8 @@ class SeasonalAnimeCard extends StatelessWidget {
     final statusBadge = BangumiTheme.collectionBadgeOf(collectionType);
     final hdCoverUrl = BangumiCoverUrl.upgradeToMedium(item.coverUrl);
 
-    final topBadge = (item.rank != null && item.rank! <= 3000)
-        ? '#${item.rank}'
-        : (item.platform != null && item.platform!.isNotEmpty
-            ? item.platform!
-            : null);
+    final rankBadge =
+        item.rank != null && item.rank! > 0 ? '#${item.rank}' : null;
 
     return Material(
       color: BangumiTheme.cardBg,
@@ -107,7 +112,7 @@ class SeasonalAnimeCard extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     _SeasonCover(coverUrl: hdCoverUrl),
-                    if (topBadge != null)
+                    if (rankBadge != null)
                       Positioned(
                         left: 8,
                         top: 8,
@@ -122,11 +127,12 @@ class SeasonalAnimeCard extends StatelessWidget {
                               vertical: 3,
                             ),
                             child: Text(
-                              topBadge,
+                              rankBadge,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
+                                fontFeatures: [FontFeature.tabularFigures()],
                               ),
                             ),
                           ),
@@ -161,6 +167,9 @@ class SeasonalAnimeCard extends StatelessWidget {
                                     color: Colors.white,
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
                                   ),
                                 ),
                               ],
@@ -168,9 +177,7 @@ class SeasonalAnimeCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                    if (hasLocal ||
-                        statusBadge != null ||
-                        item.doingCount > 0)
+                    if (hasLocal || statusBadge != null)
                       Positioned(
                         left: 8,
                         right: 8,
@@ -178,42 +185,53 @@ class SeasonalAnimeCard extends StatelessWidget {
                         child: _BottomStatusRow(
                           localLabel: localCounts?.formatBadgeLabel(),
                           statusBadge: statusBadge,
-                          watchersText: item.doingCount > 0
-                              ? _formatWatchers(item.doingCount)
-                              : null,
                         ),
                       ),
                   ],
                 ),
               ),
               SizedBox(
-                height: 82,
+                height: footerHeight,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Expanded(
-                        child: Text(
-                          item.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                            height: 1.34,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
                       Text(
-                        _buildSubtitle(),
+                        item.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: colors.onSurfaceVariant,
-                          fontSize: 11.5,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          height: 1.3,
                         ),
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _buildSubtitle(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 11.5,
+                                height: 1.25,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (item.doingCount > 0) ...[
+                            const SizedBox(width: 6),
+                            _CompactWatchersLabel(
+                              text: formatCompactWatchers(item.doingCount),
+                            ),
+                          ],
+                        ],
                       ),
                     ],
                   ),
@@ -241,16 +259,47 @@ class SeasonalAnimeCard extends StatelessWidget {
   }
 }
 
+class _CompactWatchersLabel extends StatelessWidget {
+  const _CompactWatchersLabel({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(
+          Icons.local_fire_department_rounded,
+          size: 12.5,
+          color: BangumiTheme.primaryPink,
+        ),
+        const SizedBox(width: 2),
+        Text(
+          text,
+          maxLines: 1,
+          softWrap: false,
+          style: const TextStyle(
+            color: Color(0xFFB45B67),
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            height: 1.25,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _BottomStatusRow extends StatelessWidget {
   const _BottomStatusRow({
     required this.localLabel,
     required this.statusBadge,
-    required this.watchersText,
   });
 
   final String? localLabel;
   final (Color, IconData, String)? statusBadge;
-  final String? watchersText;
 
   @override
   Widget build(BuildContext context) {
@@ -270,12 +319,6 @@ class _BottomStatusRow extends StatelessWidget {
             bg: statusBadge!.$1,
             icon: statusBadge!.$2,
             text: statusBadge!.$3,
-          ),
-        if (!hasLocal && statusBadge == null && watchersText != null)
-          _StatusCapsule(
-            bg: const Color(0xBF251B1E),
-            icon: Icons.local_fire_department_rounded,
-            text: watchersText!,
           ),
       ],
     );
