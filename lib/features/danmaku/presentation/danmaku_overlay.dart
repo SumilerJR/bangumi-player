@@ -23,7 +23,9 @@ class _StashedDanmaku {
 /// 基于 `canvas_danmaku` 的同步弹幕叠加层：
 /// - 勾选/取消勾选任意弹幕源：仅即时隐藏/恢复该来源的在屏弹幕，绝不清空或重置其余正在滚动的弹幕；
 /// - 开关全局弹幕：保持底层时间轴连续推进，0 延迟显隐切换，不从头空屏重装；
-/// - 切换「按弹幕源颜色区分」：在屏弹幕原地实时换色。
+/// - 切换「按弹幕源颜色区分」：在屏弹幕原地实时换色；
+/// - 快退 / 快进 / 拖拽进度条 / 调整时间轴偏移：按既有有序弹幕列表二分定位当前时间窗口，
+///   将本应在屏的滚动弹幕精确还原到对应横向进度与防重叠轨道，避免清空后重新从右边缘爬出。
 class DanmakuOverlay extends ConsumerStatefulWidget {
   const DanmakuOverlay({super.key});
 
@@ -32,6 +34,12 @@ class DanmakuOverlay extends ConsumerStatefulWidget {
 }
 
 class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
+  /// 单次 Seek 回填窗口内的最大弹幕条数（高能弹幕雨场景下均匀抽样，避免瞬时创建过多纹理卡顿）。
+  static const int _maxSeekBackfillCount = 60;
+
+  /// 回填滚动弹幕在同一轨道上的最小水平安全间距（逻辑像素）。
+  static const double _minTrackHorizontalGap = 16.0;
+
   DanmakuController<DanmakuComment>? _canvasController;
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<bool>? _playingSub;
@@ -165,12 +173,232 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
     return low;
   }
 
-  /// 仅在切集、拖拽进度条（Seek）或调整时间轴偏移时重置画布。
+  /// 二分查找第一个 `timeSeconds > targetSec` 的弹幕下标。
+  int _upperBound(List<DanmakuComment> list, double targetSec) {
+    var low = 0;
+    var high = list.length;
+    while (low < high) {
+      final mid = (low + high) >> 1;
+      if (list[mid].timeSeconds <= targetSec) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low;
+  }
+
+  /// 按 `canvas_danmaku` 内部相同规则计算滚动弹幕轨道 Y 坐标，用于 Seek 回填时无重叠排轨。
+  List<double> _computeScrollTrackYPositions(
+    DanmakuOption option,
+    double viewHeight,
+  ) {
+    if (viewHeight <= 0) return const [];
+    final tp = TextPainter(
+      text: TextSpan(
+        text: '弹幕',
+        style: TextStyle(
+          fontSize: option.fontSize,
+          height: option.lineHeight,
+          fontFamily: option.fontFamily,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final lineHeight = tp.height;
+    tp.dispose();
+    if (lineHeight <= 0) return const [];
+    var trackCount = (viewHeight * option.area / lineHeight).floor();
+    if (option.safeArea && option.area == 1.0) {
+      trackCount -= 1;
+    }
+    if (trackCount <= 0) return const [];
+    return List<double>.generate(
+      trackCount,
+      (i) => i * lineHeight,
+      growable: false,
+    );
+  }
+
+  /// 清空画布并同步游标（用于切集或置空场景，不做回填）。
   void _hardResetForPosition(double positionSec) {
     _disposeAllStashed();
     _canvasController?.clear();
     _nextIndex = _lowerBound(_comments, positionSec);
     _lastPositionSec = positionSec;
+  }
+
+  /// 进度回退 / 前跳 / 调整时间轴偏移时，清空旧弹幕并从有序 `_comments` 中零额外内存回填
+  /// 当前时刻本应在屏的弹幕，将滚动弹幕直接定位到对应横向进度与防重叠轨道。
+  void _resetAndBackfillForPosition(
+    double positionSec,
+    DanmakuDisplayConfig config, {
+    bool repaintNow = false,
+  }) {
+    _disposeAllStashed();
+    final ctrl = _canvasController;
+    if (ctrl == null) {
+      _nextIndex = _upperBound(_comments, positionSec);
+      _lastPositionSec = positionSec;
+      return;
+    }
+
+    ctrl.clear();
+    final endIndex = _upperBound(_comments, positionSec);
+    _nextIndex = endIndex;
+    _lastPositionSec = positionSec;
+
+    final viewWidth = ctrl.viewWidth;
+    final viewHeight = ctrl.viewHeight;
+    if (_comments.isEmpty || viewWidth <= 0 || viewHeight <= 0) {
+      if (repaintNow) _forceCanvasRepaint(config);
+      return;
+    }
+
+    final option = ctrl.option;
+    final safeRate = _currentRate > 0 ? _currentRate : 1.0;
+    // 单条弹幕在视频时间轴上的可见窗口（与倍速联动后的画布穿越时长严格一致）
+    final scrollVideoDurationSec = (option.duration * safeRate).clamp(1.0, 60.0);
+    // 静态顶/底弹幕因 canvas_danmaku 未暴露内部帧时钟，仅回填最近半窗口以避免残留过久
+    final staticBackfillSec =
+        (option.staticDuration * safeRate * 0.5).clamp(1.0, 5.0);
+
+    final windowStart = positionSec - scrollVideoDurationSec;
+    final startIndex = _upperBound(_comments, windowStart);
+    if (startIndex >= endIndex) {
+      if (repaintNow) _forceCanvasRepaint(config);
+      return;
+    }
+
+    final filter = CompiledDanmakuFilter.fromConfig(config);
+    var candidates = <DanmakuComment>[];
+    for (var i = startIndex; i < endIndex; i++) {
+      final item = _comments[i];
+      if (filter.isBlocked(item)) continue;
+      switch (item.mode) {
+        case DanmakuMode.scroll:
+          if (config.hideScroll) continue;
+          candidates.add(item);
+        case DanmakuMode.top:
+          if (config.hideTop) continue;
+          if ((positionSec - item.timeSeconds) <= staticBackfillSec) {
+            candidates.add(item);
+          }
+        case DanmakuMode.bottom:
+          if (config.hideBottom) continue;
+          if ((positionSec - item.timeSeconds) <= staticBackfillSec) {
+            candidates.add(item);
+          }
+      }
+    }
+
+    if (candidates.isEmpty) {
+      if (repaintNow) _forceCanvasRepaint(config);
+      return;
+    }
+
+    // 高能弹幕雨场景下按时间跨度均匀抽样，保持整屏左中右分布均衡
+    if (candidates.length > _maxSeekBackfillCount) {
+      final sampled = <DanmakuComment>[];
+      final lastIdx = candidates.length - 1;
+      for (var i = 0; i < _maxSeekBackfillCount; i++) {
+        final idx = (i * lastIdx) ~/ (_maxSeekBackfillCount - 1);
+        sampled.add(candidates[idx]);
+      }
+      candidates = sampled;
+    }
+
+    final trackYs = _computeScrollTrackYPositions(option, viewHeight);
+    final placedScroll = <DanmakuItem<DanmakuComment>>[];
+
+    double? findScrollTrackY({
+      required DanmakuComment comment,
+      required double targetX,
+      required double itemWidth,
+    }) {
+      for (final trackY in trackYs) {
+        var blocked = false;
+        for (final other in placedScroll) {
+          if ((other.yPosition - trackY).abs() > 0.5) continue;
+          // 1. 当前瞬时横向区间不能重叠
+          final overlapsNow =
+              targetX < (other.xPosition + other.width + _minTrackHorizontalGap) &&
+              (targetX + itemWidth + _minTrackHorizontalGap) > other.xPosition;
+          if (overlapsNow) {
+            blocked = true;
+            break;
+          }
+          // 2. 追及校验：后发弹幕在先发弹幕尾部离屏前不能追上它
+          final otherMeta = other.content.extra;
+          if (otherMeta != null) {
+            final dt = comment.timeSeconds - otherMeta.timeSeconds;
+            final progressAtOtherExit =
+                ((scrollVideoDurationSec - dt) / scrollVideoDurationSec)
+                    .clamp(0.0, 1.0);
+            final candidateXAtOtherExit =
+                viewWidth - progressAtOtherExit * (viewWidth + itemWidth);
+            if (candidateXAtOtherExit < _minTrackHorizontalGap) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+        if (!blocked) return trackY;
+      }
+      return null;
+    }
+
+    // 按时间从早到晚依次回填，先放置靠左的早发弹幕，再防重叠排布后续弹幕
+    for (final item in candidates) {
+      final effectiveColor = _resolveItemColor(item, config);
+      final effectiveText = _resolveItemText(item, config);
+      final itemType = switch (item.mode) {
+        DanmakuMode.top => DanmakuItemType.top,
+        DanmakuMode.bottom => DanmakuItemType.bottom,
+        DanmakuMode.scroll => DanmakuItemType.scroll,
+      };
+
+      final prevScrollLen = ctrl.scrollDanmaku.length;
+      ctrl.addDanmaku(
+        DanmakuContentItem<DanmakuComment>(
+          effectiveText,
+          color: effectiveColor,
+          extra: item,
+          type: itemType,
+        ),
+      );
+
+      if (itemType == DanmakuItemType.scroll &&
+          ctrl.scrollDanmaku.length > prevScrollLen) {
+        final added = ctrl.scrollDanmaku.last;
+        final elapsedSec =
+            (positionSec - item.timeSeconds).clamp(0.0, scrollVideoDurationSec);
+        final progress = elapsedSec / scrollVideoDurationSec;
+        final targetX = viewWidth - progress * (viewWidth + added.width);
+        if (targetX <= -added.width) {
+          ctrl.scrollDanmaku.removeLast().dispose();
+          continue;
+        }
+        final clampedX = targetX.clamp(-added.width + 1.0, viewWidth);
+        final chosenY = findScrollTrackY(
+          comment: item,
+          targetX: clampedX,
+          itemWidth: added.width,
+        );
+        if (chosenY == null && !option.massiveMode) {
+          ctrl.scrollDanmaku.removeLast().dispose();
+          continue;
+        }
+        added
+          ..xPosition = clampedX
+          ..yPosition = chosenY ?? added.yPosition;
+        placedScroll.add(added);
+      }
+    }
+
+    if (repaintNow) {
+      _forceCanvasRepaint(config);
+    }
   }
 
   /// 无损对齐游标：仅将下一条待发射指针定位至当前时间点，保留屏幕上所有正在滚动的弹幕。
@@ -373,21 +601,31 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
     }
 
     final engine = ref.read(playerEngineProvider);
+    final posSec =
+        (position.inMilliseconds / 1000.0) -
+        danmakuState.config.timeOffsetSeconds;
+
+    final isSeekJump = _lastPositionSec == double.negativeInfinity ||
+        posSec < (_lastPositionSec - 0.15) ||
+        (posSec - _lastPositionSec) > 1.5;
+
     if (!engine.isPlaying) {
+      // 暂停态下按左/右键或拖拽进度条跳转时，同步回填并重绘目标时刻的在屏弹幕
+      if (isSeekJump || (posSec - _lastPositionSec).abs() > 0.05) {
+        _resetAndBackfillForPosition(
+          posSec,
+          danmakuState.config,
+          repaintNow: true,
+        );
+      }
       return;
     }
 
     _pruneExpiredStashed(danmakuState.config);
 
-    final posSec =
-        (position.inMilliseconds / 1000.0) -
-        danmakuState.config.timeOffsetSeconds;
-
-    // 检测拖拽进度条（后退或大幅前跳 > 1.5s）时执行硬重置
-    if (_lastPositionSec == double.negativeInfinity ||
-        posSec < _lastPositionSec ||
-        (posSec - _lastPositionSec) > 1.5) {
-      _hardResetForPosition(posSec);
+    // 检测快退、快进或拖拽进度条（后退 > 0.15s 或大幅前跳 > 1.5s）时回填当前时间窗口在屏弹幕
+    if (isSeekJump) {
+      _resetAndBackfillForPosition(posSec, danmakuState.config);
       return;
     }
 
@@ -443,7 +681,7 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
         return;
       }
 
-      // 2. 调整时间偏移时需按新时间轴重定位
+      // 2. 调整时间偏移时需按新时间轴重定位并即时回填在屏弹幕
       final offsetChanged =
           prev?.config.timeOffsetSeconds != next.config.timeOffsetSeconds;
       final filterRuleChanged =
@@ -452,14 +690,32 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay> {
           prev?.config.convertToSimplified != next.config.convertToSimplified;
       if (offsetChanged) {
         _comments = next.comments;
-        _hardResetForPosition(posSec);
+        _resetAndBackfillForPosition(
+          posSec,
+          next.config,
+          repaintNow: !ref.read(playerEngineProvider).isPlaying,
+        );
       } else if (!identical(prev?.tracks, next.tracks) ||
           !identical(prev?.comments, next.comments) ||
           filterRuleChanged) {
-        // 3. 单源勾选/取消勾选、删除单源、过滤规则变更或增量新源到达：原位过滤在屏弹幕 + 无损更新游标，绝不 clear()
+        // 3. 首次加载到非 0 进度（如断点续播）且画布为空时，直接回填当前时间窗口在屏弹幕；
+        //    其余单源勾选/取消勾选、删除单源、过滤规则变更或增量新源到达：原位过滤 + 无损更新游标，绝不 clear()
+        final isInitialLoadToEmptyCanvas =
+            (prev?.comments.isEmpty ?? true) &&
+            next.comments.isNotEmpty &&
+            (_canvasController?.scrollDanmaku.isEmpty ?? false) &&
+            (_canvasController?.staticDanmaku.isEmpty ?? false);
         _comments = next.comments;
-        _syncInFlightTrackVisibility(next);
-        _alignCursorWithoutClear(posSec);
+        if (isInitialLoadToEmptyCanvas && posSec > 0) {
+          _resetAndBackfillForPosition(
+            posSec,
+            next.config,
+            repaintNow: !ref.read(playerEngineProvider).isPlaying,
+          );
+        } else {
+          _syncInFlightTrackVisibility(next);
+          _alignCursorWithoutClear(posSec);
+        }
       }
 
       // 4. 繁体转简体开关变化：原地无缝刷新在屏弹幕文字
