@@ -1328,4 +1328,207 @@ void main() {
     expect(rightRect.left, greaterThan(leftRect.right));
     expect(rightRect.height, greaterThan(400));
   });
+
+  testWidgets('头卡按 Bangumi 网页排布：简介位于标签上方可折叠、进度卡移至评分侧、五态横向占比图固定顺序展示',
+      (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final publicDio = Dio();
+    final authDio = Dio();
+    addTearDown(() {
+      publicDio.close(force: true);
+      authDio.close(force: true);
+    });
+
+    const longSummary =
+        '文学少年水之江梅理科成绩极差，面临留级危机，被迫加入学生会挽救学分。'
+        '怎知藤成学园的学生会毫不正常，聚集了纯情闷骚的会长、毒舌学长、腹黑会计与不幸庶务等各路奇葩。'
+        '在这些怪人成员的环绕下，阿梅随即展开了一段充满青春骚动、爆笑且色彩缤纷的欢乐校园生活，'
+        '每天都在意想不到的骚动中手忙脚乱地度过校园日常与各种荒诞社团事件。';
+
+    publicDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/v0/subjects/554779') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'id': 554779,
+                  'name': '生徒会にも穴はある！',
+                  'name_cn': '学生会也有洞！',
+                  'summary': longSummary,
+                  'platform': 'TV',
+                  'date': '2026-10-03',
+                  'eps': 12,
+                  'rating': {
+                    'rank': 426,
+                    'total': 7871,
+                    'score': 7.8,
+                    'count': {
+                      '10': 500,
+                      '9': 1200,
+                      '8': 3100,
+                      '7': 2200,
+                      '6': 600,
+                      '5': 171,
+                      '4': 50,
+                      '3': 20,
+                      '2': 15,
+                      '1': 15,
+                    },
+                  },
+                  // 故意让「看过」高于「想看」，验证五态占比条严格按固定分类顺序不重排
+                  'collection': {
+                    'wish': 3993,
+                    'doing': 3123,
+                    'collect': 9634,
+                    'on_hold': 299,
+                    'dropped': 652,
+                  },
+                  'tags': [
+                    {'name': '喜剧', 'count': 2023},
+                    {'name': '校园', 'count': 2202},
+                  ],
+                },
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<List<dynamic>>(requestOptions: options, data: const []),
+          );
+        },
+      ),
+    );
+
+    authDio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/v0/users/-/collections/554779/episodes') {
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                data: {
+                  'data': [
+                    for (var i = 1; i <= 12; i++)
+                      {
+                        'type': i <= 5
+                            ? BangumiEpisodeStatus.watched
+                            : BangumiEpisodeStatus.none,
+                        'episode': {
+                          'id': 2000 + i,
+                          'subject_id': 554779,
+                          'type': 0,
+                          'sort': i,
+                          'name': 'EP $i',
+                        },
+                      },
+                  ],
+                },
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<void>(requestOptions: options, statusCode: 204),
+          );
+        },
+      ),
+    );
+
+    final detailService = BangumiSubjectDetailService(
+      publicDio: publicDio,
+      authDio: authDio,
+      settingsRepo: _FakeSettingsRepo(token: 'pat-token'),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bangumiSubjectDetailServiceProvider.overrideWithValue(detailService),
+          collectionAccountProvider.overrideWith(_NullAccount.new),
+          localAnimeIndexProvider.overrideWith((_) => Stream.value(const {})),
+        ],
+        child: const MaterialApp(home: SubjectDetailPage(subjectId: 554779)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. 故事简介已移入头卡中列且位于社区标签上方，页面下方不再出现重复的独立「故事简介」卡片
+    expect(find.text('故事简介'), findsNothing);
+    final summaryRect = tester.getRect(find.text(longSummary));
+    final tagFinder = find.byWidgetPredicate(
+      (w) => w is RichText && w.text.toPlainText().contains('喜剧'),
+    );
+    final tagRect = tester.getRect(tagFinder.first);
+    expect(summaryRect.bottom, lessThanOrEqualTo(tagRect.top));
+
+    // 超长简介默认折叠为 4 行，点击「展开全文」后解除行数限制，且右侧评分柱状图保持固定 84px 高度不被拉长
+    final histogramBefore = tester.getSize(
+      find.byKey(const ValueKey('rating_histogram_bars')),
+    );
+    expect(histogramBefore.height, 84);
+    expect(tester.widget<Text>(find.text(longSummary)).maxLines, 4);
+    await tester.tap(find.byKey(const ValueKey('toggle_summary_expand_button')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.text(longSummary)).maxLines, isNull);
+    expect(find.text('收起简介'), findsOneWidget);
+    final histogramAfter = tester.getSize(
+      find.byKey(const ValueKey('rating_histogram_bars')),
+    );
+    expect(histogramAfter.height, 84);
+
+    // 2. 观看进度卡位于右侧栏且在评分卡上方、与中列分离
+    final progressRect = tester.getRect(
+      find.byKey(const ValueKey('hero_progress_panel')),
+    );
+    final statsBarsRect = tester.getRect(
+      find.byKey(const ValueKey('collection_stats_bars')),
+    );
+    expect(progressRect.left, greaterThan(summaryRect.right));
+    expect(progressRect.bottom, lessThan(statsBarsRect.top));
+    expect(find.text('已看 5 / 12 话'), findsOneWidget);
+    expect(find.text('42%'), findsOneWidget);
+
+    // 3. 五态收藏横向占比图严格按「想看 → 在看 → 看过 → 搁置 → 抛弃」顺序展示（不按人数重排）
+    final barsFinder = find.byKey(const ValueKey('collection_stats_bars'));
+    final wishY = tester.getTopLeft(
+      find.descendant(of: barsFinder, matching: find.text('想看')),
+    ).dy;
+    final doingY = tester.getTopLeft(
+      find.descendant(of: barsFinder, matching: find.text('在看')),
+    ).dy;
+    final collectY = tester.getTopLeft(
+      find.descendant(of: barsFinder, matching: find.text('看过')),
+    ).dy;
+    final onHoldY = tester.getTopLeft(
+      find.descendant(of: barsFinder, matching: find.text('搁置')),
+    ).dy;
+    final droppedY = tester.getTopLeft(
+      find.descendant(of: barsFinder, matching: find.text('抛弃')),
+    ).dy;
+    expect(wishY, lessThan(doingY));
+    expect(doingY, lessThan(collectY));
+    expect(collectY, lessThan(onHoldY));
+    expect(onHoldY, lessThan(droppedY));
+
+    // 验证各档占比百分比与精简人数（总计 17701：23% / 18% / 54% / 2% / 4%）
+    expect(
+      find.descendant(of: barsFinder, matching: find.text('54%')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: barsFinder, matching: find.text('9.6k')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: barsFinder, matching: find.text('652')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -63,6 +63,7 @@ enum _CommunityTab {
 class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
   bool _showAllCharacters = false;
   bool _showAllInfobox = false;
+  bool _expandSummary = false;
   bool _isMutatingProgress = false;
   _CommunityTab _communityTab = _CommunityTab.comments;
   late SubjectEpisodeViewMode _episodeViewMode = widget.initialEpisodeViewMode;
@@ -973,12 +974,13 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             const SizedBox(height: 14),
           ],
 
-          // ==================== 1. 顶部主视觉资讯与进度管理头卡 ====================
+          // ==================== 1. 顶部主视觉资讯、简介与进度/评分头卡 ====================
           _buildHeroCard(
             context: context,
             isWide: isWide,
             title: title,
             originalTitle: originalTitle,
+            summary: summary,
             coverUrl: coverUrl,
             airDate: airDate,
             platform: platform,
@@ -1001,22 +1003,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             isLoading: detailAsync.isLoading,
           ),
 
-          // ==================== 3. 故事简介 ====================
-          if (summary.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            _SectionCard(
-              title: '故事简介',
-              icon: Icons.article_outlined,
-              child: SelectionArea(
-                child: Text(
-                  summary,
-                  style: const TextStyle(fontSize: 14, height: 1.75),
-                ),
-              ),
-            ),
-          ],
-
-          // ==================== 4. 登场角色与声优阵容 ====================
+          // ==================== 3. 登场角色与声优阵容 ====================
           if (bundle != null && bundle.characters.isNotEmpty) ...[
             const SizedBox(height: 20),
             _buildCharactersSection(context, bundle.characters),
@@ -1042,11 +1029,18 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     );
   }
 
+  static bool _shouldOfferSummaryToggle(String summary) {
+    final trimmed = summary.trim();
+    if (trimmed.length > 130) return true;
+    return '\n'.allMatches(trimmed).length >= 3;
+  }
+
   Widget _buildHeroCard({
     required BuildContext context,
     required bool isWide,
     required String title,
     required String originalTitle,
+    required String summary,
     required String? coverUrl,
     required String? airDate,
     required String platform,
@@ -1263,102 +1257,47 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           ),
         ],
 
-        const SizedBox(height: 14),
-
-        // 观看进度控制条（已看 X / Y 话 + 「+1 看下一集」 + 「修改进度」）
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: const Color(0xFFFAF4F5),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: BangumiTheme.divider),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      totalCount > 0
-                          ? '已看 $watchedCount / $totalCount 话'
-                          : '已看 $watchedCount 话',
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: BangumiTheme.onSakuraDark,
-                      ),
-                    ),
-                    const Spacer(),
-                    if (bundle != null && bundle.mainEpisodes.isNotEmpty) ...[
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                        ),
-                        onPressed: () => _openManualProgressDialog(bundle),
-                        icon: const Icon(Icons.edit_note_rounded, size: 16),
-                        label: const Text(
-                          '修改进度',
-                          style: TextStyle(fontSize: 12),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonalIcon(
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                        ),
-                        onPressed:
-                            (totalCount > 0 && watchedCount >= totalCount)
-                            ? null
-                            : () => _runMutation((ctrl) async {
-                                final ep = await ctrl.incrementNextEpisode();
-                                if (ep != null && context.mounted) {
-                                  BangumiToast.show(
-                                    context,
-                                    '已点亮第 ${ep.formattedSort} 话「${ep.displayTitle}」为看过',
-                                    type: BangumiToastType.success,
-                                    duration: const Duration(
-                                      milliseconds: 2000,
-                                    ),
-                                  );
-                                }
-                              }),
-                        icon: const Icon(
-                          Icons.exposure_plus_1_rounded,
-                          size: 16,
-                        ),
-                        label: const Text(
-                          '看下一集',
-                          style: TextStyle(fontSize: 12),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                if (totalCount > 0) ...[
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(
-                    value: (watchedCount / totalCount).clamp(0.0, 1.0),
-                    minHeight: 5,
-                    borderRadius: BorderRadius.circular(4),
-                    backgroundColor: BangumiTheme.sakuraSoft,
-                    color: BangumiTheme.brandPink,
-                  ),
-                ],
-              ],
+        // 故事简介（参考 Bangumi 网页端排版，置于社区标签上方）
+        if (summary.trim().isNotEmpty) ...[
+          const SizedBox(height: 14),
+          SelectionArea(
+            child: Text(
+              summary.trim(),
+              maxLines: _expandSummary ? null : 4,
+              overflow: _expandSummary ? null : TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13.5,
+                height: 1.68,
+                color: Color(0xFF3A2C30),
+              ),
             ),
           ),
-        ),
+          if (_shouldOfferSummaryToggle(summary))
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: InkWell(
+                key: const ValueKey('toggle_summary_expand_button'),
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => setState(() => _expandSummary = !_expandSummary),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    _expandSummary ? '收起简介' : '展开全文',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: BangumiTheme.primaryPink,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
 
-        // 社区高频 Tag 标签流
+        // 社区高频 Tag 标签流（位于故事简介下方）
         if (tags.isNotEmpty) ...[
           const SizedBox(height: 14),
           Wrap(
@@ -1407,6 +1346,120 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       ],
     );
 
+    // 紧凑观看进度控制卡（移至右侧评分栏上方，宽度收紧更精致）
+    final progressRatio =
+        totalCount > 0 ? (watchedCount / totalCount).clamp(0.0, 1.0) : 0.0;
+    final progressPanel = DecoratedBox(
+      key: const ValueKey('hero_progress_panel'),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAF4F5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: BangumiTheme.divider),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Text(
+                  totalCount > 0
+                      ? '已看 $watchedCount / $totalCount 话'
+                      : '已看 $watchedCount 话',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: BangumiTheme.onSakuraDark,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const Spacer(),
+                if (totalCount > 0)
+                  Text(
+                    '${(progressRatio * 100).round()}%',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF7B676B),
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
+            if (totalCount > 0) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                value: progressRatio,
+                minHeight: 5.5,
+                borderRadius: BorderRadius.circular(4),
+                backgroundColor: BangumiTheme.sakuraSoft,
+                color: BangumiTheme.brandPink,
+              ),
+            ],
+            if (bundle != null && bundle.mainEpisodes.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 5,
+                        ),
+                      ),
+                      onPressed: () => _openManualProgressDialog(bundle),
+                      icon: const Icon(Icons.edit_note_rounded, size: 15),
+                      label: const Text(
+                        '修改进度',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 5,
+                        ),
+                      ),
+                      onPressed:
+                          (totalCount > 0 && watchedCount >= totalCount)
+                          ? null
+                          : () => _runMutation((ctrl) async {
+                              final ep = await ctrl.incrementNextEpisode();
+                              if (ep != null && context.mounted) {
+                                BangumiToast.show(
+                                  context,
+                                  '已点亮第 ${ep.formattedSort} 话「${ep.displayTitle}」为看过',
+                                  type: BangumiToastType.success,
+                                  duration: const Duration(milliseconds: 2000),
+                                );
+                              }
+                            }),
+                      icon: const Icon(
+                        Icons.exposure_plus_1_rounded,
+                        size: 15,
+                      ),
+                      label: const Text(
+                        '看下一集',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
     final ratingPanel = _RatingBreakdownPanel(
       rating: bundle?.subject.rating,
       fallbackScore: initScore,
@@ -1417,40 +1470,41 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       child: Padding(
         padding: EdgeInsets.all(isWide ? 22 : 16),
         child: isWide
-            ? IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Align(alignment: Alignment.topLeft, child: posterWidget),
-                    const SizedBox(width: 22),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: centerInfo,
-                      ),
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  posterWidget,
+                  const SizedBox(width: 22),
+                  Expanded(child: centerInfo),
+                  const SizedBox(width: 22),
+                  SizedBox(
+                    width: 268,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        progressPanel,
+                        const SizedBox(height: 10),
+                        ratingPanel,
+                      ],
                     ),
-                    const SizedBox(width: 22),
-                    SizedBox(width: 248, child: ratingPanel),
-                  ],
-                ),
+                  ),
+                ],
               )
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Align(
-                          alignment: Alignment.topLeft,
-                          child: posterWidget,
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(child: ratingPanel),
-                      ],
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      posterWidget,
+                      const SizedBox(width: 14),
+                      Expanded(child: ratingPanel),
+                    ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
+                  progressPanel,
+                  const SizedBox(height: 14),
                   centerInfo,
                 ],
               ),
@@ -3198,6 +3252,7 @@ class _RatingBreakdownPanel extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -3254,57 +3309,54 @@ class _RatingBreakdownPanel extends StatelessWidget {
 
             if (counts.isNotEmpty && totalVotes > 0) ...[
               const SizedBox(height: 12),
-              // 在头部卡片中高度自适应占满剩余空间（最小 58），分值按 Bangumi 网页端 10 → 1 从左到右排列
-              Expanded(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 58),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      for (var s = 10; s >= 1; s--)
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 1.5,
-                            ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                Expanded(
-                                  child: Align(
-                                    alignment: Alignment.bottomCenter,
-                                    child: FractionallySizedBox(
-                                      heightFactor:
-                                          ((counts[s] ?? 0) / maxBucket).clamp(
-                                            0.06,
-                                            1.0,
-                                          ),
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: BangumiTheme.brandPink,
-                                          borderRadius: BorderRadius.circular(
-                                            3,
-                                          ),
+              // 固定高度展示 10 → 1 评分分布柱状图，避免长简介展开时把右侧柱图拉长失真
+              SizedBox(
+                key: const ValueKey('rating_histogram_bars'),
+                height: 84,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (var s = 10; s >= 1; s--)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 1.5,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: FractionallySizedBox(
+                                    heightFactor:
+                                        ((counts[s] ?? 0) / maxBucket).clamp(
+                                          0.06,
+                                          1.0,
                                         ),
-                                        child: const SizedBox.expand(),
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: BangumiTheme.brandPink,
+                                        borderRadius: BorderRadius.circular(3),
                                       ),
+                                      child: const SizedBox.expand(),
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  '$s',
-                                  style: const TextStyle(
-                                    fontSize: 9.5,
-                                    color: Color(0xFF7B676B),
-                                  ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '$s',
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  color: Color(0xFF7B676B),
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
               ),
             ],
@@ -3313,14 +3365,144 @@ class _RatingBreakdownPanel extends StatelessWidget {
               const SizedBox(height: 10),
               const Divider(height: 1),
               const SizedBox(height: 8),
-              Text(
-                '${stats!.wish} 想看 · ${stats!.doing} 在看 · ${stats!.collect} 看过 · ${stats!.onHold} 搁置',
-                style: const TextStyle(fontSize: 11, color: Color(0xFF6E5B5F)),
-              ),
+              _CollectionStatsBars(stats: stats!),
             ],
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 固定顺序的五态收藏横向占比图（想看 → 在看 → 看过 → 搁置 → 抛弃），
+/// 按真实 0%~100% 占比绘制条长，不随人数或百分比重排。
+class _CollectionStatsBars extends StatelessWidget {
+  const _CollectionStatsBars({required this.stats});
+
+  final BangumiCollectionStats stats;
+
+  static String _formatCount(int count) {
+    if (count >= 100000) {
+      return '${(count / 10000).toStringAsFixed(0)}w';
+    }
+    if (count >= 10000) {
+      return '${(count / 10000).toStringAsFixed(1)}w';
+    }
+    if (count >= 1000) {
+      return '${(count / 1000).toStringAsFixed(1)}k';
+    }
+    return '$count';
+  }
+
+  static String _formatPercent(int count, int total) {
+    if (count <= 0 || total <= 0) return '0%';
+    final pct = (count / total) * 100;
+    if (pct < 1) return '<1%';
+    return '${pct.round()}%';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = stats.totalCount;
+    final rows = <(String, int, Color)>[
+      ('想看', stats.wish, const Color(0xFFC66A38)),
+      ('在看', stats.doing, BangumiTheme.primaryPink),
+      ('看过', stats.collect, const Color(0xFF287356)),
+      ('搁置', stats.onHold, const Color(0xFF7A6B8C)),
+      ('抛弃', stats.dropped, const Color(0xFF7D7175)),
+    ];
+
+    return Column(
+      key: const ValueKey('collection_stats_bars'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) const SizedBox(height: 5),
+          Builder(
+            builder: (context) {
+              final (label, count, color) = rows[i];
+              final ratio = total > 0 ? (count / total).clamp(0.0, 1.0) : 0.0;
+              final widthFactor = count > 0 ? ratio.clamp(0.025, 1.0) : 0.0;
+              final pctText = _formatPercent(count, total);
+              final exactPct = (ratio * 100).toStringAsFixed(1);
+
+              return Tooltip(
+                message: '$label：$count 人（$exactPct%）',
+                waitDuration: const Duration(milliseconds: 250),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 26,
+                      child: Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF5B4A4E),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: SizedBox(
+                          height: 7,
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFEFE3E6),
+                            ),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: FractionallySizedBox(
+                                widthFactor: widthFactor,
+                                heightFactor: 1.0,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: color,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      width: 29,
+                      child: Text(
+                        pctText,
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF241B1D),
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    SizedBox(
+                      width: 34,
+                      child: Text(
+                        _formatCount(count),
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: Color(0xFF7B676B),
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ],
     );
   }
 }
